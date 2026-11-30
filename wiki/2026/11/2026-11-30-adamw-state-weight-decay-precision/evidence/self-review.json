@@ -1,0 +1,46 @@
+{
+  "checked_at": "2026-11-30T11:23:47+08:00",
+  "status": "published",
+  "technical_review": {
+    "reviewer": "MAIN",
+    "type": "self-review",
+    "result": "pass",
+    "evidence": "technical-audit.json",
+    "closed_findings": [
+      "Master-gradient memory fixture corrected from BF16 to actual FP32, 16 to 18 bytes/element",
+      "Exercise docstring shortened for E501"
+    ],
+    "unresolved_critical_high": 0
+  },
+  "teaching_review": {
+    "reviewer": "MAIN",
+    "type": "self-review",
+    "result": "pass",
+    "checks": [
+      "concrete zero-gradient first-step example",
+      "moment terminology and constant-gradient bias derivation",
+      "paper/library lambda parameterization",
+      "per-parameter None/zero clocks and lazy state",
+      "master recipe and low-precision rounding boundary",
+      "two complete exercise contracts and answers",
+      "figure dependency flow and unmeasured hardware boundaries"
+    ],
+    "clarifications": [
+      "dtype and L2 expanded at first use",
+      "logical payload distinguished from allocator/GPU peak"
+    ]
+  },
+  "independent_code_review": "python-review.json",
+  "prearchive_delivery": {
+    "checked_at": "2026-11-30T11:24:32+08:00",
+    "local_links": 100,
+    "broken_links": 0,
+    "privacy_findings": 0,
+    "status": "pass"
+  },
+  "limitations": [
+    "No Mermaid rendering",
+    "No GPU, distributed, storage-crash, allocator-peak, convergence or performance measurement"
+  ],
+  "archived_at": "2026-11-30T11:25:07+08:00"
+}

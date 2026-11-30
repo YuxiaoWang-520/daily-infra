@@ -1,0 +1,19 @@
+{
+  "checked_at": "2026-11-30T11:21:44+08:00",
+  "review_type": "MAIN technical self-review; mechanically checked cross-evidence facts",
+  "source_fragments": 10,
+  "source_lines": 335,
+  "source_original_bytes_and_license_match_git": true,
+  "adamw_and_adam_main_stable_identical": true,
+  "optimizer_main_stable_full_file_different": true,
+  "cache_checkout_preserved_clean": true,
+  "original_adam_pdf_hash_and_visual_page_check": true,
+  "code_hashes_match_execution_and_independent_review": true,
+  "unit_test_count": 29,
+  "ordinary_and_optimized_tests_pass": true,
+  "strict_json_stdout_file_match": true,
+  "numeric_examples_state_bytes_master_profile_and_restore_crosschecked": true,
+  "actual_first_zero_gradient_contrast_verified": true,
+  "diagram_source_matches_body": true,
+  "scope": "CPU ordinary optimizers and synthetic examples; no GPU, distributed, allocator peak, storage crash or convergence validation"
+}

@@ -1,0 +1,392 @@
+{
+  "adam_l2_trace": {
+    "device": "cpu",
+    "foreach": false,
+    "fused": false,
+    "optimizer": "adam",
+    "parameter_dtype": "torch.float64",
+    "records": [
+      {
+        "gradient": 1.0,
+        "m": 0.10999999999999999,
+        "parameter": 0.9000000009090909,
+        "state_tensors": 3,
+        "step": 1,
+        "v": 0.0012100000000000014
+      },
+      {
+        "gradient": 0.0,
+        "m": 0.1080000000090909,
+        "parameter": 0.8271464230507924,
+        "state_tensors": 3,
+        "step": 2,
+        "v": 0.0012168900000163652
+      },
+      {
+        "gradient": null,
+        "m": 0.1080000000090909,
+        "parameter": 0.8271464230507924,
+        "state_tensors": 3,
+        "step": 2,
+        "v": 0.0012168900000163652
+      },
+      {
+        "gradient": -0.5,
+        "m": 0.05547146423868974,
+        "parameter": 0.797087902953992,
+        "state_tensors": 3,
+        "step": 3,
+        "v": 0.0013898001797629268
+      },
+      {
+        "gradient": 0.2,
+        "m": 0.07789519684436068,
+        "parameter": 0.7597095735149597,
+        "state_tensors": 3,
+        "step": 4,
+        "v": 0.0014666473869516794
+      }
+    ]
+  },
+  "adamw_trace": {
+    "device": "cpu",
+    "foreach": false,
+    "fused": false,
+    "optimizer": "adamw",
+    "parameter_dtype": "torch.float64",
+    "records": [
+      {
+        "gradient": 1.0,
+        "m": 0.09999999999999998,
+        "parameter": 0.890000001,
+        "state_tensors": 3,
+        "step": 1,
+        "v": 0.0010000000000000009
+      },
+      {
+        "gradient": 0.0,
+        "m": 0.08999999999999998,
+        "parameter": 0.8140941765241887,
+        "state_tensors": 3,
+        "step": 2,
+        "v": 0.000999000000000001
+      },
+      {
+        "gradient": null,
+        "m": 0.08999999999999998,
+        "parameter": 0.8140941765241887,
+        "state_tensors": 3,
+        "step": 2,
+        "v": 0.000999000000000001
+      },
+      {
+        "gradient": -0.5,
+        "m": 0.031,
+        "parameter": 0.7882265152253173,
+        "state_tensors": 3,
+        "step": 3,
+        "v": 0.0012480010000000012
+      },
+      {
+        "gradient": 0.2,
+        "m": 0.0479,
+        "parameter": 0.755805073644333,
+        "state_tensors": 3,
+        "step": 4,
+        "v": 0.0012867529990000014
+      }
+    ]
+  },
+  "environment": {
+    "cuda_available": false,
+    "machine": "arm64",
+    "platform": "Darwin",
+    "python": "3.12.16",
+    "torch": "2.15.0",
+    "torch_build_commit": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"
+  },
+  "first_step": {
+    "adaptive_delta": 0.0999999995,
+    "applied": true,
+    "decay_delta": 0.010000000000000002,
+    "gradient_used": 2.0,
+    "m_hat": 2.0,
+    "parameter": 0.8900000004999999,
+    "state": {
+      "m": 0.19999999999999996,
+      "step": 1,
+      "v": 0.0040000000000000036
+    },
+    "v_hat": 4.0
+  },
+  "learning_rate_and_decay": {
+    "actual": 0.98505,
+    "learning_rates": [
+      0.1,
+      0.05,
+      0.0
+    ],
+    "parameter_steps": 3,
+    "product_formula": 0.98505,
+    "weight_decay": 0.1
+  },
+  "memory_models": {
+    "all_bf16_arithmetic_only": {
+      "GB": 8.0,
+      "GiB": 7.450580596923828,
+      "first_moment_bytes": 2000000000,
+      "gradient_bytes": 2000000000,
+      "master_bytes": 0,
+      "max_second_moment_bytes": 0,
+      "parameter_bytes": 2000000000,
+      "second_moment_bytes": 2000000000,
+      "total_bytes": 8000000000
+    },
+    "bf16_copy_with_fp32_master_gradient_and_moments": {
+      "GB": 18.0,
+      "GiB": 16.763806343078613,
+      "first_moment_bytes": 4000000000,
+      "gradient_bytes": 4000000000,
+      "master_bytes": 4000000000,
+      "max_second_moment_bytes": 0,
+      "parameter_bytes": 2000000000,
+      "second_moment_bytes": 4000000000,
+      "total_bytes": 18000000000
+    },
+    "fp32_parameter_gradient_moments": {
+      "GB": 16.0,
+      "GiB": 14.901161193847656,
+      "first_moment_bytes": 4000000000,
+      "gradient_bytes": 4000000000,
+      "master_bytes": 0,
+      "max_second_moment_bytes": 0,
+      "parameter_bytes": 4000000000,
+      "second_moment_bytes": 4000000000,
+      "total_bytes": 16000000000
+    },
+    "fp32_with_amsgrad": {
+      "GB": 20.0,
+      "GiB": 18.62645149230957,
+      "first_moment_bytes": 4000000000,
+      "gradient_bytes": 4000000000,
+      "master_bytes": 0,
+      "max_second_moment_bytes": 4000000000,
+      "parameter_bytes": 4000000000,
+      "second_moment_bytes": 4000000000,
+      "total_bytes": 20000000000
+    }
+  },
+  "precision": {
+    "after_first_update": [
+      1.0,
+      0.9998999834060669,
+      0.9998999834060669
+    ],
+    "betas": [
+      0,
+      0
+    ],
+    "direct_bf16": 1.0,
+    "direct_moment_dtype": "torch.bfloat16",
+    "fp32_parameter": 0.9899983406066895,
+    "lr": 0.0001,
+    "master_bf16_copy": 0.98828125,
+    "master_fp32": 0.9899983406066895,
+    "master_moment_dtype": "torch.float32",
+    "scope": "Synthetic constant gradients; isolated parameter-update rounding",
+    "steps": 100,
+    "weight_decay": 0
+  },
+  "restore_all_records_equal": true,
+  "scope": {
+    "device": "cpu",
+    "gpu_or_convergence_measured": false,
+    "implementation": "ordinary Adam/AdamW, foreach=False, fused=False",
+    "memory": "logical tensor payload or arithmetic model, not allocator peak",
+    "precision": "constant synthetic gradients and explicit master recipe",
+    "resume": "in-memory public state_dict reload",
+    "trace_dtype": "float64"
+  },
+  "state_inventory": {
+    "bf16": {
+      "gradient": {
+        "device": "cpu",
+        "dtype": "torch.bfloat16",
+        "element_bytes": 2,
+        "nbytes": 16,
+        "numel": 8
+      },
+      "logical_bytes_including_step": 68,
+      "parameter": {
+        "device": "cpu",
+        "dtype": "torch.bfloat16",
+        "element_bytes": 2,
+        "nbytes": 16,
+        "numel": 8
+      },
+      "scope": "Logical CPU tensor payload, not allocator or peak GPU memory",
+      "state": {
+        "exp_avg": {
+          "device": "cpu",
+          "dtype": "torch.bfloat16",
+          "element_bytes": 2,
+          "nbytes": 16,
+          "numel": 8
+        },
+        "exp_avg_sq": {
+          "device": "cpu",
+          "dtype": "torch.bfloat16",
+          "element_bytes": 2,
+          "nbytes": 16,
+          "numel": 8
+        },
+        "step": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 4,
+          "numel": 1
+        }
+      },
+      "state_before_first_step": 0
+    },
+    "fp32": {
+      "gradient": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "element_bytes": 4,
+        "nbytes": 32,
+        "numel": 8
+      },
+      "logical_bytes_including_step": 132,
+      "parameter": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "element_bytes": 4,
+        "nbytes": 32,
+        "numel": 8
+      },
+      "scope": "Logical CPU tensor payload, not allocator or peak GPU memory",
+      "state": {
+        "exp_avg": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 32,
+          "numel": 8
+        },
+        "exp_avg_sq": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 32,
+          "numel": 8
+        },
+        "step": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 4,
+          "numel": 1
+        }
+      },
+      "state_before_first_step": 0
+    },
+    "fp32_amsgrad": {
+      "gradient": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "element_bytes": 4,
+        "nbytes": 32,
+        "numel": 8
+      },
+      "logical_bytes_including_step": 164,
+      "parameter": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "element_bytes": 4,
+        "nbytes": 32,
+        "numel": 8
+      },
+      "scope": "Logical CPU tensor payload, not allocator or peak GPU memory",
+      "state": {
+        "exp_avg": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 32,
+          "numel": 8
+        },
+        "exp_avg_sq": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 32,
+          "numel": 8
+        },
+        "max_exp_avg_sq": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 32,
+          "numel": 8
+        },
+        "step": {
+          "device": "cpu",
+          "dtype": "torch.float32",
+          "element_bytes": 4,
+          "nbytes": 4,
+          "numel": 1
+        }
+      },
+      "state_before_first_step": 0
+    }
+  },
+  "weights_only_final_parameter": 0.9314542843148464,
+  "weights_only_final_step": 2,
+  "zero_grad": {
+    "none_gradient_step_preserves_parameter": true,
+    "none_stays_none_after_zero_grad_false": true,
+    "parameter_steps": [
+      1,
+      2,
+      2
+    ],
+    "parameters": [
+      0.890000001,
+      0.8140941765241887,
+      0.8140941765241887
+    ],
+    "zero_gradient_step_changes_parameter": true
+  },
+  "zero_gradient_comparison": {
+    "adam_l2": {
+      "adaptive_delta": 0.09999999000000102,
+      "applied": true,
+      "decay_delta": 0.0,
+      "gradient_used": 0.1,
+      "m_hat": 0.1,
+      "parameter": 0.900000009999999,
+      "state": {
+        "m": 0.009999999999999998,
+        "step": 1,
+        "v": 1.0000000000000011e-05
+      },
+      "v_hat": 0.010000000000000002
+    },
+    "adamw": {
+      "adaptive_delta": 0.0,
+      "applied": true,
+      "decay_delta": 0.010000000000000002,
+      "gradient_used": 0.0,
+      "m_hat": 0.0,
+      "parameter": 0.99,
+      "state": {
+        "m": 0.0,
+        "step": 1,
+        "v": 0.0
+      },
+      "v_hat": 0.0
+    }
+  }
+}

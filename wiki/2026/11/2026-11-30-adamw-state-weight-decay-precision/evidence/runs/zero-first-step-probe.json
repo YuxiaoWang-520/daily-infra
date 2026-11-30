@@ -1,0 +1,21 @@
+{
+  "scope": "Additional actual CPU float64 first-zero-gradient contrast",
+  "results": {
+    "adamw": {
+      "gradient": 0.0,
+      "parameter": 0.99,
+      "step": 1,
+      "m": 0.0,
+      "v": 0.0,
+      "state_tensors": 3
+    },
+    "adam": {
+      "gradient": 0.0,
+      "parameter": 0.900000009999999,
+      "step": 1,
+      "m": 0.009999999999999998,
+      "v": 1.0000000000000011e-05,
+      "state_tensors": 3
+    }
+  }
+}

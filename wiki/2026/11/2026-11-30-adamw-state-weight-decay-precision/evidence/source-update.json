@@ -1,0 +1,39 @@
+{
+  "checked_at": "2026-11-30T11:03:29+08:00",
+  "cache_checkout_preserved": "4892050dadb28d1ca1065268e35084747967e34e",
+  "main": "b092b64cfdac8860cb1979526c38b3e61e0cc797",
+  "stable": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+  "whole_files_equal_main_stable": {
+    "torch/optim/adamw.py": true,
+    "torch/optim/adam.py": true,
+    "torch/optim/optimizer.py": false
+  },
+  "actual_commands": [
+    {
+      "command": "git fetch --no-tags origin main",
+      "exit_code": 0,
+      "scope": "target repository"
+    },
+    {
+      "command": "git -C .cache/upstream/pytorch fetch --no-tags --depth=1 origin main",
+      "exit_code": 0,
+      "output": "From https://github.com/pytorch/pytorch\n * branch main -> FETCH_HEAD\n + 26bbfa3...b092b64 main -> origin/main (forced update)"
+    },
+    {
+      "command": "git -C .cache/upstream/pytorch fetch --no-tags --depth=1 origin refs/tags/v2.15.0:refs/tags/v2.15.0",
+      "exit_code": 0
+    },
+    {
+      "command": "gh api repos/pytorch/pytorch --jq .default_branch",
+      "exit_code": 0,
+      "output": "main"
+    },
+    {
+      "command": "gh api repos/pytorch/pytorch/releases/latest --jq '{tag_name,published_at,target_commitish}'",
+      "exit_code": 0,
+      "release_tag": "v2.15.0",
+      "published_at": "2026-10-28T17:09:49Z"
+    }
+  ],
+  "command_recording": "Executable paths normalized to basenames; command arguments and observed results retained."
+}

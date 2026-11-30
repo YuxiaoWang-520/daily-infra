@@ -1,0 +1,118 @@
+{
+  "scope": "CPU ordinary optimizers and synthetic gradients; memory payload models, no GPU performance or convergence measurement",
+  "environment": {
+    "python": "3.12.16",
+    "torch": "2.15.0",
+    "torch_build_commit": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e",
+    "platform": "Darwin",
+    "machine": "arm64",
+    "cuda_available": false,
+    "ruff": "ruff 0.17.3"
+  },
+  "runs": [
+    {
+      "log": "unittest.txt",
+      "command": [
+        "<python>",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".",
+        "-p",
+        "test_answers.py",
+        "-v"
+      ],
+      "cwd": "code",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "started_at": "2026-11-30T11:10:59+08:00",
+      "elapsed_seconds": 1.667,
+      "exit_code": 0,
+      "timed_out": false
+    },
+    {
+      "log": "unittest-optimized.txt",
+      "command": [
+        "<python>",
+        "-O",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".",
+        "-p",
+        "test_answers.py",
+        "-v"
+      ],
+      "cwd": "code",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "started_at": "2026-11-30T11:10:59+08:00",
+      "elapsed_seconds": 3.565,
+      "exit_code": 0,
+      "timed_out": false
+    },
+    {
+      "log": "ruff.txt",
+      "command": [
+        "<ruff>",
+        "check",
+        "."
+      ],
+      "cwd": "code",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "started_at": "2026-11-30T11:10:59+08:00",
+      "elapsed_seconds": 0.05,
+      "exit_code": 0,
+      "timed_out": false
+    },
+    {
+      "log": "ruff-format.txt",
+      "command": [
+        "<ruff>",
+        "format",
+        "--check",
+        "."
+      ],
+      "cwd": "code",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "started_at": "2026-11-30T11:10:59+08:00",
+      "elapsed_seconds": 0.049,
+      "exit_code": 0,
+      "timed_out": false
+    },
+    {
+      "log": "cli.txt",
+      "command": [
+        "<python>",
+        "run_answers.py",
+        "--output-dir",
+        "../evidence/runs/cpu"
+      ],
+      "cwd": "code",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "started_at": "2026-11-30T11:10:59+08:00",
+      "elapsed_seconds": 1.659,
+      "exit_code": 0,
+      "timed_out": false
+    }
+  ],
+  "code_sha256": {
+    "answers.py": "5cf302484c63343b323298584f1e87542114eafa0a2d083c61b63a072f6f917b",
+    "exercises.py": "0ffd576ee507657b8bc21087a60fdc363f80aece38212bd8ef4c2c75f3583d8d",
+    "run_answers.py": "d1687d07dadb65ad99dc08baef93d41d5532235075f6debea09c1a278c8484e7",
+    "runtime_demo.py": "55384f03161e224fddd198d215044b999e10e3ebb0d220f7701e441f9194bb5a",
+    "test_answers.py": "0f37d321d6097e51716fe4ea2274fc4c830660bc52f2aec31d419ddc7773b573"
+  },
+  "red_phase": "red-tests.txt",
+  "test_count": 29
+}

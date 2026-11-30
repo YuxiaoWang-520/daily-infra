@@ -1,0 +1,40 @@
+{
+  "report_kind": "Primary-author summary of actual independent agent reports; not raw stdout",
+  "scope": "Five article Python files and code/.ruff.toml, read only; no independent tutorial or upstream audit",
+  "specialist_attempt": {
+    "agent": "/root/nov30_python_review",
+    "role": "python-reviewer",
+    "result": "Failed before executing because gpt-5.4 is unsupported for this ChatGPT account"
+  },
+  "independent_fallback": {
+    "agent": "/root/nov30_python_fallback",
+    "role": "Independent general Python correctness and security reviewer",
+    "model": "gpt-5.6-terra",
+    "reasoning_effort": "max",
+    "mutations": "None; no edits, installs or Git changes; temporary CLI output automatically removed",
+    "actual_checks_passed": 71,
+    "checks": [
+      "Independent Decimal oracle: three varied beta/decay cases, eight scalar fields each, 24 comparisons",
+      "Actual CPU Adam and AdamW traces, None versus zero, parameter-step clocks",
+      "Public state_dict reload versus weights-only restoration",
+      "Numeric and type-boundary rejection",
+      "Direct BF16 versus FP32 master update probes",
+      "Strict JSON parsing, repeated exclusive output path rejection and original output preservation",
+      "Corrected FP32 master gradient model equals 18000000000 logical bytes"
+    ],
+    "findings": [],
+    "result": "No CRITICAL, HIGH, MEDIUM or LOW findings",
+    "reviewed_code_sha256": {
+      "answers.py": "5cf302484c63343b323298584f1e87542114eafa0a2d083c61b63a072f6f917b",
+      "runtime_demo.py": "55384f03161e224fddd198d215044b999e10e3ebb0d220f7701e441f9194bb5a",
+      "test_answers.py": "0f37d321d6097e51716fe4ea2274fc4c830660bc52f2aec31d419ddc7773b573",
+      "exercises.py": "0ffd576ee507657b8bc21087a60fdc363f80aece38212bd8ef4c2c75f3583d8d",
+      "run_answers.py": "83f741abf81208e39eb752b1cd143711ffd36ee605bf7a56d8269f20c9f7e879"
+    },
+    "limitations": [
+      "Did not repeat the full 29-test or Ruff suite",
+      "No GPU, convergence, performance or allocator-peak measurement",
+      "No multi-process or hostile multi-user filesystem testing"
+    ]
+  }
+}

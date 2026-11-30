@@ -1,0 +1,36 @@
+{
+  "checked_at": "2026-11-30T11:26:03+08:00",
+  "status": "pass",
+  "article": "wiki/2026/11/2026-11-30-adamw-state-weight-decay-precision",
+  "article_files": 53,
+  "payload_files_sha256": 51,
+  "payload_bytes": 182345,
+  "checksum_exclusions": [
+    "evidence/SHA256SUMS",
+    "evidence/delivery-check.json"
+  ],
+  "required_files_present": true,
+  "local_markdown_links_checked": 174,
+  "broken_links": [],
+  "privacy_categories_scanned": [
+    "personal_home",
+    "mac_temp",
+    "private_key",
+    "github_token",
+    "aws_key",
+    "internal_domain",
+    "private_ip"
+  ],
+  "privacy_findings": [],
+  "ast_and_strict_json_pass": true,
+  "index_count": 36,
+  "same_day_articles": 1,
+  "draft_removed_by_archive": true,
+  "published_status_and_next_topic_consistent": true,
+  "execution_and_independent_review_code_hashes_match": true,
+  "scope": "Only this reviewed article plus wiki/index.md and ROADMAP.md",
+  "limitations": [
+    "Pattern scan is not a general repository/history security audit",
+    "No Mermaid rendering or GPU/distributed/performance/convergence validation"
+  ]
+}

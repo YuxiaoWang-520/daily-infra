@@ -1,0 +1,10 @@
+E501 Line too long (90 > 88)
+ --> exercises.py:1:89
+  |
+1 | """Exercise starters. Contracts are complete; implementations are intentionally absent."""
+  |                                                                                         ^^
+2 |
+3 | from collections.abc import Sequence
+  |
+
+Found 1 error.

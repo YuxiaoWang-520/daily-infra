@@ -1,0 +1,30 @@
+{
+  "requested_on": "2026-11-30",
+  "timezone": "Asia/Shanghai",
+  "initial_search": {
+    "provider": "Parallel MCP",
+    "status": "rate_limited",
+    "http_status": 429,
+    "result": "No evidence returned; continued with an existing web tool. No authentication or application configuration changes."
+  },
+  "fallback": {
+    "provider": "web.run",
+    "status": "primary_sources_read",
+    "search_queries": [
+      "AdamW Decoupled Weight Decay Regularization original paper arxiv 1711.05101",
+      "Adam A Method for Stochastic Optimization original paper 1412.6980 algorithm",
+      "site:docs.pytorch.org/docs/2.15/generated/torch.optim.AdamW.html weight_decay foreach"
+    ]
+  },
+  "sources": [
+    {"url":"https://arxiv.org/html/1711.05101v3","read":"Section 2, Equation 1, Propositions 1 and 2, Algorithm 2 and adjacent interpretation","version":"v3, 2019-01-04"},
+    {"url":"https://arxiv.org/abs/1711.05101","read":"Original submission and revision dates"},
+    {"url":"https://arxiv.org/html/1412.6980v9","read":"HTML contains embedded PDF only; not mistaken for complete algorithm text","status":"insufficient_html"},
+    {"url":"https://arxiv.org/pdf/1412.6980v9","read":"Algorithm 1 on physical page 2, Sections 2 and 3; cached PDF page 2 rendered and visually inspected","version":"v9, 2017-01-30"},
+    {"url":"https://arxiv.org/abs/1412.6980","read":"Original submission metadata"},
+    {"url":"https://docs.pytorch.org/docs/2.15/generated/torch.optim.AdamW.html","read":"Algorithm, options, foreach and fused notes"},
+    {"url":"https://docs.pytorch.org/docs/2.15/generated/torch.optim.Optimizer.zero_grad.html","read":"None versus zero-gradient behavior"},
+    {"url":"https://docs.pytorch.org/docs/2.15/generated/torch.optim.adamw.adamw_function.html","read":"CUDA fused support note, also verified in fixed-source docstring"}
+  ],
+  "archive_policy": "Own notes, fixed-source snippets and metadata only; no full webpage copies; original Adam PDF stays in ignored upstream cache."
+}

@@ -1,0 +1,10 @@
+{
+  "url": "https://arxiv.org/pdf/1412.6980v9",
+  "cache_path": ".cache/upstream/papers/1412.6980v9.pdf",
+  "pdf_sha256": "eab9c73ae2ceda884b94830bda99312254bac4806f6c9f045cbab90721ecda31",
+  "visual_inspection_page": 2,
+  "render_command": "pdftoppm -f 2 -l 2 -singlefile -scale-to 1600 -png <cached-pdf> <owned-render-prefix>",
+  "redistribution": "Only own notes and metadata are published; original paper stays in ignored upstream cache.",
+  "visual_inspected": true,
+  "visual_inspection_scope": "Algorithm 1, epsilon outside sqrt, biased moments and bias correction on physical page 2; section 2 introduction and computation-order note also read"
+}

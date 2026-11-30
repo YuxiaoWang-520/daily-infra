@@ -1,0 +1,11 @@
+flowchart TD
+    A[该参数的 grad] --> B{grad 是 None 吗}
+    B -->|是| C[普通 AdamW 跳过该参数，参数与状态不变]
+    B -->|否，包括零张量| D[读取并推进该参数的 step]
+    D --> E[AdamW：原梯度进入 m 与 v]
+    D --> F[参数单独乘以 1 - lr × weight_decay]
+    E --> G[偏差修正后计算自适应更新]
+    F --> H[减去自适应更新并保存参数]
+    G --> H
+    D -. 耦合 Adam 对照 .-> I[先把 weight_decay × 参数加进梯度]
+    I -.-> J[修改后的梯度进入 m 与 v]
