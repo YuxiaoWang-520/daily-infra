@@ -1,0 +1,44 @@
+@register_single_dim_strategy(
+    [aten.linalg_vector_norm.default, aten.norm.Scalar],
+    schema_info=RuntimeSchemaInfo(1),
+    allow_uneven_sharding=True,
+    allow_unbacked_sharding=False,
+)
+def vector_norm_single_dim_strategy(
+    op: torch._ops.OpOverload,
+    args_schema: tuple[Any, ...],
+    kwargs_schema: dict[str, Any],
+) -> list[list[Placement | _ShardingPlaceholder]]:
+    """Vector norm: linear reduction with NormPartial.
+
+    S(reduction_dim)->_NormPartial(ord) rules appear as false positives in
+    strategy_validation because the validator doesn't enumerate _NormPartial
+    as an output placement. The rules are correct at runtime.
+    TODO: remove this comment when _NormPartial is deprecated.
+    """
+    input_meta = args_schema[0]
+    if not isinstance(input_meta, TensorMeta):
+        raise AssertionError(f"Expected TensorMeta, got {type(input_meta)}")
+    ndim = len(input_meta.shape)
+
+    norm_type = args_schema[1] if len(args_schema) > 1 else 2
+    if not isinstance(norm_type, (int, float, str)):
+        raise AssertionError(f"Expected int, float, or str, got {type(norm_type)}")
+    dim, keepdim = _dim_keepdim_from_schema(op, args_schema)
+    dims = _infer_reduction_dims(dim, ndim, op)
+
+    return _reduction_single_dim_strategy(
+        args_schema,
+        reduction_dims=dims,
+        keep_dim=cast(bool, keepdim),
+        reduction_linear=True,
+        reduction_op=_get_norm_reduction_op(norm_type),
+    )
+
+
+register_single_dim_strategy(
+    [aten._foreach_norm.Scalar],
+    schema_info=RuntimeSchemaInfo(1, needs_pytree=True),
+    allow_uneven_sharding=True,
+    allow_unbacked_sharding=False,
+)(vector_norm_single_dim_strategy)

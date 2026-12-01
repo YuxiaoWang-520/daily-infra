@@ -1,0 +1,84 @@
+{
+  "recorded_at": "2026-12-01T11:13:26.946143+08:00",
+  "mandatory_specialist_attempt": {
+    "task": "dec01_python_review",
+    "role": "python-reviewer",
+    "result": "not_executed",
+    "reason": "The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account."
+  },
+  "actual_review": {
+    "task": "dec01_python_fallback",
+    "role": "independent general Python reviewer; not the fixed specialist",
+    "model": "gpt-5.6-terra",
+    "reasoning_effort": "max",
+    "scope": "six Python files and code/.ruff.toml only; read-only; no dependency installation or Git mutation",
+    "findings": [],
+    "severity_counts": {
+      "CRITICAL": 0,
+      "HIGH": 0,
+      "MEDIUM": 0,
+      "LOW": 0
+    },
+    "code_sha256": {
+      "code/answers.py": "2727f3bd5e400b44322a0faf209fcba6d496183b735a936e1fd28d20d20b7f5d",
+      "code/distributed_demo.py": "8bf043b97752177694d55276587e9db83cba94b6d5f4dcc88cd9b6e1434197b3",
+      "code/exercises.py": "d2714c0172e3ca3033096f42fa8bb9262825a343708b45d171866e7b0088ccc1",
+      "code/run_answers.py": "f36cdf0e2d5947b50b057fcacf60024db7c48a48d449bdfe22fe695c41acb8c5",
+      "code/runtime_demo.py": "143c5a8365a6129b394a088df58fa927511c5fcb328f6adac89bd3ad1dd63cc4",
+      "code/test_answers.py": "5e0753f080dc4f80d02ea2b5575f7109013141dcf945713cb9a8f63389185c81"
+    },
+    "executed_checks": [
+      {
+        "name": "independent analytic/runtime assertions",
+        "assertions": 11,
+        "result": "passed",
+        "includes": [
+          "large finite norm",
+          "unrepresentable norm rejection",
+          "weighted cancellation 1e308 + -1e308 + 1 = 1",
+          "overflow and bool rejection",
+          "ownership norm",
+          "nonfinite native behavior",
+          "strict JSON serialization"
+        ]
+      },
+      {
+        "name": "real CLI with two local Gloo ranks and DTensor",
+        "exit_code": 0,
+        "duration_seconds_approx": 8.8,
+        "result": "passed",
+        "warning": "Gloo hostname resolution fell back to loopback; no config changed"
+      },
+      {
+        "name": "strict JSON and distributed semantic assertions",
+        "assertions": 20,
+        "result": "passed"
+      },
+      {
+        "name": "same output directory collision",
+        "exit_code": 1,
+        "result": "expected FileExistsError before worker creation; existing report protected"
+      },
+      {
+        "name": "post-exit worker check",
+        "command": "pgrep -af -- '--multiprocessing-fork'",
+        "exit_code": 1,
+        "result": "no residual spawn workers observed"
+      }
+    ],
+    "not_repeated": [
+      "full unittest",
+      "optimized unittest",
+      "Ruff",
+      "format"
+    ],
+    "not_tested": [
+      "Gloo absent",
+      "injected rank crash/timeout",
+      "GPU/NCCL/FSDP model",
+      "permissions or disk failure"
+    ],
+    "cleanup": "reviewer removed its own temporary output; reviewed source hashes unchanged"
+  },
+  "main_acceptance": "Accepted the bounded independent review; MAIN remains responsible for technical/teaching reviews and final publication."
+}

@@ -1,0 +1,141 @@
+{
+  "observed_at": "2026-12-01T11:06:04.476135+08:00",
+  "main_commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+  "stable_tag": "v2.15.0",
+  "stable_commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+  "license_sha256": "bd018feef8825e88181c84eb7e3aa4eafb8f08a20d9fd6ef948569610c4a3e43",
+  "fragments": [
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/nn/utils/clip_grad.py",
+      "start_line": 49,
+      "end_line": 55,
+      "whole_file_sha256": "af5d3d487773959e0bf28351e3ffe20facc7afac428cd79b8899c11c5fa57672",
+      "excerpt_sha256": "3e6b1622fdbed83d1b672607255417123cbc5f7eb55ff37de01a08c6581bc02c",
+      "archive": "evidence/upstream/pytorch/main-clip_grad.py-L49-L55.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/nn/utils/clip_grad.py#L49-L55"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/nn/utils/clip_grad.py",
+      "start_line": 84,
+      "end_line": 127,
+      "whole_file_sha256": "af5d3d487773959e0bf28351e3ffe20facc7afac428cd79b8899c11c5fa57672",
+      "excerpt_sha256": "ce8d3c654b2958a78aa561aa97d4f9bd2609d850395b66e89049f9cb9d1964e8",
+      "archive": "evidence/upstream/pytorch/main-clip_grad.py-L84-L127.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/nn/utils/clip_grad.py#L84-L127"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/nn/utils/clip_grad.py",
+      "start_line": 165,
+      "end_line": 191,
+      "whole_file_sha256": "af5d3d487773959e0bf28351e3ffe20facc7afac428cd79b8899c11c5fa57672",
+      "excerpt_sha256": "82bd4b6d6df36ef286501df4ff96e15d79ed39305afc46e5615deeda2a019990",
+      "archive": "evidence/upstream/pytorch/main-clip_grad.py-L165-L191.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/nn/utils/clip_grad.py#L165-L191"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/nn/utils/clip_grad.py",
+      "start_line": 195,
+      "end_line": 243,
+      "whole_file_sha256": "af5d3d487773959e0bf28351e3ffe20facc7afac428cd79b8899c11c5fa57672",
+      "excerpt_sha256": "ec7e5ef692a2f1679f547a8899fd9d29e934b1f8791d78546821927483d379ca",
+      "archive": "evidence/upstream/pytorch/main-clip_grad.py-L195-L243.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/nn/utils/clip_grad.py#L195-L243"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/distributed/fsdp/fully_sharded_data_parallel.py",
+      "start_line": 1083,
+      "end_line": 1117,
+      "whole_file_sha256": "2a605757bad2ea20a7aed7be3f2e24815a91b1bee259ecdc310655f3fe352dda",
+      "excerpt_sha256": "43a223a6edae07a3f22f6b49d075049aa3d3d3568aee30f8ecff25e9034325d7",
+      "archive": "evidence/upstream/pytorch/main-fully_sharded_data_parallel.py-L1083-L1117.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/distributed/fsdp/fully_sharded_data_parallel.py#L1083-L1117"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/distributed/fsdp/fully_sharded_data_parallel.py",
+      "start_line": 1126,
+      "end_line": 1166,
+      "whole_file_sha256": "2a605757bad2ea20a7aed7be3f2e24815a91b1bee259ecdc310655f3fe352dda",
+      "excerpt_sha256": "c8b5df22701cd9294ad2fe8f8e82a861f5d28d5f9265d27ecd020f62e875364b",
+      "archive": "evidence/upstream/pytorch/main-fully_sharded_data_parallel.py-L1126-L1166.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/distributed/fsdp/fully_sharded_data_parallel.py#L1126-L1166"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/distributed/fsdp/fully_sharded_data_parallel.py",
+      "start_line": 1176,
+      "end_line": 1214,
+      "whole_file_sha256": "2a605757bad2ea20a7aed7be3f2e24815a91b1bee259ecdc310655f3fe352dda",
+      "excerpt_sha256": "a0cd30234532558420954b0b89ea9123fa37f8256bce06ae3a75effcf3feccc1",
+      "archive": "evidence/upstream/pytorch/main-fully_sharded_data_parallel.py-L1176-L1214.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/distributed/fsdp/fully_sharded_data_parallel.py#L1176-L1214"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/distributed/fsdp/fully_sharded_data_parallel.py",
+      "start_line": 2121,
+      "end_line": 2151,
+      "whole_file_sha256": "2a605757bad2ea20a7aed7be3f2e24815a91b1bee259ecdc310655f3fe352dda",
+      "excerpt_sha256": "a3be2e4ba6b8715068dfc49960a55226359c08b83c428d412cb7855b8e28c550",
+      "archive": "evidence/upstream/pytorch/main-fully_sharded_data_parallel.py-L2121-L2151.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/distributed/fsdp/fully_sharded_data_parallel.py#L2121-L2151"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/distributed/tensor/_ops/_math_ops.py",
+      "start_line": 63,
+      "end_line": 118,
+      "whole_file_sha256": "e3a21f1fec42a70e1cca2b5e21a7a93c02e95adba55d7cb1bf5c25b534942a39",
+      "excerpt_sha256": "469ca816c7fe2ebf39d863e35712abbefd2923941104da67385c896095e07112",
+      "archive": "evidence/upstream/pytorch/main-_math_ops.py-L63-L118.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/distributed/tensor/_ops/_math_ops.py#L63-L118"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+      "path": "torch/distributed/tensor/_ops/_math_ops.py",
+      "start_line": 978,
+      "end_line": 1021,
+      "whole_file_sha256": "e3a21f1fec42a70e1cca2b5e21a7a93c02e95adba55d7cb1bf5c25b534942a39",
+      "excerpt_sha256": "fd166df81407513fbc34e0a077b8dcd2371f67640544a27f4ffcf45dd51f4dd9",
+      "archive": "evidence/upstream/pytorch/main-_math_ops.py-L978-L1021.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7/torch/distributed/tensor/_ops/_math_ops.py#L978-L1021"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+      "path": "torch/nn/utils/clip_grad.py",
+      "start_line": 49,
+      "end_line": 57,
+      "whole_file_sha256": "5e30dac17eb0311ab1a12e46ed2484decb66165427644d2601d13570ab0ee4d7",
+      "excerpt_sha256": "90ff8e12fdc7b62fc59fbb6d47a55fd1d7e2eb41f53710aeaa4a02252719e418",
+      "archive": "evidence/upstream/pytorch/stable-clip_grad.py-L49-L57.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457/torch/nn/utils/clip_grad.py#L49-L57"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+      "path": "torch/nn/utils/clip_grad.py",
+      "start_line": 185,
+      "end_line": 232,
+      "whole_file_sha256": "5e30dac17eb0311ab1a12e46ed2484decb66165427644d2601d13570ab0ee4d7",
+      "excerpt_sha256": "abf193fa6fcb34e333d9a3ef51e875e4b7e3d8137694d74202313e351de00254",
+      "archive": "evidence/upstream/pytorch/stable-clip_grad.py-L185-L232.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457/torch/nn/utils/clip_grad.py#L185-L232"
+    }
+  ]
+}

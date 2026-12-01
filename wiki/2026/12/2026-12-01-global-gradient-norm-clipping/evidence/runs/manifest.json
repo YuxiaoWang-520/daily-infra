@@ -1,0 +1,51 @@
+{
+  "at": "2026-12-01T11:04:45.938279+08:00",
+  "code_sha256": {
+    "code/answers.py": "2727f3bd5e400b44322a0faf209fcba6d496183b735a936e1fd28d20d20b7f5d",
+    "code/distributed_demo.py": "8bf043b97752177694d55276587e9db83cba94b6d5f4dcc88cd9b6e1434197b3",
+    "code/exercises.py": "d2714c0172e3ca3033096f42fa8bb9262825a343708b45d171866e7b0088ccc1",
+    "code/run_answers.py": "f36cdf0e2d5947b50b057fcacf60024db7c48a48d449bdfe22fe695c41acb8c5",
+    "code/runtime_demo.py": "143c5a8365a6129b394a088df58fa927511c5fcb328f6adac89bd3ad1dd63cc4",
+    "code/test_answers.py": "5e0753f080dc4f80d02ea2b5575f7109013141dcf945713cb9a8f63389185c81"
+  },
+  "runs": {
+    "unittest": {
+      "at": "2026-12-01T11:04:37.544617+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <python> -m unittest discover -s code -p test_answers.py -v",
+      "exit_code": 0,
+      "log": "evidence/runs/unittest.txt",
+      "output_tail": "erflow) ... ok\ntest_mixed_replicated_coordinate_counted_once (test_answers.AnalyticTests.test_mixed_replicated_coordinate_counted_once) ... ok\ntest_per_shard_clipping_exceeds_global_limit (test_answers.AnalyticTests.test_per_shard_clipping_exceeds_global_limit) ... ok\ntest_unrepresentable_norm_rejected (test_answers.AnalyticTests.test_unrepresentable_norm_rejected) ... ok\ntest_zero_and_empty (test_answers.AnalyticTests.test_zero_and_empty) ... ok\ntest_cpu_device_is_explicit (test_answers.NativeTests.test_cpu_device_is_explicit) ... ok\ntest_cpu_scaler_unscale_precedes_clipping (test_answers.NativeTests.test_cpu_scaler_unscale_precedes_clipping) ... ok\ntest_fixed_experiment_preserves_rng (test_answers.NativeTests.test_fixed_experiment_preserves_rng) ... ok\ntest_native_returns_pre_norm_and_mutates_gradients (test_answers.NativeTests.test_native_returns_pre_norm_and_mutates_gradients) ... ok\ntest_native_split_parameters_and_foreach (test_answers.NativeTests.test_native_split_parameters_and_foreach) ... ok\ntest_no_gradients_returns_zero (test_answers.NativeTests.test_no_gradients_returns_zero) ... ok\ntest_none_gradients_are_omitted (test_answers.NativeTests.test_none_gradients_are_omitted) ... ok\ntest_nonfinite_default_is_not_a_repair (test_answers.NativeTests.test_nonfinite_default_is_not_a_repair) ... ok\ntest_nonfinite_raises_before_mutation (test_answers.NativeTests.test_nonfinite_raises_before_mutation) ... ok\ntest_partial_accumulation_clipping_changes_direction (test_answers.NativeTests.test_partial_accumulation_clipping_changes_direction) ... ok\ntest_sgd_update_bound_and_adamw_counterexample (test_answers.NativeTests.test_sgd_update_bound_and_adamw_counterexample) ... ok\n\n----------------------------------------------------------------------\nRan 28 tests in 0.714s\n\nOK\n"
+    },
+    "unittest-optimized": {
+      "at": "2026-12-01T11:04:37.546075+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <python> -O -m unittest discover -s code -p test_answers.py -v",
+      "exit_code": 0,
+      "log": "evidence/runs/unittest-optimized.txt",
+      "output_tail": "erflow) ... ok\ntest_mixed_replicated_coordinate_counted_once (test_answers.AnalyticTests.test_mixed_replicated_coordinate_counted_once) ... ok\ntest_per_shard_clipping_exceeds_global_limit (test_answers.AnalyticTests.test_per_shard_clipping_exceeds_global_limit) ... ok\ntest_unrepresentable_norm_rejected (test_answers.AnalyticTests.test_unrepresentable_norm_rejected) ... ok\ntest_zero_and_empty (test_answers.AnalyticTests.test_zero_and_empty) ... ok\ntest_cpu_device_is_explicit (test_answers.NativeTests.test_cpu_device_is_explicit) ... ok\ntest_cpu_scaler_unscale_precedes_clipping (test_answers.NativeTests.test_cpu_scaler_unscale_precedes_clipping) ... ok\ntest_fixed_experiment_preserves_rng (test_answers.NativeTests.test_fixed_experiment_preserves_rng) ... ok\ntest_native_returns_pre_norm_and_mutates_gradients (test_answers.NativeTests.test_native_returns_pre_norm_and_mutates_gradients) ... ok\ntest_native_split_parameters_and_foreach (test_answers.NativeTests.test_native_split_parameters_and_foreach) ... ok\ntest_no_gradients_returns_zero (test_answers.NativeTests.test_no_gradients_returns_zero) ... ok\ntest_none_gradients_are_omitted (test_answers.NativeTests.test_none_gradients_are_omitted) ... ok\ntest_nonfinite_default_is_not_a_repair (test_answers.NativeTests.test_nonfinite_default_is_not_a_repair) ... ok\ntest_nonfinite_raises_before_mutation (test_answers.NativeTests.test_nonfinite_raises_before_mutation) ... ok\ntest_partial_accumulation_clipping_changes_direction (test_answers.NativeTests.test_partial_accumulation_clipping_changes_direction) ... ok\ntest_sgd_update_bound_and_adamw_counterexample (test_answers.NativeTests.test_sgd_update_bound_and_adamw_counterexample) ... ok\n\n----------------------------------------------------------------------\nRan 28 tests in 1.647s\n\nOK\n"
+    },
+    "ruff": {
+      "at": "2026-12-01T11:04:37.545920+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <ruff> check code",
+      "exit_code": 0,
+      "log": "evidence/runs/ruff.txt",
+      "output_tail": "All checks passed!\n"
+    },
+    "ruff-format": {
+      "at": "2026-12-01T11:04:37.546132+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <ruff> format --check code",
+      "exit_code": 0,
+      "log": "evidence/runs/ruff-format.txt",
+      "output_tail": "6 files already formatted\n"
+    },
+    "cli": {
+      "at": "2026-12-01T11:04:37.543032+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <python> code/run_answers.py --output-dir evidence/runs/cpu",
+      "exit_code": 0,
+      "log": "evidence/runs/cli.txt",
+      "output_tail": "Saved results.json; inspect distributed.status for actual coverage.\n[W1201 11:04:44.292732000 ProcessGroupGloo.cpp:559] Warning: Unable to resolve hostname to a (local) address. Using the loopback address as fallback. Manually set the network interface to bind to with GLOO_SOCKET_IFNAME. (function operator())\n[W1201 11:04:44.293809000 ProcessGroupGloo.cpp:559] Warning: Unable to resolve hostname to a (local) address. Using the loopback address as fallback. Manually set the network interface to bind to with GLOO_SOCKET_IFNAME. (function operator())\n"
+    }
+  },
+  "execution_directory_when_run": "drafts/2026-12-01-global-gradient-norm-clipping",
+  "archive_note": "The directory was moved intact after review; all six Python hashes match the tested and independently reviewed versions.",
+  "ruff_version": "ruff 0.17.3"
+}

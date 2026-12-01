@@ -1,0 +1,39 @@
+{
+  "checked_at": "2026-12-01T11:18:41.244292+08:00",
+  "status": "passed",
+  "article": "wiki/2026/12/2026-12-01-global-gradient-norm-clipping",
+  "article_git_payload_files": 49,
+  "payload_sha256_files": 47,
+  "payload_bytes_excluding_self_referential_reports": 151079,
+  "checksum_exclusions": [
+    "evidence/SHA256SUMS",
+    "evidence/delivery-check.json"
+  ],
+  "index_count": 37,
+  "today_articles": 1,
+  "local_markdown_links_checked": 168,
+  "links_by_file": {
+    "wiki/2026/12/2026-12-01-global-gradient-norm-clipping/README.md": 31,
+    "wiki/2026/12/2026-12-01-global-gradient-norm-clipping/references.md": 29,
+    "wiki/2026/12/2026-12-01-global-gradient-norm-clipping/review.md": 17,
+    "wiki/2026/12/2026-12-01-global-gradient-norm-clipping/evidence/paper-notes.md": 1,
+    "wiki/2026/12/2026-12-01-global-gradient-norm-clipping/evidence/official-notes.md": 1,
+    "wiki/2026/12/2026-12-01-global-gradient-norm-clipping/evidence/source-notes.md": 2,
+    "wiki/2026/12/2026-12-01-global-gradient-norm-clipping/code/README.md": 11,
+    "wiki/index.md": 39,
+    "ROADMAP.md": 37
+  },
+  "required_files_present": true,
+  "strict_json_and_python_ast": true,
+  "review_and_execution_hashes_match": true,
+  "diagram_matches": true,
+  "privacy_patterns_clear": true,
+  "scope_clean_except_authorized_article_index_roadmap": true,
+  "pending_staging_expected_files": 51,
+  "limitations": [
+    "No GPU/NCCL/full FSDP model test",
+    "No injected rank timeout or disk fault",
+    "Mermaid syntax inspected and source matched; no renderer run"
+  ],
+  "git_status_at_check": "locally archived; not committed yet; GitHub sync must be confirmed after commit and push"
+}

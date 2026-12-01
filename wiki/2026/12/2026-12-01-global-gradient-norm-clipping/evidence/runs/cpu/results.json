@@ -1,0 +1,170 @@
+{
+  "at": "2026-12-01T11:04:38.603033+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "torch": "2.15.0",
+    "torch_git_version": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e",
+    "cuda_available": false
+  },
+  "analytic": {
+    "full": {
+      "total_norm": 5.0,
+      "coefficient": 0.2,
+      "gradients": [
+        [
+          0.6000000000000001,
+          0.8
+        ]
+      ]
+    },
+    "disjoint_shards": {
+      "total_norm": 5.0,
+      "coefficient": 0.2,
+      "gradients": [
+        [
+          0.6000000000000001
+        ],
+        [
+          0.8
+        ]
+      ]
+    },
+    "accumulated": [
+      3.0,
+      4.0
+    ],
+    "mixed_ownership_norm": 13.0
+  },
+  "cpu": {
+    "full_gradient": {
+      "returned_pre_norm": 5.0,
+      "gradients": [
+        [
+          0.599999880000024,
+          0.799999840000032
+        ]
+      ],
+      "post_norm": 0.99999980000004
+    },
+    "split_parameter_tensors": {
+      "returned_pre_norm": 5.0,
+      "gradients": [
+        [
+          0.599999880000024
+        ],
+        [
+          0.799999840000032
+        ]
+      ],
+      "post_norm": 0.99999980000004
+    },
+    "accumulation": {
+      "clip_once": [
+        0.599999880000024,
+        0.799999840000032
+      ],
+      "clip_partial_each_backward": [
+        0.2425354901232504,
+        0.9701422838736551
+      ]
+    },
+    "amp_order": {
+      "scale": 8.0,
+      "gradients": {
+        "unscale_then_clip": [
+          0.599999880000024,
+          0.799999840000032
+        ],
+        "clip_then_unscale": [
+          0.07499999812500005,
+          0.09999999750000006
+        ]
+      }
+    },
+    "optimizer_bound": {
+      "max_norm": 0.1,
+      "lr": 0.1,
+      "sgd": {
+        "returned_pre_norm": 5.0,
+        "clipped_gradient": [
+          0.059999988000002405,
+          0.0799999840000032
+        ],
+        "parameter_delta": [
+          0.005999998800000239,
+          0.007999998400000319
+        ],
+        "update_norm": 0.009999998000000399
+      },
+      "adamw": {
+        "returned_pre_norm": 5.0,
+        "clipped_gradient": [
+          0.059999988000002405,
+          0.0799999840000032
+        ],
+        "parameter_delta": [
+          0.09999998333333282,
+          0.09999998749999905
+        ],
+        "update_norm": 0.14142133561336073
+      }
+    },
+    "nonfinite": {
+      "true": {
+        "error_type": "RuntimeError",
+        "returned_pre_norm": null,
+        "gradients": [
+          "inf",
+          1.0
+        ]
+      },
+      "false": {
+        "error_type": null,
+        "returned_pre_norm": "inf",
+        "gradients": [
+          "nan",
+          0.0
+        ]
+      }
+    }
+  },
+  "distributed": {
+    "status": "passed",
+    "backend": "gloo",
+    "world_size": 2,
+    "scope": "local CPU scalar AllReduce and DTensor; no FSDP-wrapped model/NCCL",
+    "ranks": [
+      {
+        "rank": 0,
+        "shard_value_before": 3.0,
+        "scalar_all_reduce_norm": 5.0,
+        "wrong_repeated_replica_norm": 7.0710678118654755,
+        "mixed_shard_and_replicated_norm": 13.0,
+        "dtensor_returned_pre_norm": 5.0,
+        "dtensor_local_gradient": [
+          0.599999880000024
+        ],
+        "dtensor_full_gradient": [
+          0.599999880000024,
+          0.799999840000032
+        ]
+      },
+      {
+        "rank": 1,
+        "shard_value_before": 4.0,
+        "scalar_all_reduce_norm": 5.0,
+        "wrong_repeated_replica_norm": 7.0710678118654755,
+        "mixed_shard_and_replicated_norm": 13.0,
+        "dtensor_returned_pre_norm": 5.0,
+        "dtensor_local_gradient": [
+          0.799999840000032
+        ],
+        "dtensor_full_gradient": [
+          0.599999880000024,
+          0.799999840000032
+        ]
+      }
+    ]
+  }
+}

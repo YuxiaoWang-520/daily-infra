@@ -1,0 +1,25 @@
+{
+  "observed_at": "2026-12-01T11:16:27.320856+08:00",
+  "status": "passed",
+  "checks": {
+    "source_fragments_exact": 12,
+    "source_excerpt_lines": 430,
+    "license_exact": true,
+    "review_and_run_code_hashes_match": true,
+    "unit_tests_each_mode": 28,
+    "all_five_necessary_runs_exit_zero": true,
+    "real_gloo_and_dtensor_two_ranks": true,
+    "numerical_examples_match_actual_results": true,
+    "mermaid_source_matches_body": true,
+    "article_local_markdown_links_resolved_in_future_archive": 92,
+    "python_ast_and_strict_json": true,
+    "prior_index_has_36_and_no_today": true,
+    "git_preflight_passed": true
+  },
+  "limits": [
+    "No GPU/NCCL or full FSDP model test",
+    "No injected communication/process/disk failures",
+    "Mermaid source equality checked; diagram renderer not run"
+  ],
+  "review_summary": "Two MAIN self-reviews plus actual independent bounded general Python review; no unresolved CRITICAL/HIGH"
+}

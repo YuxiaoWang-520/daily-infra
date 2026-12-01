@@ -1,0 +1,15 @@
+{
+  "at": "2026-12-01T11:13:26.956083+08:00",
+  "dtype": "float32",
+  "input": [
+    1e+20,
+    1e+20
+  ],
+  "inputs_finite": true,
+  "linalg_vector_norm": "inf",
+  "clip_error_type": "RuntimeError",
+  "gradient_unchanged": true,
+  "execution": "PYTHONDONTWRITEBYTECODE=1 <python> - (inline heredoc, MAIN)",
+  "executed_probe_source": "p=torch.nn.Parameter(torch.zeros(2,dtype=torch.float32,device=\"cpu\")); p.grad=torch.tensor([1e20,1e20],dtype=torch.float32,device=\"cpu\"); before=p.grad.clone(); torch.nn.utils.clip_grad_norm_([p],1,error_if_nonfinite=True,foreach=False)",
+  "note": "The raised RuntimeError was caught; gradient equality and finite input were checked. Exact scalar results are recorded above."
+}

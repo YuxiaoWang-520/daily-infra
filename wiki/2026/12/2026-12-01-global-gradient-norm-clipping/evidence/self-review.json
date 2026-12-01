@@ -1,0 +1,20 @@
+{
+  "recorded_at": "2026-12-01T11:16:22.769525+08:00",
+  "status": "published",
+  "technical_review": {
+    "reviewer": "MAIN",
+    "kind": "self_review",
+    "result": "passed",
+    "scope": "primary paper, exact fixed source fragments, equations, numeric outputs, exercise contracts, version boundaries"
+  },
+  "teaching_review": {
+    "reviewer": "MAIN",
+    "kind": "self_review",
+    "result": "passed",
+    "scope": "concrete examples, prerequisites, replica versus shard diagram, distinct accumulation mistakes, interview answers and limits"
+  },
+  "independent_code_review": "evidence/python-review.json",
+  "unresolved_CRITICAL": 0,
+  "unresolved_HIGH": 0,
+  "archived_at": "2026-12-01T11:17:37.312909+08:00"
+}

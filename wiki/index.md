@@ -40,8 +40,9 @@
 | 34 | 2026-11-26 | [变长序列怎样做长度分桶与 packing，padding、吞吐和损失分母有何关系？](2026/11/2026-11-26-length-bucketing-sequence-packing/README.md) | 变长合批、packing、Attention 边界、标签与损失归一化 | 第 01、10、17、33 篇 |
 | 35 | 2026-11-27 | [混合精度训练中的 loss scaling、溢出检测与跳步，怎样影响梯度和训练进度？](2026/11/2026-11-27-amp-loss-scaling-skipped-steps/README.md) | AMP、loss scaling、梯度裁剪、溢出检测、跳步与恢复进度 | 第 03、17、18、22、34 篇 |
 | 36 | 2026-11-30 | [AdamW 的动量、权重衰减与更新精度，怎样影响显存和训练行为？](2026/11/2026-11-30-adamw-state-weight-decay-precision/README.md) | AdamW、动量、解耦衰减、状态存储、更新精度与恢复 | 第 03、18、22、35 篇 |
+| 37 | 2026-12-01 | [训练中的全局梯度范数与裁剪，在梯度累积和参数分片后应该怎样计算？](2026/12/2026-12-01-global-gradient-norm-clipping/README.md) | 全局范数、梯度裁剪、累积窗口、分片与副本、更新量 | 第 17、21、35、36 篇 |
 
-下一篇候选为训练中的全局梯度范数与裁剪，在梯度累积和参数分片后应该怎样计算？
+下一篇候选为学习率调度应跟随 microbatch、optimizer step 还是有效 token，warmup 怎样影响训练？
 
 2026-10-22 起按用户要求集中完成起步前 10 篇，使用实际归档日期；日常定时任务仍按工作日每天一篇执行。范围见 [本次任务说明](../docs/BOOTSTRAP10.md)。
 

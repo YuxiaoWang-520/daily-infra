@@ -1,0 +1,33 @@
+test_accumulation_and_clipping_do_not_commute (test_answers.AnalyticTests.test_accumulation_and_clipping_do_not_commute) ... ok
+test_accumulation_and_ownership (test_answers.AnalyticTests.test_accumulation_and_ownership) ... ok
+test_accumulation_overflow_rejected (test_answers.AnalyticTests.test_accumulation_overflow_rejected) ... ok
+test_below_threshold_does_not_amplify (test_answers.AnalyticTests.test_below_threshold_does_not_amplify) ... ok
+test_complete_replica_duplication_is_wrong (test_answers.AnalyticTests.test_complete_replica_duplication_is_wrong) ... ok
+test_effective_loss_denominator_weights (test_answers.AnalyticTests.test_effective_loss_denominator_weights) ... ok
+test_full_gradient_and_disjoint_shards (test_answers.AnalyticTests.test_full_gradient_and_disjoint_shards) ... ok
+test_input_is_not_mutated (test_answers.AnalyticTests.test_input_is_not_mutated) ... ok
+test_invalid_accumulation_contract (test_answers.AnalyticTests.test_invalid_accumulation_contract) ... ok
+test_invalid_gradient_values (test_answers.AnalyticTests.test_invalid_gradient_values) ... ok
+test_invalid_thresholds (test_answers.AnalyticTests.test_invalid_thresholds) ... ok
+test_iterators_are_consumed_once (test_answers.AnalyticTests.test_iterators_are_consumed_once) ... ok
+test_large_finite_norm_avoids_square_overflow (test_answers.AnalyticTests.test_large_finite_norm_avoids_square_overflow) ... ok
+test_mixed_replicated_coordinate_counted_once (test_answers.AnalyticTests.test_mixed_replicated_coordinate_counted_once) ... ok
+test_per_shard_clipping_exceeds_global_limit (test_answers.AnalyticTests.test_per_shard_clipping_exceeds_global_limit) ... ok
+test_unrepresentable_norm_rejected (test_answers.AnalyticTests.test_unrepresentable_norm_rejected) ... ok
+test_zero_and_empty (test_answers.AnalyticTests.test_zero_and_empty) ... ok
+test_cpu_device_is_explicit (test_answers.NativeTests.test_cpu_device_is_explicit) ... ok
+test_cpu_scaler_unscale_precedes_clipping (test_answers.NativeTests.test_cpu_scaler_unscale_precedes_clipping) ... ok
+test_fixed_experiment_preserves_rng (test_answers.NativeTests.test_fixed_experiment_preserves_rng) ... ok
+test_native_returns_pre_norm_and_mutates_gradients (test_answers.NativeTests.test_native_returns_pre_norm_and_mutates_gradients) ... ok
+test_native_split_parameters_and_foreach (test_answers.NativeTests.test_native_split_parameters_and_foreach) ... ok
+test_no_gradients_returns_zero (test_answers.NativeTests.test_no_gradients_returns_zero) ... ok
+test_none_gradients_are_omitted (test_answers.NativeTests.test_none_gradients_are_omitted) ... ok
+test_nonfinite_default_is_not_a_repair (test_answers.NativeTests.test_nonfinite_default_is_not_a_repair) ... ok
+test_nonfinite_raises_before_mutation (test_answers.NativeTests.test_nonfinite_raises_before_mutation) ... ok
+test_partial_accumulation_clipping_changes_direction (test_answers.NativeTests.test_partial_accumulation_clipping_changes_direction) ... ok
+test_sgd_update_bound_and_adamw_counterexample (test_answers.NativeTests.test_sgd_update_bound_and_adamw_counterexample) ... ok
+
+----------------------------------------------------------------------
+Ran 28 tests in 0.714s
+
+OK

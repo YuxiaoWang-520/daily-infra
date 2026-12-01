@@ -1,0 +1,6 @@
+{
+  "at": "2026-12-01T11:01:15.002640+08:00",
+  "command": "PYTHONDONTWRITEBYTECODE=1 <python> -m unittest discover -s code -p test_answers.py -v",
+  "exit_code": 1,
+  "expected_failure": "Two NotImplementedError errors before implementation"
+}

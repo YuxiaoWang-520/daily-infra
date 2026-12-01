@@ -1,0 +1,153 @@
+{
+  "searched_at": "2026-12-01",
+  "provider": "Parallel",
+  "searches": [
+    {
+      "search_id": "search_3dc4fa6c5e6dc01dc2c23d92cd729a3a",
+      "session_id": "session_3dc4fa6c5e6dc01dc2c23d92cd729a3a",
+      "results": [
+        {
+          "url": "https://proceedings.mlr.press/v28/pascanu13.html",
+          "title": "On the difficulty of training recurrent neural networks",
+          "publish_date": "2013-05-26"
+        },
+        {
+          "url": "https://github.com/pytorch/pytorch/blob/main/torch/nn/utils/clip_grad.py",
+          "title": "pytorch/torch/nn/utils/clip_grad.py at main · pytorch/pytorch · GitHub",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/2.15/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch 2.15 documentation",
+          "publish_date": null
+        },
+        {
+          "url": "https://github.com/pytorch/pytorch/blob/main/torch/distributed/fsdp/fully_sharded_data_parallel.py",
+          "title": "pytorch/torch/distributed/fsdp/fully_sharded_data_parallel.py at main · pytorch/pytorch · GitHub",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/stable/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch 2.12 documentation",
+          "publish_date": "2022-02-02"
+        },
+        {
+          "url": "https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html",
+          "title": "Getting Started with Fully Sharded Data Parallel (FSDP2) #",
+          "publish_date": "2022-03-17"
+        },
+        {
+          "url": "https://arxiv.org/abs/1211.5063",
+          "title": "[1211.5063] On the difficulty of training Recurrent Neural Networks",
+          "publish_date": "2012-11-21"
+        },
+        {
+          "url": "http://docs.pytorch.org/docs/main/generated/torch.nn.utils.clip_grad.clip_grad_norm_.html",
+          "title": "torch.nn.utils.clip_grad.clip_grad_norm_ — PyTorch main ...",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/main/distributed/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch main documentation",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/main/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch main documentation",
+          "publish_date": null
+        }
+      ]
+    },
+    {
+      "search_id": "search_8043bb98236e02978f22ff1690796b67",
+      "session_id": "session_3dc4fa6c5e6dc01dc2c23d92cd729a3a",
+      "results": [
+        {
+          "url": "https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html",
+          "title": "Getting Started with Fully Sharded Data Parallel (FSDP2) #",
+          "publish_date": "2022-03-17"
+        },
+        {
+          "url": "https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial",
+          "title": "Getting Started with Fully Sharded Data Parallel (FSDP2) #",
+          "publish_date": "2022-03-17"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/main/distributed/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch main documentation",
+          "publish_date": "2022-02-02"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/2.11/fsdp.html",
+          "title": "FullyShardedDataParallel #",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/stable/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch 2.12 documentation",
+          "publish_date": "2022-02-02"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/main/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch main documentation",
+          "publish_date": "2022-02-02"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/2.13/fsdp.html",
+          "title": "FullyShardedDataParallel — PyTorch 2.13 documentation",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html",
+          "title": "torch.nn.utils.clip_grad_norm_ — PyTorch 2.9 documentation",
+          "publish_date": "2023-01-01"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/2.15/notes/amp_examples.html",
+          "title": "Automatic Mixed Precision examples #",
+          "publish_date": "2026-05-07"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/2.5/_modules/torch/nn/utils/clip_grad.html",
+          "title": "Source code for torch.nn.utils.clip_grad",
+          "publish_date": null
+        }
+      ]
+    }
+  ],
+  "extracts": [
+    {
+      "extract_id": "extract_746bd898fa73d1d556e6ef562074ef5c",
+      "session_id": "session_3dc4fa6c5e6dc01dc2c23d92cd729a3a",
+      "errors": [],
+      "results": [
+        {
+          "url": "https://proceedings.mlr.press/v28/pascanu13.pdf",
+          "title": "On the difficulty of training recurrent neural networks",
+          "acquired_at": "2026-11-30T00:00:00Z",
+          "publish_date": "2013-05-08"
+        }
+      ]
+    },
+    {
+      "extract_id": "extract_31c30917494a040aef87e8fb00e920cb",
+      "session_id": "session_3dc4fa6c5e6dc01dc2c23d92cd729a3a",
+      "errors": [],
+      "results": [
+        {
+          "url": "https://docs.pytorch.org/docs/2.15/notes/amp_examples.html",
+          "title": "Automatic Mixed Precision examples #",
+          "acquired_at": "2026-11-26T00:00:00Z",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html",
+          "title": "Getting Started with Fully Sharded Data Parallel (FSDP2) #",
+          "acquired_at": "2026-11-20T00:00:00Z",
+          "publish_date": null
+        }
+      ]
+    }
+  ],
+  "note": "Search excerpts and targeted extraction were read. Own notes archived separately; cache acquisition dates are recorded, not treated as live page edit dates. Fresh official source was fetched with Git."
+}

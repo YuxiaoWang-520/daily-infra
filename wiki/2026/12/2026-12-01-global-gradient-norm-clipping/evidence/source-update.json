@@ -1,0 +1,56 @@
+{
+  "observed_at": "2026-12-01T11:06:04.476708+08:00",
+  "official_remote": "https://github.com/pytorch/pytorch.git",
+  "default_branch": "main",
+  "update_command": "git -C .cache/upstream/pytorch fetch --no-tags --depth=1 origin main",
+  "result": "origin/main advanced to the full SHA below; repository fetch and version probes succeeded this run",
+  "main_commit": "c3090f6f1ea2d20c9cbd4589e0ac686d6cf6dea7",
+  "stable_tag": "v2.15.0",
+  "stable_commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+  "stable_verification": "gh api repos/pytorch/pytorch/releases/latest and gh api repos/pytorch/pytorch/commits/v2.15.0",
+  "stable_release_published_at": "2026-10-28T17:09:49Z",
+  "preserved_cache_checkout": "4892050dadb28d1ca1065268e35084747967e34e",
+  "cache_worktree_clean": true,
+  "comparison": [
+    {
+      "path": "torch/nn/utils/clip_grad.py",
+      "main_sha256": "af5d3d487773959e0bf28351e3ffe20facc7afac428cd79b8899c11c5fa57672",
+      "stable_sha256": "5e30dac17eb0311ab1a12e46ed2484decb66165427644d2601d13570ab0ee4d7",
+      "whole_file_equal": false
+    },
+    {
+      "path": "torch/distributed/fsdp/fully_sharded_data_parallel.py",
+      "main_sha256": "2a605757bad2ea20a7aed7be3f2e24815a91b1bee259ecdc310655f3fe352dda",
+      "stable_sha256": "8feb0c1781ea264bef97a6fccaa9d8960f183b5165300c29ea1784edba1f4726",
+      "whole_file_equal": false
+    },
+    {
+      "path": "torch/distributed/tensor/_ops/_math_ops.py",
+      "main_sha256": "e3a21f1fec42a70e1cca2b5e21a7a93c02e95adba55d7cb1bf5c25b534942a39",
+      "stable_sha256": "466131522d5b71d208dbe8372c6447258989384cb65eda8ac59d943c1351be10",
+      "whole_file_equal": false
+    }
+  ],
+  "symbol_comparison": [
+    {
+      "path": "torch/nn/utils/clip_grad.py",
+      "symbol": "_get_total_norm",
+      "ast_equal": false
+    },
+    {
+      "path": "torch/nn/utils/clip_grad.py",
+      "symbol": "_clip_grads_with_norm_",
+      "ast_equal": true
+    },
+    {
+      "path": "torch/nn/utils/clip_grad.py",
+      "symbol": "clip_grad_norm_",
+      "ast_equal": true
+    },
+    {
+      "path": "torch/distributed/tensor/_ops/_math_ops.py",
+      "symbol": "_NormPartial",
+      "ast_equal": false
+    }
+  ]
+}
