@@ -1,0 +1,15 @@
+flowchart TD
+    subgraph S1["路径 A：朴素先反量化再 GEMM（4096×4096，M=1，G=128 对称；总 HBM 72.27 MiB）"]
+        A1["HBM：读 INT4 权重 8.00 MiB 与 FP16 scale 0.25 MiB"] --> A2["Kernel 1：逐元素解包与缩放"]
+        A2 --> A3["HBM：写回完整 FP16 中间权重 32.00 MiB"]
+        A3 --> A4["HBM：重读 FP16 权重 32.00 MiB 与输入 X 8 KiB"]
+        A4 --> A5["Kernel 2：cuBLAS FP16 GEMM 并写回输出 Y 8 KiB"]
+    end
+
+    subgraph S2["路径 B：离线重排 + 融合寄存器反量化 GEMM（如 Marlin；总 HBM 8.27 MiB）"]
+        B0["离线加载期一次性重排：16×64 瓦片 + 交织序 0,2,4,6,1,3,5,7"] --> B1["HBM：cp.async 128-bit 异步读 8.25 MiB 与输入 X 8 KiB"]
+        B1 --> B2["SMEM：4 级软件流水线双缓冲（权重仍为 4-bit 压缩态）"]
+        B2 --> B3["寄存器：1 次右移 + lop3 注入 0x6400 + sub/fma 转 FP16 half2"]
+        B3 --> B4["Tensor Core：mma.sync.aligned.m16n8k16 内层沿 M 复用权重"]
+        B4 --> B5["FP32 累加器归约并写回输出 Y 8 KiB（无中间 FP16 权重落盘）"]
+    end

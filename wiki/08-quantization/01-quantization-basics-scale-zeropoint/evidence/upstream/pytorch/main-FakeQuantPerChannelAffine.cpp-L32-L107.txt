@@ -1,0 +1,81 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/aten/src/ATen/native/quantized/FakeQuantPerChannelAffine.cpp#L32-L107
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: 117e11ce83e07b897b142325d531d081eebca2a086d655127cfa9decba8ecbbd
+# Lines: 32-107 (verbatim)
+
+   32 | Tensor fake_quantize_per_channel_affine(
+   33 |     const Tensor& self,
+   34 |     const Tensor& scale,
+   35 |     const Tensor& zero_point,
+   36 |     int64_t axis,
+   37 |     int64_t quant_min,
+   38 |     int64_t quant_max) {
+   39 |   auto res = at::fake_quantize_per_channel_affine_cachemask(
+   40 |       self, scale, zero_point, axis, quant_min, quant_max);
+   41 |   return std::get<0>(std::move(res));
+   42 | }
+   43 | 
+   44 | std::tuple<Tensor, Tensor> fake_quantize_per_channel_affine_cachemask(
+   45 |     const Tensor& self,
+   46 |     const Tensor& scale,
+   47 |     const Tensor& zero_point,
+   48 |     int64_t axis,
+   49 |     int64_t quant_min,
+   50 |     int64_t quant_max) {
+   51 |   TORCH_CHECK(scale.scalar_type() == ScalarType::Float || scale.scalar_type() == at::kBFloat16,
+   52 |               "Scale must be Float or BFloat16, found ", scale.scalar_type());
+   53 |   TORCH_CHECK(zero_point.scalar_type() == ScalarType::Int || zero_point.scalar_type() == ScalarType::Float || zero_point.scalar_type() == ScalarType::Half,
+   54 |               "Zero-point must be Int32, Float or Half, found ", zero_point.scalar_type());
+   55 |   TORCH_CHECK(scale.dim() == 1, "scale should be a 1-D tensor");
+   56 |   TORCH_CHECK(zero_point.dim() == 1, "zero point should be a 1-D tensor");
+   57 |   TORCH_CHECK(
+   58 |       scale.numel() == zero_point.numel(),
+   59 |       "scale and zero-point need to have the same dimensions");
+   60 |   TORCH_CHECK(
+   61 |       scale.numel() == self.size(axis),
+   62 |       "dimensions of scale and zero-point are not consistent with input tensor")
+   63 | 
+   64 |   TORCH_CHECK(
+   65 |       quant_min <= quant_max,
+   66 |       "`quant_min` should be less than or \
+   67 |         equal to `quant_max`.");
+   68 | 
+   69 |   if(!at::isFloatingType(zero_point.scalar_type())){
+   70 |       TORCH_CHECK(
+   71 |           at::min(zero_point).item().toInt() >= quant_min &&
+   72 |               at::max(zero_point).item().toInt() <= quant_max,
+   73 |           "`zero_point` must be between `quant_min` and `quant_max`.");
+   74 |   }
+   75 |   TORCH_CHECK(
+   76 |       axis >= 0 && axis <= self.dim(),
+   77 |       "`axis` must be between 0 and number of dimensions of input");
+   78 | 
+   79 |   auto Y = at::empty_like(self, self.options(), MemoryFormat::Preserve);
+   80 |   auto mask = at::empty_like(self, at::kBool, MemoryFormat::Preserve);
+   81 | 
+   82 |   c10::DimVector expected_shape(self.dim(), 1);
+   83 |   expected_shape[axis] = self.size(axis);
+   84 | 
+   85 |   TensorIterator iter = TensorIteratorConfig()
+   86 |     .check_all_same_dtype(false)
+   87 |     .add_output(Y)
+   88 |     .add_const_input(self)
+   89 |     .add_owned_const_input(native::_unsafe_view(scale, expected_shape))
+   90 |     .add_owned_const_input(native::_unsafe_view(zero_point, expected_shape))
+   91 |     .build();
+   92 | 
+   93 |   // TODO(future, optional): read once, write twice.  Not done at the moment
+   94 |   //   for simplicity, as we do not expect this to be a bottleneck.
+   95 |   TensorIterator iter_mask = TensorIteratorConfig()
+   96 |     .check_all_same_dtype(false)
+   97 |     .add_output(mask)
+   98 |     .add_const_input(self)
+   99 |     .add_owned_const_input(native::_unsafe_view(scale, expected_shape))
+  100 |     .add_owned_const_input(native::_unsafe_view(zero_point, expected_shape))
+  101 |     .build();
+  102 | 
+  103 |   // TODO(future, optional): look into packing the mask further (BoolTensor uses
+  104 |   //   1 byte per element, we only need 1 bit per element).
+  105 |   fake_quant_per_channel_cachemask_stub(iter.device_type(), iter, iter_mask, quant_min, quant_max);
+  106 |   return std::make_tuple(std::move(Y), std::move(mask));
+  107 | }

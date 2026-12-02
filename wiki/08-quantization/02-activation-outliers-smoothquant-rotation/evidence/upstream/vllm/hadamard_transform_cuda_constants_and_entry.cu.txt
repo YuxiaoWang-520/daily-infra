@@ -1,0 +1,20 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/quantization/hadamard/hadacore/hadamard_transform_cuda.cu#L164-L178
+# Repo commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: 164-178 (of 828)
+# License: Apache-2.0 (see LICENSE; hadacore CUDA kernel retains BSD-3-Clause Meta notice in file header)
+
+ 164:     // generate hadamard 16x16 (up to 2 of them)
+ 165:     constexpr b16 fp16_1p[4] = {0b0011100110101000, 0b0011100000000000, 0b0011010110101000, 0b0011010000000000};
+ 166:     constexpr b16 fp16_1n[4] = {0b1011100110101000, 0b1011100000000000, 0b1011010110101000, 0b1011010000000000};
+ 167:     constexpr b16 bf16_1p[4] = {0b0011111100110101, 0b0011111100000000, 0b0011111010110101, 0b0011111010000000};
+ 168:     constexpr b16 bf16_1n[4] = {0b1011111100110101, 0b1011111100000000, 0b1011111010110101, 0b1011111010000000};
+ 169: 
+ 170:     #define val_type_1p(i) (((dtype) == torch::headeronly::ScalarType::Half) ? (fp16_1p[i]) : (bf16_1p[i]))
+ 171:     #define val_type_1n(i) (((dtype) == torch::headeronly::ScalarType::Half) ? (fp16_1n[i]) : (bf16_1n[i]))
+ 172:     constexpr b16 val_1p[4] = {val_type_1p(0), val_type_1p(1), val_type_1p(2), val_type_1p(3)};
+ 173:     constexpr b16 val_1n[4] = {val_type_1n(0), val_type_1n(1), val_type_1n(2), val_type_1n(3)};
+ 174: 
+ 175:     constexpr b32 p_p[4] = {p_p(0), p_p(1), p_p(2), p_p(3)};
+ 176:     constexpr b32 p_n[4] = {p_n(0), p_n(1), p_n(2), p_n(3)};
+ 177:     constexpr b32 n_p[4] = {n_p(0), n_p(1), n_p(2), n_p(3)};
+ 178:     constexpr b32 n_n[4] = {n_n(0), n_n(1), n_n(2), n_n(3)};

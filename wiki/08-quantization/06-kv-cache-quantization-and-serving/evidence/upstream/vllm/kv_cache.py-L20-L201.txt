@@ -1,0 +1,189 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/kv_cache.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L20-L201
+# Full-File-SHA256: 22cd686dc769456be86c5498a6d8d763077f640499c9c869a1cdf87f2d1e714a
+
+--- vllm/model_executor/layers/quantization/kv_cache.py L20-L201 ---
+   20: 
+   21: class KVCacheScaleParameter(torch.nn.Parameter):
+   22:     """Scalar parameter for KV-cache scales.
+   23: 
+   24:     Initialized to -1.0 (an invalid sentinel) so call sites just write
+   25:     `KVCacheScaleParameter()`. The `weight_loader` accepts shape `()` or
+   26:     `(1,)` and rejects anything else — per-head scales go through a separate
+   27:     path (compressed-tensors' `_tp_aware_loader`), not this one. Per-instance
+   28:     overrides still work because instance attribute assignment shadows this
+   29:     class-level loader.
+   30:     """
+   31: 
+   32:     def __new__(cls) -> "KVCacheScaleParameter":
+   33:         return super().__new__(cls, torch.tensor(-1.0), requires_grad=False)
+   34: 
+   35:     @staticmethod
+   36:     def weight_loader(param: torch.nn.Parameter, loaded_weight: torch.Tensor) -> None:
+   37:         if loaded_weight.numel() != 1:
+   38:             raise ValueError(
+   39:                 f"KV-cache scale expects a scalar weight, got shape "
+   40:                 f"{tuple(loaded_weight.shape)}"
+   41:             )
+   42:         param.data.copy_(loaded_weight.reshape(()))
+   43: 
+   44: 
+   45: class BaseKVCacheMethod(QuantizeMethodBase):
+   46:     """Quant method that adds `_k_scale` and `_v_scale` attributes to the
+   47:     Attention layer to support loading those scaling factors from checkpoints.
+   48:     The k/v_scale will be used to:
+   49:         - quantize k/v_cache entries before saving them to the cache
+   50:         - dequantize k/v_cache entries before fetching them from the cache
+   51: 
+   52:     Args:
+   53:         quant_config: the appropriate QuantizationConfig
+   54: 
+   55:     """
+   56: 
+   57:     supports_pre_processed_weights = True
+   58: 
+   59:     def __init__(self, quant_config: QuantizationConfig):
+   60:         self.quant_config = quant_config
+   61: 
+   62:     def create_weights(self, layer: torch.nn.Module):
+   63:         """Create "weight" (aka q_scale, k_scale and v_scale)
+   64:         for an attention layer.
+   65:         """
+   66:         # Initialize the Q and KV cache scales to -1.0, an invalid value.
+   67:         # If the q and k/v_scales appear in the checkpoint, it will be
+   68:         # overwritten when loading weights.
+   69:         layer.q_scale = KVCacheScaleParameter()
+   70:         layer.k_scale = KVCacheScaleParameter()
+   71:         layer.v_scale = KVCacheScaleParameter()
+   72:         # Initialize P = softmax(QK^T) scales
+   73:         layer.prob_scale = KVCacheScaleParameter()
+   74: 
+   75:     def apply(self, layer: torch.nn.Module) -> torch.Tensor:
+   76:         raise RuntimeError(f"{self.__class__.__name__}.apply should not be called.")
+   77: 
+   78:     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+   79:         if is_weights_pre_processed():
+   80:             # Scale buffers were exported with post-processed values; rebuild the
+   81:             # host-side copies.
+   82:             if hasattr(layer, "_k_scale"):
+   83:                 layer._k_scale_float = layer._k_scale.item()
+   84:                 layer._v_scale_float = layer._v_scale.item()
+   85:                 layer._q_scale_float = layer._q_scale.item()
+   86:                 layer._k_scale_cpu = layer._k_scale.detach().to("cpu")
+   87:                 layer._v_scale_cpu = layer._v_scale.detach().to("cpu")
+   88:             return
+   89: 
+   90:         # skip if there are no weights to process
+   91:         if not hasattr(layer, "q_scale"):
+   92:             assert not hasattr(layer, "k_scale")
+   93:             assert not hasattr(layer, "v_scale")
+   94:             assert not hasattr(layer, "prob_scale")
+   95:             return
+   96: 
+   97:         # Per-token-head quantized KV cache: scales are computed dynamically
+   98:         # per (token, head) in the kernel at cache-write time.
+   99:         if kv_cache_uses_per_token_head_scales(layer.kv_cache_dtype):
+  100:             layer._k_scale.copy_(1.0)
+  101:             layer._v_scale.copy_(1.0)
+  102:             layer._k_scale_float = 1.0
+  103:             layer._v_scale_float = 1.0
+  104:             return
+  105: 
+  106:         # If the kv-cache is not quantized, we enforce the k/v_scale to be 1.0
+  107:         # regardless whether the kv-scale is available in the checkpoint.
+  108:         # No need to process kv scales after loading if we are going to
+  109:         # calculate them on the fly.
+  110:         if is_quantized_kv_cache(layer.kv_cache_dtype):
+  111:             if layer.k_scale > 0.0 and layer.v_scale > 0.0:
+  112:                 # We prefer to use separate k_scale and v_scale if present
+  113:                 k_scale = layer.k_scale.to("cpu").tolist()
+  114:                 v_scale = layer.v_scale.to("cpu").tolist()
+  115:                 if current_platform.is_fp8_fnuz():
+  116:                     k_scale *= 2
+  117:                     v_scale *= 2
+  118:             elif layer.k_scale < 0.0 and layer.v_scale < 0.0:
+  119:                 # If no scales were loaded (both scales are invalid negative
+  120:                 # values), use the default value of 1.0
+  121:                 k_scale = 1.0
+  122:                 v_scale = 1.0
+  123:             else:
+  124:                 # If we find a single kv_scale in the checkpoint, we remap
+  125:                 # kv_scale to k_scale during weight loading, and duplicate
+  126:                 # k_scale to v_scale here
+  127:                 assert layer.k_scale > 0.0
+  128:                 scale_to_duplicate = max(layer.k_scale, layer.v_scale)
+  129:                 k_scale = scale_to_duplicate.to("cpu").tolist()
+  130:                 v_scale = scale_to_duplicate.to("cpu").tolist()
+  131:                 if current_platform.is_fp8_fnuz():
+  132:                     k_scale *= 2
+  133:                     v_scale *= 2
+  134: 
+  135:             if not isinstance(k_scale, float) or not isinstance(v_scale, float):
+  136:                 raise ValueError(
+  137:                     "Only support per-tensor scaling factor for fp8 KV cache"
+  138:                 )
+  139: 
+  140:             if layer.q_scale < 0.0:
+  141:                 logger.warning_once(
+  142:                     "Checkpoint does not provide a q scaling factor. "
+  143:                     "Setting it to k_scale. This only matters for "
+  144:                     "FP8 Attention backends (flash-attn or flashinfer)."
+  145:                 )
+  146:                 layer._q_scale.copy_(k_scale)
+  147:                 layer._q_scale_float = k_scale
+  148: 
+  149:             # These are used in the final Attention.forward()
+  150:             layer._k_scale.copy_(k_scale)
+  151:             layer._v_scale.copy_(v_scale)
+  152:             layer._k_scale_float = k_scale
+  153:             layer._v_scale_float = v_scale
+  154:             # Sync host (cpu) scale copies read by AITER fused kernels.
+  155:             layer._k_scale_cpu.fill_(k_scale)
+  156:             layer._v_scale_cpu.fill_(v_scale)
+  157:             if k_scale == 1.0 and v_scale == 1.0 and "e5m2" not in layer.kv_cache_dtype:
+  158:                 logger.warning_once(
+  159:                     "Using KV cache scaling factor 1.0 for fp8_e4m3. "
+  160:                     "If this is unintended, verify that k/v_scale "
+  161:                     "scaling factors are properly set in the checkpoint."
+  162:                 )
+  163: 
+  164:         if layer.q_scale > 0.0:
+  165:             q_scale = layer.q_scale
+  166:             if current_platform.is_fp8_fnuz():
+  167:                 q_scale = q_scale * 2
+  168:         else:
+  169:             q_scale = 1.0
+  170:         if layer.prob_scale > 0.0:
+  171:             prob_scale = layer.prob_scale
+  172:             if current_platform.is_fp8_fnuz():
+  173:                 prob_scale = prob_scale * 2
+  174:         else:
+  175:             prob_scale = 1.0
+  176: 
+  177:         is_singleton_float = lambda x: (
+  178:             isinstance(x, float)
+  179:             or isinstance(x, torch.Tensor)
+  180:             and x.numel() == 1
+  181:             and x.is_floating_point()
+  182:         )
+  183:         if not is_singleton_float(q_scale) or not is_singleton_float(prob_scale):
+  184:             raise ValueError(
+  185:                 "Only support per-tensor scaling factorfor fp8-quantized Q/prob"
+  186:             )
+  187: 
+  188:         # These are used in the final Attention.forward()
+  189:         layer._q_scale.copy_(q_scale)
+  190:         layer._q_scale_float = (
+  191:             q_scale.item() if isinstance(q_scale, torch.Tensor) else q_scale
+  192:         )
+  193: 
+  194:         layer._prob_scale.copy_(prob_scale)
+  195:         if layer.kv_cache_dtype == "fp8" and (q_scale == 1.0 or prob_scale == 1.0):
+  196:             logger.warning_once(
+  197:                 f"Using uncalibrated q_scale {q_scale} and/or prob_scale "
+  198:                 f"{prob_scale} with fp8 attention. This may cause accuracy "
+  199:                 "issues. Please make sure q/prob scaling factors are "
+  200:                 "available in the fp8 checkpoint."
+  201:             )
+

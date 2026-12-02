@@ -1,0 +1,30 @@
+flowchart TB
+    subgraph R["阶段一：W4A16 仅权重量化何时提速（Roofline 视角）"]
+        direction LR
+        IN["线性层 GEMM Y = X W^T｜有效每参数字节 b_W：FP16 2.0 B vs W4A16 g128 约 0.52 B"]
+        DEC["小 batch Decode（M 小）｜I 约 2M / b_W 位于拐点左侧｜显存带宽受限，理论加速逼近 3.8x"]
+        PRE["大 batch Decode 或 Prefill（M 大）｜I 越过拐点 P / B 进入算力屋顶｜仍用 FP16 计算并叠加反量化开销，加速回落"]
+        IN --> DEC
+        IN --> PRE
+    end
+
+    subgraph CMP["阶段二：降低 W4A16 误差的两条本质不同路线"]
+        direction LR
+        subgraph G["GPTQ：二阶 Hessian 误差补偿（动态修改未量化权重）"]
+            G1["计算校准 Hessian：H = 2 X X^T + lambda I"]
+            G2["Cholesky 预分解求逆：U = Cholesky(H^-1)^T"]
+            G3["逐列量化与延迟分块更新：以 delta_F 抵消当前列舍入误差"]
+            G4["精度与内核权衡：desc_act=True 需 g_idx；vLLM 当前拒绝动态 desc_act，须用 static_groups 或 desc_act=False"]
+            G1 --> G2 --> G3 --> G4
+        end
+
+        subgraph A["AWQ：激活感知等价缩放（放缩显著通道尺度）"]
+            A1["统计每通道平均激活幅值 s_X = mean(|X|) 定位约 1% 显著通道"]
+            A2["一维网格搜索 alpha in [0, 1]：s = s_X^alpha 最小化层输出 MSE"]
+            A3["等价缩放后均匀量化：W diag(s) 与 diag(s)^-1 X，误差按 Delta' / (Delta * s) 缩小"]
+            A4["离线吸收 s^-1 至前层 Norm 或线性层｜无 g_idx 查表，天然连续分块适配 Marlin"]
+            A1 --> A2 --> A3 --> A4
+        end
+    end
+
+    R --> CMP

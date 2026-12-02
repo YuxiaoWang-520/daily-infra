@@ -1,0 +1,143 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/aten/src/ATen/native/quantized/AffineQuantizerBase.cpp#L35-L172
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: 27e101f3262a837c9a63e42b38b7a547126856b4ecdb5d595b71c38bbec0b47e
+# Lines: 35-172 (verbatim)
+
+   35 | #ifdef USE_FBGEMM
+   36 | // Note: quantize_val is only explicitly used in test outside of this file
+   37 | template <typename T>
+   38 | T quantize_val(double scale, int64_t zero_point, float value) {
+   39 |   // Internally, fbgemm::Quantize uses std::nearbyint.
+   40 |   // std::nearbyint results in nearest integer value according to the current
+   41 |   // rounding mode and the default rounding mode is rounds to even in half-way
+   42 |   // cases in most popular processor architectures like x86 and ARM. This is
+   43 |   // typically faster than an alternatives like std::round that rounds half-way
+   44 |   // cases away from zero, and can be consistent with SIMD implementations for
+   45 |   // example in x86 using _mm512_cvtps_epi32 or mm512_round_ps with
+   46 |   // _MM_FROUND_CUR_DIRECTION option that also follow the current rounding mode.
+   47 |   // NOLINTNEXTLINE(bugprone-signed-char-misuse)
+   48 |   auto qvalue = fbgemm::Quantize<typename T::underlying>(
+   49 |       value,
+   50 |       static_cast<int32_t>(zero_point),
+   51 |       static_cast<float>(scale),
+   52 |       /*result_precision=*/CHAR_BIT * sizeof(typename T::underlying));
+   53 |   return static_cast<T>(qvalue);
+   54 | }
+   55 | 
+   56 | template <typename T, int precision>
+   57 | void quantize_vec(
+   58 |     double scale,
+   59 |     int64_t zero_point,
+   60 |     const float* src,
+   61 |     T* dst,
+   62 |     size_t count) {
+   63 |   fbgemm::Quantize<typename T::underlying>(
+   64 |       src,
+   65 |       (typename T::underlying*)dst,
+   66 |       count,
+   67 |       fbgemm::TensorQuantizationParams{
+   68 |           static_cast<float>(scale), static_cast<int32_t>(zero_point), precision});
+   69 | }
+   70 | 
+   71 | #if defined(__ARM_NEON__) || defined(__aarch64__)
+   72 | // For use when compiling FBGEMM on aarch64 but still supporting x86
+   73 | // intrinsics via simde
+   74 | template <typename T>
+   75 | T quantize_val_arm(
+   76 |     const float scale,
+   77 |     const int32_t zero_point,
+   78 |     const float value) {
+   79 |   constexpr int32_t qmin = std::numeric_limits<T>::min();
+   80 |   constexpr int32_t qmax = std::numeric_limits<T>::max();
+   81 |   float inv_scale = 1.0f / scale;
+   82 | #ifndef _MSC_VER
+   83 |   auto r = static_cast<int32_t>(std::nearbyint(value * inv_scale));
+   84 |   // builtin_add_overflow() returns true in case of overflow
+   85 |   if (__builtin_add_overflow(zero_point, r, &r)) {
+   86 |     // zero_point must be a non-negative value between qmin and qmax,
+   87 |     // i.e. only overflow can happen.
+   88 |     r = qmax;
+   89 |   }
+   90 | #else
+   91 |   auto r = zero_point + static_cast<int32_t>(std::nearbyint(value * inv_scale));
+   92 | #endif
+   93 |   r = std::max(r, qmin);
+   94 |   r = std::min(r, qmax);
+   95 |   return static_cast<T>(r);
+   96 | }
+   97 | 
+   98 | template uint8_t quantize_val_arm<uint8_t>(
+   99 |     const float scale,
+  100 |     const int32_t zero_point,
+  101 |     const float value);
+  102 | template int8_t quantize_val_arm<int8_t>(
+  103 |     const float scale,
+  104 |     const int32_t zero_point,
+  105 |     const float value);
+  106 | #endif
+  107 | 
+  108 | template <typename T>
+  109 | inline float dequantize_val(double scale, int64_t zero_point, T value) {
+  110 |   fbgemm::TensorQuantizationParams qparams{};
+  111 |   qparams.scale = static_cast<float>(scale);
+  112 |   qparams.zero_point = static_cast<int32_t>(zero_point);
+  113 |   return fbgemm::Dequantize<typename T::underlying>(value.val_, qparams);
+  114 | }
+  115 | #else // USE_FBGEMM
+  116 | 
+  117 | template <typename T>
+  118 | T quantize_val(double scale, int64_t zero_point, float value) {
+  119 |   // std::nearbyint results in nearest integer value according to the current
+  120 |   // rounding mode and the default rounding mode is rounds to even in half-way
+  121 |   // cases in most popular processor architectures like x86 and ARM. This is
+  122 |   // typically faster than an alternatives like std::round that rounds half-way
+  123 |   // cases away from zero, and can be consistent with SIMD implementations for
+  124 |   // example in x86 using _mm512_cvtps_epi32 or mm512_round_ps with
+  125 |   // _MM_FROUND_CUR_DIRECTION option that also follow the current rounding mode.
+  126 |   int64_t qvalue;
+  127 |   constexpr int64_t qmin = std::numeric_limits<typename T::underlying>::min();
+  128 |   constexpr int64_t qmax = std::numeric_limits<typename T::underlying>::max();
+  129 |   float inv_scale = 1.0f / static_cast<float>(scale);
+  130 |   qvalue = static_cast<int64_t>(zero_point + std::nearbyint(value * inv_scale));
+  131 |   qvalue = std::max<int64_t>(qvalue, qmin);
+  132 |   qvalue = std::min<int64_t>(qvalue, qmax);
+  133 |   return static_cast<T>(qvalue);
+  134 | }
+  135 | 
+  136 | template <typename T>
+  137 | T quantize_val_arm(
+  138 |     const float scale,
+  139 |     const int32_t zero_point,
+  140 |     const float value) {
+  141 |   constexpr int32_t qmin = std::numeric_limits<T>::min();
+  142 |   constexpr int32_t qmax = std::numeric_limits<T>::max();
+  143 |   float inv_scale = 1.0f / scale;
+  144 | #ifndef _MSC_VER
+  145 |   auto r = static_cast<int32_t>(std::nearbyint(value * inv_scale));
+  146 |   // builtin_add_overflow() returns true in case of overflow
+  147 |   if (__builtin_add_overflow(zero_point, r, &r)) {
+  148 |     // zero_point must be a non-negative value between qmin and qmax,
+  149 |     // i.e. only overflow can happen.
+  150 |     r = qmax;
+  151 |   }
+  152 | #else
+  153 |   auto r = zero_point + static_cast<int32_t>(std::nearbyint(value * inv_scale));
+  154 | #endif
+  155 |   r = std::max(r, qmin);
+  156 |   r = std::min(r, qmax);
+  157 |   return static_cast<T>(r);
+  158 | }
+  159 | 
+  160 | template <typename T, int precision>
+  161 | void quantize_vec(
+  162 |     double scale,
+  163 |     int64_t zero_point,
+  164 |     const float* src,
+  165 |     T* dst,
+  166 |     size_t count) {
+  167 |   checkZeroPoint<typename T::underlying>("quantize_vec", zero_point);
+  168 |   for (const auto i : c10::irange(count)) {
+  169 |     dst[i] = quantize_val<T>(scale, zero_point, src[i]);
+  170 |   }
+  171 | }
+  172 | 

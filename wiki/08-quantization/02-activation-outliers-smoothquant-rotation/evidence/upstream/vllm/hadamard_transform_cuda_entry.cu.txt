@@ -1,0 +1,107 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/quantization/hadamard/hadacore/hadamard_transform_cuda.cu#L1-L102
+# Repo commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: 1-102 (of 828)
+# License: Apache-2.0 (see LICENSE; hadacore CUDA kernel retains BSD-3-Clause Meta notice in file header)
+
+   1: // clang-format off
+   2: // Adapted from: https://github.com/meta-pytorch/applied-ai/blob/main/kernels/cuda/inference/hadamard_transform/hadamard_transform_cuda.cu
+   3: 
+   4: /***********
+   5: Copyright 2024 Meta
+   6: 
+   7: Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+   8: 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+   9: 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+  10: 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+  11: THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS “AS IS” AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  12: ***********/
+  13: 
+  14: #include "torch_utils.h"
+  15: #include "dispatch_utils.h"
+  16: 
+  17: #include <torch/csrc/stable/library.h>
+  18: #include <torch/csrc/stable/macros.h>
+  19: 
+  20: #include <stdint.h>
+  21: #include <cuda_runtime.h>
+  22: #include <mma.h>
+  23: #include <cuda/annotated_ptr>
+  24: 
+  25: namespace hadacore {
+  26: 
+  27: #ifndef __CUDACC__
+  28: #define __launch_bounds__(x,y)
+  29: #endif
+  30: 
+  31: #define MAX_WARPS_PER_SM 48
+  32: 
+  33: #define MIN(a, b) ((a) < (b) ? (a) : (b))
+  34: 
+  35: using b16 = uint16_t;
+  36: using b32 = uint32_t;
+  37: 
+  38: constexpr int launch_configs_big[7][3] = {
+  39:     // default
+  40:     {2, 1, 24},
+  41:     {2, 2, 16}, 
+  42:     {2, 4, 8}, 
+  43:     {2, 8, 4}, 
+  44:     {2, 16, 3},
+  45:     {4, 16, 2},
+  46:     {8, 16, 1}
+  47:     // // extra coalescing
+  48:     // {2, 1, 24},
+  49:     // {2, 2, 16}, 
+  50:     // {2, 4, 8}, 
+  51:     // {2, 8, 4}, 
+  52:     // {4, 8, 3},
+  53:     // {8, 8, 2},
+  54:     // {16, 8, 1}
+  55:     // // less coalescing
+  56:     // {2, 1, 24},
+  57:     // {2, 2, 16}, 
+  58:     // {2, 4, 8}, 
+  59:     // {2, 8, 4}, 
+  60:     // {1, 32, 1},
+  61:     // {2, 32, 1},
+  62:     // {4, 32, 1}
+  63: };
+  64: 
+  65: // a 4x2, b 2x2, c 2x2
+  66: template <torch::headeronly::ScalarType dtype>
+  67: __device__ __forceinline__ void mma_m16_n8_k16_b16_b16_b16_noacc(b32 a0, b32 a1, b32 a2, b32 a3, b32 b0, b32 b1, b32& c0, b32& c1){
+  68:     static_assert(dtype == torch::headeronly::ScalarType::Half || dtype == torch::headeronly::ScalarType::BFloat16);
+  69:     // d, a, b, c
+  70:     b32 zero = 0;
+  71:     if constexpr(dtype == torch::headeronly::ScalarType::Half) {
+  72:         asm (
+  73:             "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 "
+  74:             "{%0, %1}, {%2, %3, %4, %5}, {%6, %7}, {%8, %9};\n\t"
+  75:             : "=r"(c0), "=r"(c1) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(zero), "r"(zero)
+  76:         );
+  77:     } else {
+  78:         b32 temp0, temp1, temp2, temp3;
+  79:         asm (
+  80:             "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+  81:             "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n\t"
+  82:             : "=r"(temp0), "=r"(temp1), "=r"(temp2), "=r"(temp3) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(zero), "r"(zero), "r"(zero), "r"(zero)
+  83:         );
+  84:         asm ("cvt.rn.bf16x2.f32 %0, %1, %2;\n\t" : "=r"(c0) : "r"(temp1), "r"(temp0));
+  85:         asm ("cvt.rn.bf16x2.f32 %0, %1, %2;\n\t" : "=r"(c1) : "r"(temp3), "r"(temp2));
+  86:     }
+  87: }
+  88: 
+  89: // a 4x2, b 4x2, c 4x2
+  90: template <torch::headeronly::ScalarType dtype>
+  91: __device__ __forceinline__ void mma_m16_n16_k16_b16_b16_b16_noacc(b32 a0, b32 a1, b32 a2, b32 a3, b32 b0, b32 b1, b32 b2, b32 b3, b32& c0, b32& c1, b32& c2, b32& c3){
+  92:     mma_m16_n8_k16_b16_b16_b16_noacc<dtype>(a0, a1, a2, a3, b0, b1, c0, c1);
+  93:     mma_m16_n8_k16_b16_b16_b16_noacc<dtype>(a0, a1, a2, a3, b2, b3, c2, c3);
+  94: }
+  95: 
+  96: __device__ __forceinline__ void matrix_transpose_m8_n8_b16_inplace(b32& a0) {
+  97:     asm (
+  98:         "movmatrix.sync.aligned.m8n8.trans.b16 "
+  99:         "%0, %1;\n\t"
+ 100:         : "=r"(a0) : "r"(a0)
+ 101:     );
+ 102: }

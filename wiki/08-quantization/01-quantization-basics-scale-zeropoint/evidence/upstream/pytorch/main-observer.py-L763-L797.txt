@@ -1,0 +1,40 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/ao/quantization/observer.py#L763-L797
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: b8aaf335eb37612e479ad19785c28c920dc35fc437ad88fe55ecffbdf25255d4
+# Lines: 763-797 (verbatim)
+
+  763 |     def forward(self, x_orig):
+  764 |         return self._forward(x_orig)
+  765 | 
+  766 |     def _forward(self, x_orig):
+  767 |         if x_orig.numel() == 0:
+  768 |             return x_orig
+  769 |         x = x_orig.detach()  # avoid keeping autograd tape
+  770 |         min_val = self.min_val
+  771 |         max_val = self.max_val
+  772 |         x_dim = x.size()
+  773 | 
+  774 |         new_axis_list = [i for i in range(len(x_dim))]  # noqa: C416
+  775 |         new_axis_list[self.ch_axis] = 0
+  776 |         new_axis_list[0] = self.ch_axis
+  777 |         y = x.permute(new_axis_list)
+  778 |         # Need to match dtype of min/max because the updates to buffers
+  779 |         # are done in place and types need to match for comparisons
+  780 |         y = y.to(self.min_val.dtype)
+  781 |         y = torch.flatten(y, start_dim=1)
+  782 |         if min_val.numel() == 0 or max_val.numel() == 0:
+  783 |             min_val, max_val = torch.aminmax(y, dim=1)
+  784 |         else:
+  785 |             min_val_cur, max_val_cur = torch.aminmax(y, dim=1)
+  786 |             min_val = torch.min(min_val_cur, min_val)
+  787 |             max_val = torch.max(max_val_cur, max_val)
+  788 |         self.min_val.resize_(min_val.shape)
+  789 |         self.max_val.resize_(max_val.shape)
+  790 |         self.min_val.copy_(min_val)
+  791 |         self.max_val.copy_(max_val)
+  792 |         return x_orig
+  793 | 
+  794 |     @torch.jit.export
+  795 |     def calculate_qparams(self):  # type: ignore[override]
+  796 |         return self._calculate_qparams(self.min_val, self.max_val)
+  797 | 

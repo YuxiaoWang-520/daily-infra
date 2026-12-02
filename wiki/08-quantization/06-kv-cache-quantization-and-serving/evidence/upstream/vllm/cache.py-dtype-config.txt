@@ -1,0 +1,100 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/config/cache.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L44-L75, L249-L307
+# Full-File-SHA256: 53c97f185ece034db67ab4fafe1e9160f06708334cd913ed889261f97a2084bf
+
+--- vllm/config/cache.py L44-L75 ---
+   44: CacheDType = Literal[
+   45:     "auto",
+   46:     "float16",
+   47:     "bfloat16",
+   48:     "fp8",
+   49:     "fp8_e4m3",
+   50:     "fp8_e5m2",
+   51:     "fp8_inc",
+   52:     "fp8_ds_mla",
+   53:     "nvfp4_ds_mla",
+   54:     "turboquant_k8v4",
+   55:     "turboquant_4bit_nc",
+   56:     "turboquant_k3v4_nc",
+   57:     "turboquant_3bit_nc",
+   58:     "octave_k3v4",
+   59:     "octave_k3v3",
+   60:     "octave_k3v3_compact",
+   61:     "ultraquant_4bit",
+   62:     "int4_per_token_head",
+   63:     "int8_per_token_head",
+   64:     "fp8_per_token_head",
+   65:     "nvfp4",
+   66:     "nvfp4_4over6",
+   67:     "mxfp4_mla",
+   68: ]
+   69: 
+   70: # Mutable mirror of the CacheDType Literal. Custom dtypes registered by
+   71: # platform backends are appended here at registration time. Never snapshot
+   72: # this list (no list(...), tuple(...), or import-time key capture) —
+   73: # later-registered entries must stay visible to all consumers.
+   74: KV_CACHE_DTYPES: list[str] = list(get_args(CacheDType))
+   75: 
+
+--- vllm/config/cache.py L249-L307 ---
+  249:     cache_dtype: CacheDType | str = "auto"
+  250:     """Data type for kv cache storage. If "auto", will use model data type.
+  251:     An explicit float16 or bfloat16 must match the model data type.
+  252:     Custom dtypes can registered by platform backends via
+  253:     `register_kv_cache_dtype` are accepted (see vllm.config.cache).
+  254:     CUDA 11.8+ supports fp8 (=fp8_e4m3) and fp8_e5m2. ROCm (AMD GPU) supports
+  255:     fp8 (=fp8_e4m3). Intel Gaudi (HPU) supports fp8 (using fp8_inc).
+  256:     Some models (namely DeepSeekV3.2) default to fp8, set to bfloat16 to use
+  257:     bfloat16 instead, this is an invalid option for models that do not default
+  258:     to fp8.
+  259:     "nvfp4_4over6" uses the NVFP4 layout and selects between max/6 and max/4
+  260:     scales per 16 values by minimizing squared reconstruction error.
+  261:     """
+  262:     is_attention_free: bool = False
+  263:     """Whether the model is attention-free. This is primarily set in
+  264:     `ModelConfig` and that value should be manually duplicated here."""
+  265:     num_gpu_blocks_override: int | None = None
+  266:     """Number of GPU blocks to use. This overrides the profiled `num_gpu_blocks`
+  267:     if specified. Does nothing if `None`. Used for testing preemption."""
+  268:     sliding_window: int | None = None
+  269:     """Sliding window size for the KV cache. This is primarily set in
+  270:     `ModelConfig` and that value should be manually duplicated here."""
+  271:     enable_prefix_caching: bool = True
+  272:     """Whether to enable prefix caching."""
+  273:     prefix_caching_hash_algo: PrefixCachingHashAlgo = "sha256"
+  274:     """Set the hash algorithm for prefix caching:
+  275: 
+  276:     - "sha256" uses Pickle for object serialization before hashing. This is the current
+  277:       default, as SHA256 is the most secure choice to avoid potential hash collisions.
+  278:     - "sha256_cbor" provides a reproducible, cross-language compatible hash. It
+  279:       serializes objects using canonical CBOR and hashes them with SHA-256.
+  280:     - "xxhash" uses Pickle serialization with xxHash (128-bit) for faster,
+  281:       non-cryptographic hashing. Requires the optional `xxhash` package.
+  282:       IMPORTANT: Use of a hashing algorithm that is not considered  cryptographically
+  283:       secure theoretically increases the risk of hash collisions, which can cause
+  284:       undefined behavior or even leak private information in multi-tenant environments.
+  285:       Even if collisions are still very unlikely, it is important to consider your
+  286:       security risk tolerance against the performance benefits before turning this on.
+  287:     - "xxhash_cbor" combines canonical CBOR serialization with xxHash for
+  288:       reproducible hashing. Requires the optional `xxhash` package."""
+  289:     prefix_cache_retention_interval: int | None = Field(default=0, ge=0)
+  290:     """Token interval between retained sliding-window and Mamba prefix-cache
+  291:     checkpoints. `0` retains only semantic checkpoints, including the latest
+  292:     replay boundary and shared-prefix junctions. Positive values additionally
+  293:     retain periodic checkpoints at the specified interval, which must be a
+  294:     multiple of the scheduler block size. `None` retains checkpoints densely.
+  295:     Applies only to sliding-window and Mamba cache groups."""
+  296:     kv_cache_dtype_skip_layers: list[str] = field(default_factory=list)
+  297:     """Layer patterns to skip KV cache quantization. Accepts layer indices
+  298:     (e.g., '0', '2', '4') or attention type names (e.g., 'sliding_window')."""
+  299:     mamba_page_size_padded: int | None = None
+  300:     """ Optional override for mamba page size; used by hybrid mamba/attention
+  301:     models to ensure exact alignment with attention page size."""
+  302:     skip_page_size_padded: int | None = None
+  303:     """Optional override for the page size of layers skipped from KV cache
+  304:     quantization (`--kv-cache-dtype-skip-layers`); set during block-size
+  305:     alignment so unquantized skip layers pad up to the quantized primary's
+  306:     page."""
+  307:     mamba_block_size: int | None = Field(default=None, gt=0)
+

@@ -1,0 +1,69 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/attention/backends/flash_attn.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L1265-L1283, L1383-L1399, L1538-L1559
+# Full-File-SHA256: 2bddc72b371695098a67836f1746264dca1a4cc50c74ba87fe1a6e6e43d38427
+
+--- vllm/v1/attention/backends/flash_attn.py L1265-L1283 ---
+ 1265:     def _descale(
+ 1266:         self, scale: torch.Tensor, scale_float: float, shape: tuple[int, int]
+ 1267:     ) -> torch.Tensor | None:
+ 1268:         # FA4 reads a missing descale as 1.0, and it copies every expanded view
+ 1269:         # into a contiguous tensor: three copy kernels per layer and step. The
+ 1270:         # scales are fixed once weights are loaded, so a per-tensor scale of 1.0
+ 1271:         # (FP8 KV cache without calibrated scales) needs none. Per-head scales
+ 1272:         # keep their tensor: their float mirror holds only the maximum.
+ 1273:         if (
+ 1274:             self.vllm_flash_attn_version == 4
+ 1275:             and scale.numel() == 1
+ 1276:             and scale_float == 1.0
+ 1277:         ):
+ 1278:             return None
+ 1279:         # A (1, 1) expanded view (one sequence, one KV head per rank) counts
+ 1280:         # as contiguous, so FA4 skips its copy and its CuTe layout check then
+ 1281:         # rejects the zero stride.
+ 1282:         return canonicalize_singleton_dim_strides(scale.expand(shape))
+ 1283: 
+
+--- vllm/v1/attention/backends/flash_attn.py L1383-L1399 ---
+ 1383:         cu_seqlens_q = attn_metadata.query_start_loc
+ 1384:         seqused_k = attn_metadata.seq_lens
+ 1385:         max_seqlen_q = attn_metadata.max_query_len
+ 1386:         max_seqlen_k = attn_metadata.max_seq_len
+ 1387:         block_table = attn_metadata.block_table
+ 1388:         scheduler_metadata = attn_metadata.scheduler_metadata
+ 1389: 
+ 1390:         descale_shape = (cu_seqlens_q.shape[0] - 1, self.num_kv_heads)
+ 1391:         q_descale = (
+ 1392:             self._descale(layer._q_scale, layer._q_scale_float, descale_shape)
+ 1393:             if self.supports_quant_query_input
+ 1394:             else None
+ 1395:         )
+ 1396:         k_descale = self._descale(layer._k_scale, layer._k_scale_float, descale_shape)
+ 1397:         v_descale = self._descale(layer._v_scale, layer._v_scale_float, descale_shape)
+ 1398: 
+ 1399:         if self.dcp_world_size > 1:
+
+--- vllm/v1/attention/backends/flash_attn.py L1538-L1559 ---
+ 1538:         # No TMA kernel is invoked here, so stride canonicalization is not needed.
+ 1539:         # (B, H, N, 2*D) -> ((B, N, H, D), (B, N, H, D))
+ 1540:         key_cache, value_cache = kv_cache.transpose(1, 2).split(self.head_size, dim=-1)
+ 1541: 
+ 1542:         # Reshape the input keys and values and store them in the cache.
+ 1543:         # Skip this if sharing KV cache with an earlier attention layer.
+ 1544:         # NOTE(woosuk): Here, key and value are padded while slot_mapping is
+ 1545:         # not padded. However, we don't need to do key[:num_actual_tokens]
+ 1546:         # and value[:num_actual_tokens] because the reshape_and_cache_flash
+ 1547:         # op uses the slot_mapping's shape to determine the number of
+ 1548:         # actual tokens.
+ 1549:         reshape_and_cache_flash(
+ 1550:             key,
+ 1551:             value,
+ 1552:             key_cache,
+ 1553:             value_cache,
+ 1554:             slot_mapping,
+ 1555:             self.kv_cache_dtype,
+ 1556:             layer._k_scale,
+ 1557:             layer._v_scale,
+ 1558:         )
+ 1559: 
+

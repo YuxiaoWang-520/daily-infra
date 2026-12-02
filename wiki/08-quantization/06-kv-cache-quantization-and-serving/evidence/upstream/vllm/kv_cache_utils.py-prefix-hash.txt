@@ -1,0 +1,180 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/kv_cache_utils.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L42-L110, L677-L778
+# Full-File-SHA256: ffac984988ac0d2d250d4536c01bf4344c193130ad702ff2c0f34fde4907a88d
+
+--- vllm/v1/core/kv_cache_utils.py L42-L110 ---
+   42: # BlockHash represents the hash of a single KV-cache block used for
+   43: # prefix caching.  Treating it as a distinct type from `bytes` helps
+   44: # catch accidental misuse when passing around raw byte strings.
+   45: BlockHash = NewType("BlockHash", bytes)
+   46: 
+   47: # `BlockHashWithGroupId` combines a `BlockHash` with its KV cache group ID.
+   48: # It is represented as raw bytes for compactness and efficiency. The helper
+   49: # functions below pack/unpack the `BlockHash` and group id into/from the key.
+   50: BlockHashWithGroupId = NewType("BlockHashWithGroupId", bytes)
+   51: 
+   52: # ExternalBlockHash is used for reproducible prefix-cache block hashing.
+   53: # It's a union of `bytes` and `int` to keep backward compatibility
+   54: # after we default block hashing to use sha256 bytes.
+   55: ExternalBlockHash: TypeAlias = bytes | int
+   56: 
+   57: 
+   58: def make_block_hash_with_group_id(
+   59:     block_hash: BlockHash, group_id: int
+   60: ) -> BlockHashWithGroupId:
+   61:     """Pack a `BlockHash` and group id into a `BlockHashWithGroupId`.
+   62: 
+   63:     The group id is encoded using 4 bytes in big-endian order and appended to
+   64:     the block hash bytes.  This representation avoids creating tuples while
+   65:     still allowing us to recover both components when needed.
+   66:     """
+   67:     return BlockHashWithGroupId(block_hash + group_id.to_bytes(4, "big", signed=False))
+   68: 
+   69: 
+   70: def get_block_hash(key: BlockHashWithGroupId) -> BlockHash:
+   71:     """Extract the `BlockHash` from a `BlockHashWithGroupId`."""
+   72:     return BlockHash(key[:-4])
+   73: 
+   74: 
+   75: def get_group_id(key: BlockHashWithGroupId) -> int:
+   76:     """Extract the group id from a `BlockHashWithGroupId`."""
+   77:     return int.from_bytes(key[-4:], "big", signed=False)
+   78: 
+   79: 
+   80: def maybe_convert_block_hash(hash_bytes: BlockHash) -> ExternalBlockHash:
+   81:     if not envs.VLLM_KV_EVENTS_USE_INT_BLOCK_HASHES:
+   82:         return hash_bytes
+   83:     return int.from_bytes(hash_bytes, byteorder="big") & ((1 << 64) - 1)
+   84: 
+   85: 
+   86: logger = init_logger(__name__)
+   87: 
+   88: # The hash seed for the first block of any prefix block sequence.
+   89: #
+   90: # For cryptographic hash algorithms it is derived deterministically from a fixed
+   91: # default seed, so independent vLLM processes compute identical block hashes for
+   92: # identical content and can share a prefix cache (e.g. KV cache reuse across
+   93: # nodes) without extra configuration. This does not weaken collision resistance,
+   94: # which for SHA-256 does not depend on keeping the seed secret; ``cache_salt``
+   95: # remains the mechanism for intentional cache isolation.
+   96: #
+   97: # Non-cryptographic algorithms keep a per-process random seed, because a
+   98: # predictable seed would let an attacker precompute colliding blocks offline
+   99: # (see #12621). Setting PYTHONHASHSEED overrides the seed in both cases.
+  100: #
+  101: # The function `init_none_hash` initializes this variable globally.
+  102: NONE_HASH: BlockHash
+  103: 
+  104: # Fixed seed used when the PYTHONHASHSEED environment variable is not set and
+  105: # the hash algorithm is cryptographic.
+  106: DEFAULT_NONE_HASH_SEED = "vllm-none-hash"
+  107: 
+  108: # Algorithms that are not collision resistant, so the seed must stay secret.
+  109: _NON_CRYPTO_HASH_FUNCTIONS = frozenset({xxhash, xxhash_cbor})
+  110: 
+
+--- vllm/v1/core/kv_cache_utils.py L677-L778 ---
+  677: def generate_block_hash_extra_keys(
+  678:     request: Request, start_token_idx: int, end_token_idx: int, start_mm_idx: int
+  679: ) -> tuple[tuple[Any, ...] | None, int]:
+  680:     """Generate extra keys for the block hash. The extra keys can come from
+  681:     the multi-modal inputs, request specific metadata (e.g., LoRA names), and
+  682:     hashed data from prompt embeddings.
+  683: 
+  684:     Args:
+  685:         request: The request object.
+  686:         start_token_idx: The start token index of the block.
+  687:         end_token_idx: The end token index of the block.
+  688:         start_mm_idx: The start multi-modal index of the block.
+  689: 
+  690:     Returns:
+  691:         A tuple of extra keys and the next multi-modal index.
+  692: 
+  693:     """
+  694:     mm_extra_keys: list[Any]
+  695:     mm_extra_keys, new_start_mm_idx = _gen_mm_extra_hash_keys(
+  696:         request, start_token_idx, end_token_idx, start_mm_idx
+  697:     )
+  698:     lora_extra_keys = _gen_lora_extra_hash_keys(request)
+  699:     cache_salt_keys: list[tuple[str, str]] = (
+  700:         [("cache_salt", request.cache_salt)]
+  701:         if (start_token_idx == 0 and request.cache_salt)
+  702:         else []
+  703:     )
+  704:     prompt_embeds_keys = _gen_prompt_embeds_extra_hash_keys(
+  705:         request, start_token_idx, end_token_idx
+  706:     )
+  707: 
+  708:     extra_keys: list[Any] = (
+  709:         lora_extra_keys + mm_extra_keys + cache_salt_keys + prompt_embeds_keys
+  710:     )
+  711: 
+  712:     if not extra_keys:
+  713:         return None, new_start_mm_idx
+  714: 
+  715:     return tuple(extra_keys), new_start_mm_idx
+  716: 
+  717: 
+  718: def to_event_extra_keys(
+  719:     extra_keys: Iterable[tuple[Any, ...] | None] | None,
+  720: ) -> list[tuple[Any, ...] | None] | None:
+  721:     """Convert block-hash extra keys to the untagged per-block list published
+  722:     in KV events.
+  723: 
+  724:     External KV event consumers parse the pre-tagging shapes: bare LoRA names
+  725:     and cache salts, `(mm_identifier, offset)` pairs and bare prompt-embeds
+  726:     digests. Events keep that format until consumers handle the tagged keys.
+  727: 
+  728:     Args:
+  729:         extra_keys: One entry per block, each as returned by
+  730:             `generate_block_hash_extra_keys`, or None.
+  731: 
+  732:     Returns:
+  733:         One untagged entry per block, or None if there are no entries.
+  734: 
+  735:     """
+  736:     if not extra_keys:
+  737:         return None
+  738:     event_keys = [
+  739:         None
+  740:         if keys is None
+  741:         else tuple(key[1:] if key[0] == "mm" else key[1] for key in keys)
+  742:         for keys in extra_keys
+  743:     ]
+  744:     return event_keys or None
+  745: 
+  746: 
+  747: def hash_block_tokens(
+  748:     hash_function: Callable[[Any], bytes],
+  749:     parent_block_hash: BlockHash | None,
+  750:     curr_block_token_ids: Sequence[int],
+  751:     extra_keys: tuple[Any, ...] | None = None,
+  752: ) -> BlockHash:
+  753:     """Computes a hash value corresponding to the contents of a block and
+  754:     the contents of the preceding block(s). The hash value is used for
+  755:     prefix caching. We use LRU cache for this function to avoid recomputing
+  756:     hash values for the same block contents.
+  757: 
+  758:     Args:
+  759:         hash_function: The hash function used to compute block hash.
+  760:         parent_block_hash: The hash of the parent block. None
+  761:             if this is the first block.
+  762:         curr_block_token_ids: A list of token ids in the current
+  763:             block. The current block is assumed to be full.
+  764:         extra_keys: Extra keys for the block.
+  765: 
+  766:     Returns:
+  767:         The hash value of the block and the token ids in the block.
+  768:         The entire tuple is used as the hash key of the block.
+  769: 
+  770:     """
+  771:     if not parent_block_hash:
+  772:         parent_block_hash = NONE_HASH
+  773: 
+  774:     curr_block_token_ids_tuple = tuple(curr_block_token_ids)
+  775:     return BlockHash(
+  776:         hash_function((parent_block_hash, curr_block_token_ids_tuple, extra_keys))
+  777:     )
+  778: 
+

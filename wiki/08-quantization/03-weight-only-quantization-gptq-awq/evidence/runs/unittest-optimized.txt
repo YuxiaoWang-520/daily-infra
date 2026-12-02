@@ -1,0 +1,26 @@
+test_awq_handles_zero_channels_all_zero_x_and_invalid_inputs (test_answers.AWQTests.test_awq_handles_zero_channels_all_zero_x_and_invalid_inputs) ... ok
+test_awq_is_invariant_to_channel_order_within_group (test_answers.AWQTests.test_awq_is_invariant_to_channel_order_within_group) ... ok
+test_awq_reduces_mse_on_salient_outlier_channels (test_answers.AWQTests.test_awq_reduces_mse_on_salient_outlier_channels) ... ok
+test_ood_correlation_flip_contrasts_gptq_and_awq (test_answers.AWQTests.test_ood_correlation_flip_contrasts_gptq_and_awq) ... ok
+test_zero_alpha_matches_rtn_baseline (test_answers.AWQTests.test_zero_alpha_matches_rtn_baseline) ... ok
+test_actorder_and_static_groups_g_idx_behavior (test_answers.GPTQTests.test_actorder_and_static_groups_g_idx_behavior) ... ok
+test_cholesky_lazy_block_matches_explicit_schur_oracle (test_answers.GPTQTests.test_cholesky_lazy_block_matches_explicit_schur_oracle) ... ok
+test_dead_channel_sorts_last_and_all_zero_x_is_safe (test_answers.GPTQTests.test_dead_channel_sorts_last_and_all_zero_x_is_safe) ... ok
+test_gptq_beats_rtn_on_correlated_activations_across_bitwidths (test_answers.GPTQTests.test_gptq_beats_rtn_on_correlated_activations_across_bitwidths) ... ok
+test_gptq_rejects_invalid_arguments (test_answers.GPTQTests.test_gptq_rejects_invalid_arguments) ... ok
+test_constant_and_zero_groups_handle_safely (test_answers.QuantizerTests.test_constant_and_zero_groups_handle_safely) ... ok
+test_per_channel_group_size_minus_one (test_answers.QuantizerTests.test_per_channel_group_size_minus_one) ... ok
+test_reject_invalid_quantizer_and_helper_inputs (test_answers.QuantizerTests.test_reject_invalid_quantizer_and_helper_inputs) ... ok
+test_same_sign_asymmetric_groups_have_half_step_error_bound (test_answers.QuantizerTests.test_same_sign_asymmetric_groups_have_half_step_error_bound) ... ok
+test_effective_bytes_per_param_exact_formulas (test_answers.RooflineTests.test_effective_bytes_per_param_exact_formulas) ... ok
+test_non_compressing_layout_has_no_crossover (test_answers.RooflineTests.test_non_compressing_layout_has_no_crossover) ... ok
+test_roofline_rejects_invalid_inputs (test_answers.RooflineTests.test_roofline_rejects_invalid_inputs) ... ok
+test_three_roofline_regimes_and_dequant_crossover (test_answers.RooflineTests.test_three_roofline_regimes_and_dequant_crossover) ... ok
+test_starter_stubs_raise_not_implemented (test_answers.StarterStubTests.test_starter_stubs_raise_not_implemented) ... ok
+test_run_answers_cli_refuses_overwrite_and_symlinks (test_answers.WalkthroughAndCLITests.test_run_answers_cli_refuses_overwrite_and_symlinks) ... ok
+test_toy_4x4_exact_column2_compensation_shifts (test_answers.WalkthroughAndCLITests.test_toy_4x4_exact_column2_compensation_shifts) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 0.384s
+
+OK

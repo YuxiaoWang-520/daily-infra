@@ -1,0 +1,23 @@
+test_edge_cases_and_validation (test_answers.ExerciseOneQuantizerTests.test_edge_cases_and_validation) ... ok
+test_effective_bits_per_weight_formulas (test_answers.ExerciseOneQuantizerTests.test_effective_bits_per_weight_formulas) ... ok
+test_hand_worked_four_number_example_int4 (test_answers.ExerciseOneQuantizerTests.test_hand_worked_four_number_example_int4) ... ok
+test_include_zero_false_large_offset_and_constant_tensor (test_answers.ExerciseOneQuantizerTests.test_include_zero_false_large_offset_and_constant_tensor) ... ok
+test_parity_with_pytorch_per_channel_along_both_axes (test_answers.ExerciseOneQuantizerTests.test_parity_with_pytorch_per_channel_along_both_axes) ... ok
+test_parity_with_pytorch_per_tensor_affine_and_symmetric (test_answers.ExerciseOneQuantizerTests.test_parity_with_pytorch_per_tensor_affine_and_symmetric) ... ok
+test_per_group_equivalence_axis0_3d_asymmetric_and_non_contiguous (test_answers.ExerciseOneQuantizerTests.test_per_group_equivalence_axis0_3d_asymmetric_and_non_contiguous) ... ok
+test_round_half_to_even_matches_pytorch (test_answers.ExerciseOneQuantizerTests.test_round_half_to_even_matches_pytorch) ... ok
+test_strictly_positive_include_zero_true_vs_false (test_answers.ExerciseOneQuantizerTests.test_strictly_positive_include_zero_true_vs_false) ... ok
+test_asymmetric_percentile_and_mse_calibration (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_asymmetric_percentile_and_mse_calibration) ... ok
+test_cli_creates_results_and_refuses_overwrite_or_file_path (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_cli_creates_results_and_refuses_overwrite_or_file_path) ... ok
+test_error_decomposition_exact_additive_identity (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_error_decomposition_exact_additive_identity) ... ok
+test_hand_worked_100_element_u_curve (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_hand_worked_100_element_u_curve) ... ok
+test_integer_domain_matmul_exact_parity_all_modes (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_integer_domain_matmul_exact_parity_all_modes) ... ok
+test_integer_matmul_and_range_reject_invalid_inputs (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_integer_matmul_and_range_reject_invalid_inputs) ... ok
+test_mse_grid_beats_minmax_on_outlier_distribution (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_mse_grid_beats_minmax_on_outlier_distribution) ... ok
+test_uniform_noise_heuristic_accuracy_at_int8_vs_int4 (test_answers.ExerciseTwoCalibrationAndMatmulTests.test_uniform_noise_heuristic_accuracy_at_int8_vs_int4) ... ok
+test_all_stubs_raise_not_implemented (test_answers.StubContractTests.test_all_stubs_raise_not_implemented) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.187s
+
+OK

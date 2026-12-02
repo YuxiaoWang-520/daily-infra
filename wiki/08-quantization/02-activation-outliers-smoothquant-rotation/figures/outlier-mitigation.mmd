@@ -1,0 +1,29 @@
+flowchart TD
+  H["输入激活 X (M x K)<br/>少数离群通道幅值 64，其余通道约 1"]
+
+  subgraph P1["路径 A：朴素 W8A8（逐 Token 量化）"]
+    A1["s_X(i) = max_k |X_ik| / 127<br/>被单通道峰值 64 撑大"]
+    A2["正常通道 0.25 量化为 0<br/>有效分辨率跌至约 2 bit"]
+    A3["INT8 GEMM + Epilogue<br/>精度崩塌（MSE 飙升）"]
+    A1 --> A2 --> A3
+  end
+
+  subgraph P2["路径 B：SmoothQuant（离线对角迁移，零在线开销）"]
+    B1["离线计算迁移因子<br/>s_j = max(|X_j|)^alpha / max(|W_j|)^(1-alpha)"]
+    B2["离线融合<br/>gamma' = gamma / s，W' = diag(s) W"]
+    B3["在线零额外算子<br/>激活峰值降 8x，标准 W8A8 INT8 执行"]
+    B4["边界：无法吸收无 Norm 的非线性后尖峰<br/>4-bit 下权重与激活均缺乏余量"]
+    B1 --> B2 --> B3 --> B4
+  end
+
+  subgraph P3["路径 C：正交旋转与 Hadamard 变换（QuaRot / SpinQuant）"]
+    C1["Stage 1a：先吸收 RMSNorm gamma<br/>再沿残差流离线融合全局旋转 R_1"]
+    C2["能量均匀扩散至全部通道<br/>单通道尖峰峰值降低 sqrt(d) 倍，L2 范数不变"]
+    C3["Stage 1b/1d：非线性后位置（SwiGLU 后 / RoPE 后）<br/>在线 O(d log d) FWHT（如 vLLM hadacore）"]
+    C4["支持 W8A8 与更低位宽（W4A4 / KV4）<br/>代价：在线变换延迟与 TP 切分约束"]
+    C1 --> C2 --> C3 --> C4
+  end
+
+  H --> A1
+  H --> B1
+  H --> C1

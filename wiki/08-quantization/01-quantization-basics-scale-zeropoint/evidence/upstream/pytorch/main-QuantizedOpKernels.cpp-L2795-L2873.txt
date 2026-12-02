@@ -1,0 +1,84 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/aten/src/ATen/native/quantized/cpu/kernels/QuantizedOpKernels.cpp#L2795-L2873
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: ba6a351fb747b92231b8f94c0f90b6b5980312d9e97915658c233b507b310239
+# Lines: 2795-2873 (verbatim)
+
+ 2795 | void _fake_quant_per_channel_cachemask_cpu_helper(
+ 2796 |     TensorIterator& iter,
+ 2797 |     TensorIterator& iter_mask,
+ 2798 |     const int64_t quant_min,
+ 2799 |     const int64_t quant_max) {
+ 2800 | 
+ 2801 |   const auto& zero_point_dtype = iter.input_dtype(2);
+ 2802 | 
+ 2803 |   if(at::isFloatingType(zero_point_dtype)){
+ 2804 |     // When zero_point is float, quantize mirroring affine quantizer equation
+ 2805 |     // Xq = Round(Xf * inv_scale + zero_point)
+ 2806 |     // where zero_point is in float.
+ 2807 |     AT_DISPATCH_FLOATING_TYPES_AND_HALF(zero_point_dtype, "fake_quantize_channel_cachemask_cpu_zero_point_handling", [&] {
+ 2808 |       // write mask
+ 2809 |       cpu_kernel(iter_mask, [=](SelfType self, float scale, scalar_t zero_point) -> bool {
+ 2810 |         float inv_scale = 1.0f / scale;
+ 2811 |         const auto qval = std::lrintf(zero_point + (self * inv_scale));
+ 2812 |         return ((quant_min <= qval) && (qval <= quant_max));
+ 2813 |       });
+ 2814 | 
+ 2815 |       // write fake_quant
+ 2816 |       cpu_kernel(iter, [=](SelfType self, float scale, scalar_t zero_point) -> SelfType {
+ 2817 |         float inv_scale = 1.0f / scale;
+ 2818 |         // NOLINTNEXTLINE(bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions)
+ 2819 |         return (std::fmin(
+ 2820 |                     std::fmax(
+ 2821 |                         std::lrintf(zero_point + self * inv_scale),
+ 2822 |                         quant_min),
+ 2823 |                     quant_max) -
+ 2824 |                 zero_point) *
+ 2825 |             scale;
+ 2826 |       });
+ 2827 |     });
+ 2828 | 
+ 2829 |   } else {
+ 2830 |       // write mask
+ 2831 |       cpu_kernel(iter_mask, [=](SelfType self, float scale, int32_t zero_point) -> bool {
+ 2832 |         float inv_scale = 1.0f / scale;
+ 2833 |         const auto qval = static_cast<int64_t>(zero_point + std::nearbyint(self * inv_scale));
+ 2834 |         return ((quant_min <= qval) && (qval <= quant_max));
+ 2835 |       });
+ 2836 | 
+ 2837 |       // write fake_quant
+ 2838 |       cpu_kernel(iter, [=](SelfType self, float scale, int32_t zero_point) -> SelfType {
+ 2839 |         float inv_scale = 1.0f / scale;
+ 2840 |         // NOLINTNEXTLINE(bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions)
+ 2841 |         return (std::fmin(
+ 2842 |                     std::fmax(
+ 2843 |                         static_cast<int64_t>(
+ 2844 |                             zero_point + std::nearbyint(self * inv_scale)),
+ 2845 |                         quant_min),
+ 2846 |                     quant_max) -
+ 2847 |                 zero_point) *
+ 2848 |             scale;
+ 2849 |       });
+ 2850 |   }
+ 2851 | 
+ 2852 | }
+ 2853 | 
+ 2854 | 
+ 2855 | void fake_quant_per_channel_cachemask_cpu(
+ 2856 |     TensorIterator& iter,
+ 2857 |     TensorIterator& iter_mask,
+ 2858 |     int64_t quant_min,
+ 2859 |     int64_t quant_max) {
+ 2860 |   // TODO(future, optional): read once, write twice.  Not done at the moment
+ 2861 |   //   for simplicity, as we do not expect this to be a bottleneck.
+ 2862 | 
+ 2863 |   if (at::isReducedFloatingType(iter.dtype())) {
+ 2864 |     AT_DISPATCH_REDUCED_FLOATING_TYPES(iter.dtype(), "fake_quantize_channel_cachemask_cpu_type_handling", [&]() {
+ 2865 |       _fake_quant_per_channel_cachemask_cpu_helper<scalar_t>(iter, iter_mask, quant_min, quant_max);
+ 2866 |     });
+ 2867 |   } else {
+ 2868 |     AT_DISPATCH_FLOATING_TYPES_AND_HALF(iter.dtype(), "fake_quantize_channel_cachemask_cpu_type_handling", [&] {
+ 2869 |       _fake_quant_per_channel_cachemask_cpu_helper<scalar_t>(iter, iter_mask, quant_min, quant_max);
+ 2870 |     });
+ 2871 |   }
+ 2872 | }
+ 2873 | 

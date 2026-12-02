@@ -1,0 +1,106 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "commit_date": "2026-12-02 14:22:14 +0800",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0",
+  "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "snippets": [
+    {
+      "file": "vllm/model_executor/layers/quantization/kv_cache.py",
+      "ranges": [
+        "L20-L201"
+      ],
+      "output": "kv_cache.py-L20-L201.txt",
+      "full_file_lines": 201,
+      "full_file_sha256": "22cd686dc769456be86c5498a6d8d763077f640499c9c869a1cdf87f2d1e714a",
+      "snippet_sha256": "c4f91f34df4789954a01d583de82c84664c4fae7af4b7c6c08ba5c8717d62f84",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/kv_cache.py#L20-L201"
+    },
+    {
+      "file": "csrc/cache_kernels.cu",
+      "ranges": [
+        "L251-L422",
+        "L924-L1016"
+      ],
+      "output": "cache_kernels.cu-reshape-and-cache.txt",
+      "full_file_lines": 2211,
+      "full_file_sha256": "28feb96a5d6bdadcb85116d0adb416dc08521567d0675144bd30951d5808a8db",
+      "snippet_sha256": "d7a3be00060d372787f9c6f2ab88861e799431672b224d019c8d3d4e94280842",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/cache_kernels.cu#L251-L422"
+    },
+    {
+      "file": "csrc/quantization/w8a8/fp8/nvidia/quant_utils.cuh",
+      "ranges": [
+        "L43-L65",
+        "L220-L297"
+      ],
+      "output": "quant_utils.cuh-scaled-convert.txt",
+      "full_file_lines": 344,
+      "full_file_sha256": "c1d42ab1964d592d3fe862d273d1399efa3ff82bde0cf942a351307218fa9b80",
+      "snippet_sha256": "939f741f51bf04a02b9ee11f91c9562376f1bcde370167a358b2c7a41178a6cc",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/quantization/w8a8/fp8/nvidia/quant_utils.cuh#L43-L65"
+    },
+    {
+      "file": "vllm/v1/attention/ops/triton_reshape_and_cache_flash.py",
+      "ranges": [
+        "L120-L240"
+      ],
+      "output": "triton_reshape_and_cache_flash.py-L120-L240.txt",
+      "full_file_lines": 635,
+      "full_file_sha256": "c04f325a7de8176462d7028dd28dad4fd7a2c3917556439fd245ea3a22621812",
+      "snippet_sha256": "ac71b18ca9d3209706235b7d8af2da8b5733b38d93b49a46f99f362833e73870",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/attention/ops/triton_reshape_and_cache_flash.py#L120-L240"
+    },
+    {
+      "file": "vllm/v1/attention/backends/flash_attn.py",
+      "ranges": [
+        "L1265-L1283",
+        "L1383-L1399",
+        "L1538-L1559"
+      ],
+      "output": "flash_attn.py-descale-and-cache.txt",
+      "full_file_lines": 1970,
+      "full_file_sha256": "2bddc72b371695098a67836f1746264dca1a4cc50c74ba87fe1a6e6e43d38427",
+      "snippet_sha256": "3d55b511350cb972fb74aa0f27da119ee97e69ec5fd4a5b48a6e7d39a3f71a19",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/attention/backends/flash_attn.py#L1265-L1283"
+    },
+    {
+      "file": "vllm/v1/kv_cache_interface.py",
+      "ranges": [
+        "L41-L150",
+        "L456-L523"
+      ],
+      "output": "kv_cache_interface.py-quant-spec.txt",
+      "full_file_lines": 974,
+      "full_file_sha256": "0d7133b3f4fd32f9cbfcf906f5a0e65f4e37ed55a1e4c7418b2a9e5274db8976",
+      "snippet_sha256": "1ad60a1b6ed8408ba9ca31f7dfc8a97bff0d499b5916f8ae79f62c9fb60aa603",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/kv_cache_interface.py#L41-L150"
+    },
+    {
+      "file": "vllm/v1/core/kv_cache_utils.py",
+      "ranges": [
+        "L42-L110",
+        "L677-L778"
+      ],
+      "output": "kv_cache_utils.py-prefix-hash.txt",
+      "full_file_lines": 1334,
+      "full_file_sha256": "ffac984988ac0d2d250d4536c01bf4344c193130ad702ff2c0f34fde4907a88d",
+      "snippet_sha256": "40a8b97055f36518b2ff08dae5453d9042275883b1ef7ac009f319ee0ba3f118",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/kv_cache_utils.py#L42-L110"
+    },
+    {
+      "file": "vllm/config/cache.py",
+      "ranges": [
+        "L44-L75",
+        "L249-L307"
+      ],
+      "output": "cache.py-dtype-config.txt",
+      "full_file_lines": 533,
+      "full_file_sha256": "53c97f185ece034db67ab4fafe1e9160f06708334cd913ed889261f97a2084bf",
+      "snippet_sha256": "de3f7715750d01da9c48e4cac7ef72aef8501f8039a9a726ef96726596fd8fa5",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/config/cache.py#L44-L75"
+    }
+  ]
+}

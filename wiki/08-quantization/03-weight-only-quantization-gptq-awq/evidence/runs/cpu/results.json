@@ -1,0 +1,576 @@
+{
+  "generated_at": "2026-12-02T16:10:12.898573+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "numpy": "2.5.4"
+  },
+  "toy_4x4": {
+    "weight": [
+      [
+        0.62,
+        -0.58,
+        0.44,
+        0.27
+      ],
+      [
+        -0.49,
+        0.71,
+        -0.35,
+        -0.31
+      ],
+      [
+        0.53,
+        0.38,
+        -0.64,
+        0.24
+      ],
+      [
+        -0.66,
+        -0.42,
+        0.51,
+        -0.29
+      ]
+    ],
+    "hessian_diag": [
+      1.355372,
+      1.547564,
+      1.701826,
+      191.930674
+    ],
+    "activation_mean_abs": [
+      0.647112,
+      0.69097,
+      0.751725,
+      7.923443
+    ],
+    "rtn_group_scales": [
+      0.088571,
+      0.101429,
+      0.091429,
+      0.094286
+    ],
+    "in_distribution_mse": {
+      "rtn_int4_sym_g4": 0.03169370017384717,
+      "gptq_desc_act_false_g4": 0.03169370017384717,
+      "gptq_desc_act_true_g4": 0.01734939127449006,
+      "awq_sym_g4": 0.0020337376101867716
+    },
+    "ood_correlation_flip_mse": {
+      "rtn_int4_sym_g4": 0.0399104733715975,
+      "gptq_desc_act_false_g4": 0.0399104733715975,
+      "gptq_desc_act_true_g4": 0.06304158734333301,
+      "awq_sym_g4": 0.0025493068040358096
+    },
+    "gptq_g2_actorder_comparison": {
+      "dynamic_g_idx": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "dynamic_mse": 0.025100367956682,
+      "static_groups_g_idx": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "static_groups_mse": 0.025352639698318406
+    },
+    "awq_details": {
+      "best_alpha": 0.35,
+      "scales_per_channel": [
+        0.645077,
+        0.660054,
+        0.679813,
+        1.550203
+      ],
+      "salient_channel_index": 3,
+      "salient_channel_scale": 2.3139659381007944,
+      "salient_group_delta_ratio": 1.0123909753790055,
+      "salient_predicted_error_factor": 0.43751334395610564
+    }
+  },
+  "scaled_32x128": {
+    "shape": [
+      32,
+      128
+    ],
+    "num_samples": 256,
+    "group_size": 32,
+    "salient_channels": [
+      15,
+      111
+    ],
+    "rtn_sym_mse": 0.09268348812024668,
+    "gptq_desc_act_false_mse": 0.05671617284363566,
+    "gptq_static_groups_mse": 0.020200009605331477,
+    "gptq_dynamic_actorder_mse": 0.02062109730745774,
+    "awq_sym_best_alpha": 0.3,
+    "awq_sym_mse": 0.036063380998635874,
+    "awq_sym_salient_scale": 2.1344679115606167,
+    "awq_sym_delta_ratio": 1.1625773989890915,
+    "awq_sym_error_factor": 0.5446684828065992,
+    "rtn_asym_mse": 0.05670392678199748,
+    "awq_asym_best_alpha": 0.3,
+    "awq_asym_mse": 0.027934129139361892
+  },
+  "roofline_estimates": {
+    "note": "Analytical Roofline lower-bound estimates only, NOT measured GPU benchmarks.",
+    "layer_shape": {
+      "in_features": 4096,
+      "out_features": 4096
+    },
+    "effective_bytes_per_param": {
+      "fp16": 2.0,
+      "w4a16_sym_g128": 0.515625,
+      "w4a16_asym_g128": 0.51953125,
+      "w4a16_asym_g32": 0.578125
+    },
+    "ref_300t_ideal": {
+      "hardware": {
+        "name": "Illustrative-300T-2000GBs-Ideal",
+        "peak_fp16_tflops": 300.0,
+        "hbm_bandwidth_gbs": 2000.0,
+        "dequant_compute_overhead": 0.0
+      },
+      "in_features": 4096,
+      "out_features": 4096,
+      "effective_w4a16_bytes_per_param": 0.51953125,
+      "weight_compression_ratio": 3.8496240601503757,
+      "hardware_ridge_fp16_flop_per_byte": 150.0,
+      "fp16_ridge_tokens": 161.854583772392,
+      "w4a16_ridge_tokens": 42.044257112750266,
+      "crossover_tokens": null,
+      "points": [
+        {
+          "batch_tokens": 1,
+          "flops": 33554432,
+          "fp16_bytes": 33570816.0,
+          "w4a16_bytes": 8732672.0,
+          "fp16_ai": 0.9995119570522206,
+          "w4a16_ai": 3.8424015009380863,
+          "fp16_time_us": 16.785408,
+          "w4a16_time_us": 4.366336,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.8442776735459656
+        },
+        {
+          "batch_tokens": 4,
+          "flops": 134217728,
+          "fp16_bytes": 33619968.0,
+          "w4a16_bytes": 8781824.0,
+          "fp16_ai": 3.992202729044834,
+          "w4a16_ai": 15.283582089552239,
+          "fp16_time_us": 16.809984,
+          "w4a16_time_us": 4.390912,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.8283582089552235
+        },
+        {
+          "batch_tokens": 16,
+          "flops": 536870912,
+          "fp16_bytes": 33816576.0,
+          "w4a16_bytes": 8978432.0,
+          "fp16_ai": 15.875968992248062,
+          "w4a16_ai": 59.7956204379562,
+          "fp16_time_us": 16.908288,
+          "w4a16_time_us": 4.489216,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.7664233576642334
+        },
+        {
+          "batch_tokens": 32,
+          "flops": 1073741824,
+          "fp16_bytes": 34078720.0,
+          "w4a16_bytes": 9240576.0,
+          "fp16_ai": 31.50769230769231,
+          "w4a16_ai": 116.19858156028369,
+          "fp16_time_us": 17.03936,
+          "w4a16_time_us": 4.620288,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.687943262411347
+        },
+        {
+          "batch_tokens": 64,
+          "flops": 2147483648,
+          "fp16_bytes": 34603008.0,
+          "w4a16_bytes": 9764864.0,
+          "fp16_ai": 62.06060606060606,
+          "w4a16_ai": 219.91946308724832,
+          "fp16_time_us": 17.301504,
+          "w4a16_time_us": 7.158278826666667,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 2.4169921875000004
+        },
+        {
+          "batch_tokens": 128,
+          "flops": 4294967296,
+          "fp16_bytes": 35651584.0,
+          "w4a16_bytes": 10813440.0,
+          "fp16_ai": 120.47058823529412,
+          "w4a16_ai": 397.1878787878788,
+          "fp16_time_us": 17.825792,
+          "w4a16_time_us": 14.316557653333334,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.2451171875
+        },
+        {
+          "batch_tokens": 160,
+          "flops": 5368709120,
+          "fp16_bytes": 36175872.0,
+          "w4a16_bytes": 11337728.0,
+          "fp16_ai": 148.40579710144928,
+          "w4a16_ai": 473.52601156069363,
+          "fp16_time_us": 18.087936,
+          "w4a16_time_us": 17.895697066666667,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.0107421874999998
+        },
+        {
+          "batch_tokens": 256,
+          "flops": 8589934592,
+          "fp16_bytes": 37748736.0,
+          "w4a16_bytes": 12910592.0,
+          "fp16_ai": 227.55555555555554,
+          "w4a16_ai": 665.3401015228426,
+          "fp16_time_us": 28.633115306666667,
+          "w4a16_time_us": 28.633115306666667,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.0
+        },
+        {
+          "batch_tokens": 512,
+          "flops": 17179869184,
+          "fp16_bytes": 41943040.0,
+          "w4a16_bytes": 17104896.0,
+          "fp16_ai": 409.6,
+          "w4a16_ai": 1004.383141762452,
+          "fp16_time_us": 57.266230613333335,
+          "w4a16_time_us": 57.266230613333335,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.0
+        },
+        {
+          "batch_tokens": 1024,
+          "flops": 34359738368,
+          "fp16_bytes": 50331648.0,
+          "w4a16_bytes": 25493504.0,
+          "fp16_ai": 682.6666666666666,
+          "w4a16_ai": 1347.784061696658,
+          "fp16_time_us": 114.53246122666667,
+          "w4a16_time_us": 114.53246122666667,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.0
+        }
+      ]
+    },
+    "ref_300t_deq15": {
+      "hardware": {
+        "name": "Illustrative-300T-2000GBs-Deq15pct",
+        "peak_fp16_tflops": 300.0,
+        "hbm_bandwidth_gbs": 2000.0,
+        "dequant_compute_overhead": 0.15
+      },
+      "in_features": 4096,
+      "out_features": 4096,
+      "effective_w4a16_bytes_per_param": 0.51953125,
+      "weight_compression_ratio": 3.8496240601503757,
+      "hardware_ridge_fp16_flop_per_byte": 150.0,
+      "fp16_ridge_tokens": 161.854583772392,
+      "w4a16_ridge_tokens": 36.187193905314714,
+      "crossover_tokens": 139.30709232722657,
+      "points": [
+        {
+          "batch_tokens": 1,
+          "flops": 33554432,
+          "fp16_bytes": 33570816.0,
+          "w4a16_bytes": 8732672.0,
+          "fp16_ai": 0.9995119570522206,
+          "w4a16_ai": 3.8424015009380863,
+          "fp16_time_us": 16.785408,
+          "w4a16_time_us": 4.366336,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.8442776735459656
+        },
+        {
+          "batch_tokens": 4,
+          "flops": 134217728,
+          "fp16_bytes": 33619968.0,
+          "w4a16_bytes": 8781824.0,
+          "fp16_ai": 3.992202729044834,
+          "w4a16_ai": 15.283582089552239,
+          "fp16_time_us": 16.809984,
+          "w4a16_time_us": 4.390912,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.8283582089552235
+        },
+        {
+          "batch_tokens": 16,
+          "flops": 536870912,
+          "fp16_bytes": 33816576.0,
+          "w4a16_bytes": 8978432.0,
+          "fp16_ai": 15.875968992248062,
+          "w4a16_ai": 59.7956204379562,
+          "fp16_time_us": 16.908288,
+          "w4a16_time_us": 4.489216,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.7664233576642334
+        },
+        {
+          "batch_tokens": 32,
+          "flops": 1073741824,
+          "fp16_bytes": 34078720.0,
+          "w4a16_bytes": 9240576.0,
+          "fp16_ai": 31.50769230769231,
+          "w4a16_ai": 116.19858156028369,
+          "fp16_time_us": 17.03936,
+          "w4a16_time_us": 4.620288,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.687943262411347
+        },
+        {
+          "batch_tokens": 64,
+          "flops": 2147483648,
+          "fp16_bytes": 34603008.0,
+          "w4a16_bytes": 9764864.0,
+          "fp16_ai": 62.06060606060606,
+          "w4a16_ai": 219.91946308724832,
+          "fp16_time_us": 17.301504,
+          "w4a16_time_us": 8.232020650666666,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 2.101732336956522
+        },
+        {
+          "batch_tokens": 128,
+          "flops": 4294967296,
+          "fp16_bytes": 35651584.0,
+          "w4a16_bytes": 10813440.0,
+          "fp16_ai": 120.47058823529412,
+          "w4a16_ai": 397.1878787878788,
+          "fp16_time_us": 17.825792,
+          "w4a16_time_us": 16.46404130133333,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.082710597826087
+        },
+        {
+          "batch_tokens": 160,
+          "flops": 5368709120,
+          "fp16_bytes": 36175872.0,
+          "w4a16_bytes": 11337728.0,
+          "fp16_ai": 148.40579710144928,
+          "w4a16_ai": 473.52601156069363,
+          "fp16_time_us": 18.087936,
+          "w4a16_time_us": 20.580051626666666,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 0.87890625
+        },
+        {
+          "batch_tokens": 256,
+          "flops": 8589934592,
+          "fp16_bytes": 37748736.0,
+          "w4a16_bytes": 12910592.0,
+          "fp16_ai": 227.55555555555554,
+          "w4a16_ai": 665.3401015228426,
+          "fp16_time_us": 28.633115306666667,
+          "w4a16_time_us": 32.92808260266666,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 0.8695652173913043
+        },
+        {
+          "batch_tokens": 512,
+          "flops": 17179869184,
+          "fp16_bytes": 41943040.0,
+          "w4a16_bytes": 17104896.0,
+          "fp16_ai": 409.6,
+          "w4a16_ai": 1004.383141762452,
+          "fp16_time_us": 57.266230613333335,
+          "w4a16_time_us": 65.85616520533333,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 0.8695652173913043
+        },
+        {
+          "batch_tokens": 1024,
+          "flops": 34359738368,
+          "fp16_bytes": 50331648.0,
+          "w4a16_bytes": 25493504.0,
+          "fp16_ai": 682.6666666666666,
+          "w4a16_ai": 1347.784061696658,
+          "fp16_time_us": 114.53246122666667,
+          "w4a16_time_us": 131.71233041066665,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 0.8695652173913043
+        }
+      ]
+    },
+    "ref_989t_deq25": {
+      "hardware": {
+        "name": "Illustrative-989T-3350GBs-Deq25pct",
+        "peak_fp16_tflops": 989.0,
+        "hbm_bandwidth_gbs": 3350.0,
+        "dequant_compute_overhead": 0.25
+      },
+      "in_features": 4096,
+      "out_features": 4096,
+      "effective_w4a16_bytes_per_param": 0.51953125,
+      "weight_compression_ratio": 3.8496240601503757,
+      "hardware_ridge_fp16_flop_per_byte": 295.2238805970149,
+      "fp16_ridge_tokens": 344.94907864709285,
+      "w4a16_ridge_tokens": 69.34862264399631,
+      "crossover_tokens": 266.96612626861736,
+      "points": [
+        {
+          "batch_tokens": 1,
+          "flops": 33554432,
+          "fp16_bytes": 33570816.0,
+          "w4a16_bytes": 8732672.0,
+          "fp16_ai": 0.9995119570522206,
+          "w4a16_ai": 3.8424015009380863,
+          "fp16_time_us": 10.021139104477612,
+          "w4a16_time_us": 2.6067677611940296,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.8442776735459665
+        },
+        {
+          "batch_tokens": 4,
+          "flops": 134217728,
+          "fp16_bytes": 33619968.0,
+          "w4a16_bytes": 8781824.0,
+          "fp16_ai": 3.992202729044834,
+          "w4a16_ai": 15.283582089552239,
+          "fp16_time_us": 10.035811343283582,
+          "w4a16_time_us": 2.6214399999999998,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.828358208955224
+        },
+        {
+          "batch_tokens": 16,
+          "flops": 536870912,
+          "fp16_bytes": 33816576.0,
+          "w4a16_bytes": 8978432.0,
+          "fp16_ai": 15.875968992248062,
+          "w4a16_ai": 59.7956204379562,
+          "fp16_time_us": 10.094500298507462,
+          "w4a16_time_us": 2.6801289552238807,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.766423357664234
+        },
+        {
+          "batch_tokens": 32,
+          "flops": 1073741824,
+          "fp16_bytes": 34078720.0,
+          "w4a16_bytes": 9240576.0,
+          "fp16_ai": 31.50769230769231,
+          "w4a16_ai": 116.19858156028369,
+          "fp16_time_us": 10.17275223880597,
+          "w4a16_time_us": 2.758380895522388,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.6879432624113475
+        },
+        {
+          "batch_tokens": 64,
+          "flops": 2147483648,
+          "fp16_bytes": 34603008.0,
+          "w4a16_bytes": 9764864.0,
+          "fp16_ai": 62.06060606060606,
+          "w4a16_ai": 219.91946308724832,
+          "fp16_time_us": 10.329256119402984,
+          "w4a16_time_us": 2.9148847761194028,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "memory_bound",
+          "theoretical_speedup": 3.5436241610738253
+        },
+        {
+          "batch_tokens": 128,
+          "flops": 4294967296,
+          "fp16_bytes": 35651584.0,
+          "w4a16_bytes": 10813440.0,
+          "fp16_ai": 120.47058823529412,
+          "w4a16_ai": 397.1878787878788,
+          "fp16_time_us": 10.642263880597014,
+          "w4a16_time_us": 5.428421759352882,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.9604710820895521
+        },
+        {
+          "batch_tokens": 160,
+          "flops": 5368709120,
+          "fp16_bytes": 36175872.0,
+          "w4a16_bytes": 11337728.0,
+          "fp16_ai": 148.40579710144928,
+          "w4a16_ai": 473.52601156069363,
+          "fp16_time_us": 10.798767761194028,
+          "w4a16_time_us": 6.785527199191102,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.5914412313432835
+        },
+        {
+          "batch_tokens": 256,
+          "flops": 8589934592,
+          "fp16_bytes": 37748736.0,
+          "w4a16_bytes": 12910592.0,
+          "fp16_ai": 227.55555555555554,
+          "w4a16_ai": 665.3401015228426,
+          "fp16_time_us": 11.268279402985076,
+          "w4a16_time_us": 10.856843518705764,
+          "fp16_regime": "memory_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 1.0378964552238807
+        },
+        {
+          "batch_tokens": 512,
+          "flops": 17179869184,
+          "fp16_bytes": 41943040.0,
+          "w4a16_bytes": 17104896.0,
+          "fp16_ai": 409.6,
+          "w4a16_ai": 1004.383141762452,
+          "fp16_time_us": 17.37094962992922,
+          "w4a16_time_us": 21.71368703741153,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 0.8
+        },
+        {
+          "batch_tokens": 1024,
+          "flops": 34359738368,
+          "fp16_bytes": 50331648.0,
+          "w4a16_bytes": 25493504.0,
+          "fp16_ai": 682.6666666666666,
+          "w4a16_ai": 1347.784061696658,
+          "fp16_time_us": 34.74189925985844,
+          "w4a16_time_us": 43.42737407482306,
+          "fp16_regime": "compute_bound",
+          "w4a16_regime": "compute_bound",
+          "theoretical_speedup": 0.8
+        }
+      ]
+    }
+  }
+}

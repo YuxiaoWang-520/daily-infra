@@ -1,0 +1,8 @@
+Saved results.json from actual CPU FP8 experiments.
+Step-3 (spike) comparison:
+  delayed_max_m0                 | clip=   7 | underflow= 236 | rel_l2=0.789512
+  delayed_max_m2                 | clip=   4 | underflow= 950 | rel_l2=0.301535
+  delayed_recent_m0              | clip=   9 | underflow= 198 | rel_l2=0.821386
+  dynamic_per_token              | clip=   0 | underflow= 368 | rel_l2=0.031395
+  blockwise_1x128_128x128_f32    | clip=   0 | underflow=   1 | rel_l2=0.031001
+  blockwise_1x128_128x128_pow2   | clip=   0 | underflow=   2 | rel_l2=0.044252

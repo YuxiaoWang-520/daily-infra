@@ -1,0 +1,123 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/kernels/linear/scaled_mm/cutlass.py#L35-L152
+# Repo commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: 35-152 (of 348)
+# License: Apache-2.0 (see LICENSE; hadacore CUDA kernel retains BSD-3-Clause Meta notice in file header)
+
+  35: class CutlassInt8ScaledMMLinearKernel(Int8ScaledMMLinearKernel):
+  36:     @classmethod
+  37:     def is_supported(
+  38:         cls, compute_capability: int | None = None
+  39:     ) -> tuple[bool, str | None]:
+  40:         if not current_platform.is_cuda():
+  41:             return False, "requires CUDA."
+  42:         return True, None
+  43: 
+  44:     @classmethod
+  45:     def can_implement(cls, c: Int8ScaledMMLinearLayerConfig) -> tuple[bool, str | None]:
+  46:         return True, None
+  47: 
+  48:     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+  49:         w_q_name, w_s_name, i_s_name, i_zp_name, azp_adj_name = self.layer_param_names
+  50:         config = self.config
+  51:         # WEIGHT
+  52:         # Cutlass kernels need transposed weight.
+  53:         weight = getattr(layer, w_q_name)
+  54:         replace_parameter(
+  55:             layer,
+  56:             w_q_name,
+  57:             torch.nn.Parameter(weight.t().data, requires_grad=False),
+  58:         )
+  59: 
+  60:         # WEIGHT SCALE
+  61:         # Cutlass kernels support only per-tensor and per-channel.
+  62:         # If we have a fused module (QKV, MLP) with per tensor scales (thus N
+  63:         # scales being passed to the kernel), convert to the per-channel case.
+  64:         is_fused_module = len(layer.logical_widths) > 1
+  65:         weight_scale = getattr(layer, w_s_name)
+  66:         if is_fused_module and not config.is_channelwise:
+  67:             weight_scale = convert_to_channelwise(weight_scale, layer.logical_widths)
+  68:         replace_parameter(
+  69:             layer,
+  70:             w_s_name,
+  71:             torch.nn.Parameter(weight_scale.data, requires_grad=False),
+  72:         )
+  73: 
+  74:         # INPUT SCALE
+  75:         if config.is_static_input_scheme:
+  76:             input_scale = getattr(layer, i_s_name)
+  77: 
+  78:             if config.input_symmetric:
+  79:                 replace_parameter(
+  80:                     layer,
+  81:                     i_s_name,
+  82:                     torch.nn.Parameter(input_scale.max(), requires_grad=False),
+  83:                 )
+  84:             else:
+  85:                 input_zero_point = getattr(layer, i_zp_name)
+  86: 
+  87:                 # reconstruct the ranges
+  88:                 int8_traits = torch.iinfo(torch.int8)
+  89:                 azps = input_zero_point.to(dtype=torch.int32)
+  90:                 range_max = (input_scale * (int8_traits.max - azps)).max()
+  91:                 range_min = (input_scale * (int8_traits.min - azps)).min()
+  92: 
+  93:                 scale = (range_max - range_min) / (int8_traits.max - int8_traits.min)
+  94:                 replace_parameter(
+  95:                     layer, i_s_name, torch.nn.Parameter(scale, requires_grad=False)
+  96:                 )
+  97: 
+  98:                 # AZP loaded as int8 but used as int32
+  99:                 azp = (int8_traits.min - range_min / scale).to(dtype=torch.int32)
+ 100:                 replace_parameter(
+ 101:                     layer, i_zp_name, torch.nn.Parameter(azp, requires_grad=False)
+ 102:                 )
+ 103: 
+ 104:         # azp_adj is the AZP adjustment term, used to account for weights.
+ 105:         # It does not depend on scales or azp, so it is the same for
+ 106:         # static and dynamic quantization.
+ 107:         # For more details, see
+ 108:         # csrc/quantization/w8a8/cutlass/Epilogues.md
+ 109:         # https://github.com/vllm-project/vllm/blob/main/csrc/quantization/w8a8/cutlass/Epilogues.md
+ 110:         if not config.input_symmetric:
+ 111:             weight = getattr(layer, w_q_name)
+ 112:             azp_adj = weight.sum(dim=0, keepdim=True, dtype=torch.int32)
+ 113:             if config.is_static_input_scheme:
+ 114:                 # cutlass_w8a8 requires azp to be folded into azp_adj
+ 115:                 # in the per-tensor case
+ 116:                 azp_adj = getattr(layer, i_zp_name) * azp_adj
+ 117:             replace_parameter(layer, azp_adj_name, azp_adj)
+ 118: 
+ 119:     def apply_weights(
+ 120:         self,
+ 121:         layer: torch.nn.Module,
+ 122:         x: torch.Tensor,
+ 123:         bias: torch.Tensor | None = None,
+ 124:     ) -> torch.Tensor:
+ 125:         w_q, w_s, i_s, i_zp, azp_adj = self._get_layer_params(layer)
+ 126: 
+ 127:         # ops.scaled_int8_quant supports both dynamic and static quant:
+ 128:         # * dynamic, i_s is None and x_s computed from x.
+ 129:         # * static, i_s is scalar and x_s is i_s.
+ 130:         symmetric = azp_adj is None
+ 131:         x_q, x_s, x_zp = ops.scaled_int8_quant(
+ 132:             x.contiguous(), i_s, i_zp, symmetric=symmetric
+ 133:         )
+ 134: 
+ 135:         if x_zp is not None:
+ 136:             # Currently, static is always per-tensor and dynamic is per-token
+ 137:             static = i_zp is not None
+ 138:             azp = None if static else x_zp
+ 139:             return ops.cutlass_scaled_mm_azp(
+ 140:                 x_q,
+ 141:                 w_q,
+ 142:                 scale_a=x_s,
+ 143:                 scale_b=w_s,
+ 144:                 out_dtype=x.dtype,
+ 145:                 azp_adj=azp_adj,
+ 146:                 azp=azp,
+ 147:                 bias=bias,
+ 148:             )
+ 149:         return ops.cutlass_scaled_mm(
+ 150:             x_q, w_q, scale_a=x_s, scale_b=w_s, out_dtype=x.dtype, bias=bias
+ 151:         )
+ 152: 

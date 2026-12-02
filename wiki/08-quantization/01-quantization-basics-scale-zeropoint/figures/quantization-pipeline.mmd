@@ -1,0 +1,14 @@
+flowchart TD
+    A["连续浮点张量 x (FP32 / FP16 / BF16)"] --> B["选择量化粒度<br/>per-tensor / per-channel / per-group"]
+    B --> C["确定截断范围 [alpha, beta]<br/>Min-Max / Percentile / MSE 搜索"]
+    C --> D{"对称还是非对称?"}
+    D -->|"对称 (z = 0)"| E1["s = max(|alpha|, |beta|) / q_scale<br/>无零点偏移，消去数据相关交叉项"]
+    D -->|"非对称 (z != 0)"| E2["s = (beta - alpha) / (q_max - q_min)<br/>z = clamp(q_min - round(alpha / s), q_min, q_max)"]
+    E1 --> F["量化映射<br/>q = clamp(round_even(x / s) + z, q_min, q_max)"]
+    E2 --> F
+    F --> G1["超界元素: 截断误差 (Clipping Error)<br/>|x| 越界被饱和到 q_min 或 q_max"]
+    F --> G2["界内元素: 舍入误差 (Rounding Error)<br/>逐元素界在 [-s/2, s/2]，高率近似 Var ≈ s^2 / 12"]
+    F --> H["反量化近似<br/>x_hat = s * (q - z)"]
+    H --> I{"矩阵乘计算路径"}
+    I -->|"纯整型路径 (W8A8)"| J1["INT8 x INT8 -> INT32 累加<br/>按 Jacob 展开处理 z 交叉项 + 重缩放"]
+    I -->|"仅权重量化 (W4A16)"| J2["按 group 读取 INT4 + s/z<br/>寄存器内反量化为 FP16/BF16 计算"]

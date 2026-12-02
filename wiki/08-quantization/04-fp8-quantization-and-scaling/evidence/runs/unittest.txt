@@ -1,0 +1,17 @@
+test_decode_all_256_bytes_matches_pytorch (test_answers.Exercise1CodecTests.test_decode_all_256_bytes_matches_pytorch) ... ok
+test_encode_matches_pytorch_boundaries_midpoints_and_random_f32 (test_answers.Exercise1CodecTests.test_encode_matches_pytorch_boundaries_midpoints_and_random_f32) ... ok
+test_format_extremes_and_special_counts (test_answers.Exercise1CodecTests.test_format_extremes_and_special_counts) ... ok
+test_input_validation_errors (test_answers.Exercise1CodecTests.test_input_validation_errors) ... ok
+test_point_comparison_int8_vs_fp8 (test_answers.Exercise1CodecTests.test_point_comparison_int8_vs_fp8) ... ok
+test_accumulation_promotion_and_validation (test_answers.Exercise2ScalingTests.test_accumulation_promotion_and_validation) ... ok
+test_blockwise_tile_gemm_matches_direct_dequant_identity (test_answers.Exercise2ScalingTests.test_blockwise_tile_gemm_matches_direct_dequant_identity) ... ok
+test_delayed_state_margin_and_history_modes (test_answers.Exercise2ScalingTests.test_delayed_state_margin_and_history_modes) ... ok
+test_pow2_scale_ceiling_and_nextafter_precision (test_answers.Exercise2ScalingTests.test_pow2_scale_ceiling_and_nextafter_precision) ... ok
+test_scaling_validation_and_zero_tensor (test_answers.Exercise2ScalingTests.test_scaling_validation_and_zero_tensor) ... ok
+test_spike_and_outlier_strategy_ordering (test_answers.Exercise2ScalingTests.test_spike_and_outlier_strategy_ordering) ... ok
+test_starter_stubs_raise_not_implemented (test_answers.Exercise2ScalingTests.test_starter_stubs_raise_not_implemented) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.035s
+
+OK

@@ -1,0 +1,86 @@
+# Source: https://github.com/vllm-project/vllm.git @ 16463f0f386fe6260fb6c0c037f28f687c8a122b (csrc/quantization/w8a8/fp8/common.cu:L176-L260)
+// Per-tensor abs-max for strided or unaligned rows: one block per token.
+template <typename scalar_t, typename fp8_type>
+__global__ void __launch_bounds__(kFp8QuantBlockSize)
+    segmented_max_reduction_strided(float* __restrict__ scale,
+                                    const scalar_t* __restrict__ input,
+                                    int hidden_size, int64_t in_row_stride,
+                                    int64_t num_tokens) {
+  const int64_t token_idx = blockIdx.x;
+  if (token_idx >= num_tokens) {
+    return;
+  }
+  const scalar_t* row_ptr = input + token_idx * in_row_stride;
+
+  float thread_max = 0.0f;
+  vectorize_read_with_alignment<kFp8QuantVecSize>(
+      row_ptr, hidden_size, threadIdx.x, blockDim.x,
+      [&] __device__(const scalar_t& v) {
+        thread_max = fmaxf(thread_max, fabsf(static_cast<float>(v)));
+      });
+
+  __shared__ float warp_max[kFp8QuantBlockSize / 32];
+  const float block_max = block_reduce_max(thread_max, warp_max);
+  if (threadIdx.x == 0) {
+    atomicMaxFloat(scale, block_max / quant_type_max_v<fp8_type>);
+  }
+}
+
+template <typename scalar_t, typename fp8_type>
+__global__ void scaled_fp8_quant_kernel_strided_dynamic(
+    fp8_type* __restrict__ out, const scalar_t* __restrict__ input,
+    const float* __restrict__ scale, int hidden_size, int64_t in_row_stride,
+    int64_t out_row_stride) {
+  const int64_t token_idx = blockIdx.x;
+  const int tid = threadIdx.x;
+
+  const scalar_t* token_in = input + token_idx * in_row_stride;
+  fp8_type* token_out = out + token_idx * out_row_stride;
+
+  const ScaledFp8QuantOp<scalar_t, fp8_type, true> op{
+      fp8_reciprocal_scale(*scale)};
+  vectorize_with_alignment<kFp8QuantVecSize>(token_in, token_out, hidden_size,
+                                             tid, blockDim.x, op, op);
+}
+
+template <typename scalar_t, typename fp8_type>
+__global__ void dynamic_per_token_scaled_fp8_quant_kernel_strided(
+    fp8_type* __restrict__ out, float* __restrict__ scale,
+    const scalar_t* __restrict__ input, const float* __restrict__ scale_ub,
+    int hidden_size, int64_t in_row_stride, int64_t out_row_stride) {
+  const int64_t token_idx = blockIdx.x;
+  const int tid = threadIdx.x;
+
+  // Use int64 to avoid overflowing an int32 when calculating this offset
+  int64_t in_offset = static_cast<int64_t>(token_idx) * in_row_stride;
+  int64_t out_offset = static_cast<int64_t>(token_idx) * out_row_stride;
+  const scalar_t* token_in = input + in_offset;
+  fp8_type* token_out = out + out_offset;
+
+  // 1) per-token absmax
+  float absmax_val = 0.f;
+  vectorize_read_with_alignment<16>(
+      token_in, hidden_size, tid, blockDim.x, [&] __device__(scalar_t v) {
+        absmax_val = fmaxf(absmax_val, fabsf(static_cast<float>(v)));
+      });
+
+  using BlockReduce = cub::BlockReduce<float, 256>;
+  __shared__ typename BlockReduce::TempStorage tmp;
+  const float block_max =
+      BlockReduce(tmp).Reduce(absmax_val, CubMaxOp{}, blockDim.x);
+
+  __shared__ float token_scale;
+  if (tid == 0) {
+    token_scale = scale_ub ? fminf(block_max, *scale_ub) : block_max;
+    token_scale = fmaxf(token_scale / quant_type_max_v<fp8_type>,
+                        min_scaling_factor<fp8_type>::val());
+    scale[token_idx] = token_scale;
+  }
+  __syncthreads();
+
+  // 2) quantize
+  const ScaledFp8QuantOp<scalar_t, fp8_type, false> op{token_scale};
+  vectorize_with_alignment<kFp8QuantVecSize>(token_in, token_out, hidden_size,
+                                             tid, blockDim.x, op, op);
+}
+

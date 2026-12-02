@@ -1,0 +1,14 @@
+flowchart TD
+    IN["Prefill / Decode 新 token：Q、K、V（BF16 / FP16）"] --> WR["写入算子：reshape_and_cache（按 slot_mapping 寻址物理页）"]
+    SC["缩放参数：静态 k_scale / v_scale 或动态 per-(token, head) absmax"] --> WR
+    WR -- "q = clamp(x / scale) 转 FP8 / INT4；跳过 slot=-1 padding" --> POOL["分页物理 KV 块池（Block 0..N-1，定长 block_size；含可选 scale 侧表）"]
+
+    REQ["请求 Token 序列 + 多租户 cache_salt"] --> HASH["Prefix Cache 链式哈希：SHA-256(parent_hash, tokens, dtype, scale_policy, version, salt)"]
+    HASH -- "格式与校准版本完全一致才命中复用" --> BT["逻辑块表 block_table（logical_block -> physical_block_id）"]
+    POOL -. "物理页槽位映射" .-> BT
+
+    BT --> ATTN["Attention 读取：FlashAttention / PagedAttention"]
+    POOL -- "按块表聚集读取低比特 KV（Decode HBM 读取量减半）" --> ATTN
+    SC -- "k_descale / v_descale 寄存器内反量化 x_hat = q * scale" --> ATTN
+    IN -- "当前步 Query" --> ATTN
+    ATTN --> OUT["Attention 输出（BF16 / FP16）送入 O_proj 与后续层"]

@@ -1,0 +1,89 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/aten/src/ATen/native/quantized/cpu/kernels/QuantizedOpKernels.cpp#L2656-L2739
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: ba6a351fb747b92231b8f94c0f90b6b5980312d9e97915658c233b507b310239
+# Lines: 2656-2739 (verbatim)
+
+ 2656 | void _fake_quantize_tensor_helper(
+ 2657 |   Tensor& output,
+ 2658 |   Tensor& mask,
+ 2659 |   const Tensor& input,
+ 2660 |   int fake_quant_on,
+ 2661 |   float sc,
+ 2662 |   int64_t z_point,
+ 2663 |   int64_t quant_min,
+ 2664 |   int64_t quant_max) {
+ 2665 | 
+ 2666 |   float inv_scale = 1.0f / sc;
+ 2667 | 
+ 2668 |   auto iter_combined = TensorIteratorConfig()
+ 2669 |     .check_all_same_dtype(false)
+ 2670 |     .add_output(output)
+ 2671 |     .add_output(mask)
+ 2672 |     .add_input(input)
+ 2673 |     .build();
+ 2674 | 
+ 2675 |   if (at::isReducedFloatingType(input.scalar_type())) {
+ 2676 |     AT_DISPATCH_REDUCED_FLOATING_TYPES(input.scalar_type(), "fake_quantize_tensor_cachemask_kernel_type_handling", [&]() {
+ 2677 |       iter_combined.for_each([&](char** data, const int64_t* strides, int64_t n) {
+ 2678 |         for (const auto i : c10::irange(n)) {
+ 2679 |           scalar_t* output_val = (scalar_t*)(data[0] + i * strides[0]);
+ 2680 |           bool* mask_val = (bool*)(data[1] + i * strides[1]);
+ 2681 |           scalar_t* input_val = (scalar_t*)(data[2] + i * strides[2]);
+ 2682 | 
+ 2683 |           if (fake_quant_on) {
+ 2684 |             auto qval_f = z_point + std::nearbyint(*input_val * inv_scale);
+ 2685 |             const auto qval = static_cast<int64_t>(std::fmin(std::fmax(qval_f, quant_min), quant_max));
+ 2686 |             *output_val = (qval - z_point) * sc;
+ 2687 |             *mask_val = ((quant_min <= qval_f) && (qval_f <= quant_max));
+ 2688 |           } else {
+ 2689 |             *output_val = *input_val;
+ 2690 |             *mask_val = 1;
+ 2691 |           }
+ 2692 |         }
+ 2693 |       });
+ 2694 |     });
+ 2695 |   } else {
+ 2696 |     AT_DISPATCH_FLOATING_TYPES_AND_HALF(input.scalar_type(), "fake_quantize_tensor_cachemask_kernel_type_handling", [&] {
+ 2697 |       iter_combined.for_each([&](char** data, const int64_t* strides, int64_t n) {
+ 2698 |         for (const auto i : c10::irange(n)) {
+ 2699 |           scalar_t* output_val = (scalar_t*)(data[0] + i * strides[0]);
+ 2700 |           bool* mask_val = (bool*)(data[1] + i * strides[1]);
+ 2701 |           scalar_t* input_val = (scalar_t*)(data[2] + i * strides[2]);
+ 2702 | 
+ 2703 |           if (fake_quant_on) {
+ 2704 |             auto qval_f = z_point + std::nearbyint(*input_val * inv_scale);
+ 2705 |             const auto qval = static_cast<int64_t>(std::fmin(std::fmax(qval_f, quant_min), quant_max));
+ 2706 |             *output_val = (qval - z_point) * sc;
+ 2707 |             *mask_val = ((quant_min <= qval_f) && (qval_f <= quant_max));
+ 2708 |           } else {
+ 2709 |             *output_val = *input_val;
+ 2710 |             *mask_val = 1;
+ 2711 |           }
+ 2712 |         }
+ 2713 |       });
+ 2714 |     });
+ 2715 |   }
+ 2716 | }
+ 2717 | 
+ 2718 | void fake_quantize_tensor_cachemask_kernel(
+ 2719 |     Tensor& output,
+ 2720 |     Tensor& mask,
+ 2721 |     const Tensor& input,
+ 2722 |     float sc,
+ 2723 |     int64_t z_point,
+ 2724 |     int64_t quant_min,
+ 2725 |     int64_t quant_max) {
+ 2726 |   _fake_quantize_tensor_helper(output, mask, input, 1, sc, z_point, quant_min, quant_max);
+ 2727 | }
+ 2728 | 
+ 2729 | void fake_quantize_tensor_cachemask_tensor_qparams_kernel(
+ 2730 |     Tensor& output,
+ 2731 |     Tensor& mask,
+ 2732 |     const Tensor& input,
+ 2733 |     const Tensor& sc,
+ 2734 |     const Tensor& z_point,
+ 2735 |     const Tensor& fake_quant_enabled,
+ 2736 |     int64_t quant_min,
+ 2737 |     int64_t quant_max) {
+ 2738 |   _fake_quantize_tensor_helper(output, mask, input, fake_quant_enabled.item().toInt(), sc.item().toFloat(), z_point.item().toInt(), quant_min, quant_max);
+ 2739 | }

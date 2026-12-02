@@ -1,0 +1,32 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py#L300-L326
+# Repo commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: 300-326 (of 1454)
+# License: Apache-2.0 (see LICENSE; hadacore CUDA kernel retains BSD-3-Clause Meta notice in file header)
+
+ 300:         layer: torch.nn.Module,
+ 301:         prefix: str,
+ 302:     ) -> "QuantizeMethodBase | None":
+ 303:         if isinstance(layer, LinearBase):
+ 304:             # collect schemes
+ 305:             quant_scheme = self.get_scheme(layer=layer, layer_name=prefix)
+ 306:             input_tfms, output_tfms = get_linear_transform_schemes(
+ 307:                 layer, prefix, self.transform_config, self.packed_modules_mapping
+ 308:             )
+ 309: 
+ 310:             # choose quantization method
+ 311:             quant_method: LinearMethodBase = UnquantizedLinearMethod()
+ 312:             if quant_scheme is not None:
+ 313:                 layer.scheme = quant_scheme
+ 314:                 quant_method = CompressedTensorsLinearMethod(self)
+ 315: 
+ 316:             # choose transform method
+ 317:             if any((input_tfms, output_tfms)):
+ 318:                 return CompressedTensorsLinearTransformMethod.from_schemes(
+ 319:                     quant_method, quant_scheme, input_tfms, output_tfms
+ 320:                 )
+ 321: 
+ 322:             else:
+ 323:                 return quant_method
+ 324: 
+ 325:         if isinstance(layer, ParallelLMHead):
+ 326:             try:

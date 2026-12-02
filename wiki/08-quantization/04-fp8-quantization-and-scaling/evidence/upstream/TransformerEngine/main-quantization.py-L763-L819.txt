@@ -1,0 +1,58 @@
+# Source: https://github.com/NVIDIA/TransformerEngine.git @ 3326e96e83035d66662b6e613cefa70e7087819f (transformer_engine/pytorch/quantization.py:L763-L819)
+    def reduce_and_update_fp8_tensors(
+        cls,
+        forward: bool = True,
+    ) -> None:
+        """Delayed scaling only. Concatenate, reduce, and split amaxes in the global buffer."""
+        # global_amax_buffer should only be non-empty for fp8 delayed scaling
+        qstate = cls.quantization_state
+        for (
+            buffer_key,
+            amax_buffer,
+        ) in qstate.global_amax_buffer.items():
+            # Check for forward or backward reduction.
+            fwd_update, autocast_key = cls.split_key_in_buffer(buffer_key)
+            if fwd_update != forward:
+                continue
+            if len(amax_buffer) == 0:
+                continue
+
+            # Retrieve autocast specific args and concat amaxes.
+            recipe, group = qstate.autocast_arguments[autocast_key]
+            contiguous_amax = torch.cat(amax_buffer)
+
+            # Reduction.
+            if (
+                recipe.reduce_amax
+                and torch.distributed.is_initialized()
+                and torch.distributed.get_world_size(group=group) > 1
+            ):
+                cls.reduce_tensor_across_group_op_max(contiguous_amax, group)
+
+            # Amax and scale update.
+            unfused_update = (
+                bool(int(os.getenv("NVTE_UNFUSED_FP8_UPDATE", "0")))
+                or callable(recipe.amax_compute_algo)
+                or callable(recipe.scaling_factor_compute_algo)
+            )
+
+            if not unfused_update:
+                tex.fused_amax_and_scale_update_after_reduction(
+                    contiguous_amax,
+                    qstate.global_amax_history_buffer[buffer_key],
+                    qstate.global_scale_buffer[buffer_key],
+                    recipe.amax_compute_algo,
+                    get_fp8_te_dtype(recipe, forward),
+                    recipe.margin,
+                )
+            else:
+                split_and_copy(contiguous_amax, amax_buffer, [x.numel() for x in amax_buffer])
+
+                for amax_history, scale in zip(
+                    qstate.global_amax_history_buffer[buffer_key],
+                    qstate.global_scale_buffer[buffer_key],
+                ):
+                    _amax_and_scale_update(
+                        amax_history, scale, get_fp8_max(recipe, forward), recipe
+                    )
+

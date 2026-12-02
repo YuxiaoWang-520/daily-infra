@@ -1,0 +1,269 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/compressed_tensors/transform/linear.py#L1-L264
+# Repo commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: 1-264 (of 264)
+# License: Apache-2.0 (see LICENSE)
+
+   1: # SPDX-License-Identifier: Apache-2.0
+   2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+   3: from collections.abc import Callable, Generator
+   4: from itertools import accumulate
+   5: 
+   6: import torch
+   7: from compressed_tensors.transform import (
+   8:     TransformArgs,
+   9:     TransformConfig,
+  10:     TransformLocation,
+  11:     TransformScheme,
+  12: )
+  13: from compressed_tensors.utils import is_match
+  14: 
+  15: from vllm.model_executor.layers.linear import (
+  16:     WEIGHT_LOADER_V2_SUPPORTED,
+  17:     LinearMethodBase,
+  18: )
+  19: from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (  # noqa: E501
+  20:     CompressedTensorsScheme,
+  21: )
+  22: from vllm.model_executor.layers.quantization.compressed_tensors.transform.module import (  # noqa: E501
+  23:     HadamardTransform,
+  24: )
+  25: from vllm.model_executor.layers.quantization.compressed_tensors.transform.utils import (  # noqa: E501
+  26:     TransformTuple,
+  27: )
+  28: 
+  29: 
+  30: class CompressedTensorsLinearTransformMethod(LinearMethodBase):
+  31:     """Wraps `CompressedTensorsLinearMethod` or `UnquantizedLinearMethod` and adds
+  32:     input and output transforms to either side of the original apply method
+  33:     """
+  34: 
+  35:     @classmethod
+  36:     def from_schemes(
+  37:         cls,
+  38:         quant_method: LinearMethodBase,
+  39:         quant_scheme: CompressedTensorsScheme | None,
+  40:         input_tfms: dict[int, TransformTuple],
+  41:         output_tfms: dict[int, TransformTuple],
+  42:     ) -> "CompressedTensorsLinearTransformMethod":
+  43:         from vllm.model_executor.layers.quantization.compressed_tensors.transform.schemes.linear_humming_nvfp4 import (  # noqa: E501
+  44:             HummingNvFP4HadamardLinearMethod,
+  45:             is_humming_hadamard_fp4_scheme,
+  46:         )
+  47: 
+  48:         assert input_tfms or output_tfms
+  49: 
+  50:         if is_humming_hadamard_fp4_scheme(quant_scheme, input_tfms, output_tfms):
+  51:             return HummingNvFP4HadamardLinearMethod(
+  52:                 quant_method, input_tfms, output_tfms
+  53:             )
+  54: 
+  55:         # hadacore or dense gemm is selected by Transform module
+  56:         return cls(quant_method, input_tfms, output_tfms)
+  57: 
+  58:     def __init__(
+  59:         self,
+  60:         quant_method: LinearMethodBase,
+  61:         input_tfms: dict[int, TransformTuple],
+  62:         output_tfms: dict[int, TransformTuple],
+  63:     ):
+  64:         self.quant_method = quant_method
+  65:         self.input_tfms = input_tfms
+  66:         self.output_tfms = output_tfms
+  67: 
+  68:         self.input_transform: HadamardTransform | None = None
+  69:         self.output_transform: HadamardTransform | None = None
+  70: 
+  71:     def create_weights(
+  72:         self,
+  73:         layer: torch.nn.Module,
+  74:         input_size_per_partition: int,
+  75:         output_partition_sizes: list[int],
+  76:         input_size: int,
+  77:         output_size: int,
+  78:         params_dtype: torch.dtype,
+  79:         **extra_weight_attrs,
+  80:     ):
+  81:         # The transform must see the raw activation, before any quantization
+  82:         layer.requires_unquantized_input = bool(self.input_tfms)
+  83: 
+  84:         # get weight loader for transforms
+  85:         weight_loader: Callable = extra_weight_attrs.get("weight_loader")  # type: ignore[assignment]
+  86: 
+  87:         # HACK: UnquantizedLinearMethod does not support weight loader v2, but
+  88:         # transforms (specifically SharedWeightParameter) requires
+  89:         # weight loader v2. Until UnquantizedLinearMethod supports v2, we must
+  90:         # hack around this by getting weight loader v1 so ULM can load correctly
+  91:         quant_method_name = self.quant_method.__class__.__name__
+  92:         if quant_method_name not in WEIGHT_LOADER_V2_SUPPORTED:
+  93:             weight_loader_v1 = layer.weight_loader
+  94:             extra_weight_attrs["weight_loader"] = weight_loader_v1
+  95: 
+  96:         self.quant_method.create_weights(
+  97:             layer=layer,
+  98:             input_size_per_partition=input_size_per_partition,
+  99:             output_partition_sizes=output_partition_sizes,
+ 100:             input_size=input_size,
+ 101:             output_size=output_size,
+ 102:             params_dtype=params_dtype,
+ 103:             **extra_weight_attrs,
+ 104:         )
+ 105: 
+ 106:         # validate schemes
+ 107:         num_partitions = len(output_partition_sizes)
+ 108:         self._validate_tfm_schemes(num_partitions)
+ 109: 
+ 110:         # create submodules for weight loading
+ 111:         if len(self.input_tfms) > 0:
+ 112:             scheme_name = list(self.input_tfms.values())[0].scheme_name
+ 113:             location = list(self.input_tfms.values())[0].args.location
+ 114:             transform_name = f"{scheme_name}_{location}"
+ 115: 
+ 116:             transform = HadamardTransform(
+ 117:                 self.input_tfms,
+ 118:                 layer,
+ 119:                 weight_loader,
+ 120:                 input_size_per_partition,
+ 121:                 output_partition_sizes,
+ 122:             )
+ 123:             layer.register_module(transform_name, transform)
+ 124:             self.input_transform = transform
+ 125: 
+ 126:         if len(self.output_tfms) > 0:
+ 127:             scheme_name = list(self.output_tfms.values())[0].scheme_name
+ 128:             location = list(self.output_tfms.values())[0].args.location
+ 129:             transform_name = f"{scheme_name}_{location}"
+ 130: 
+ 131:             transform = HadamardTransform(
+ 132:                 self.output_tfms,
+ 133:                 layer,
+ 134:                 weight_loader,
+ 135:                 input_size_per_partition,
+ 136:                 output_partition_sizes,
+ 137:             )
+ 138:             layer.register_module(transform_name, transform)
+ 139:             self.output_transform = transform
+ 140: 
+ 141:         # compute partition ranges for slicing activations
+ 142:         starts = [0] + list(accumulate(output_partition_sizes))[:-1]
+ 143:         self.partition_ranges = list(zip(starts, output_partition_sizes))
+ 144: 
+ 145:     def process_weights_after_loading(self, layer):
+ 146:         self.quant_method.process_weights_after_loading(layer)
+ 147: 
+ 148:         for submodule in layer.children():
+ 149:             if isinstance(submodule, HadamardTransform):
+ 150:                 submodule.process_weights_after_loading()
+ 151: 
+ 152:     def apply(
+ 153:         self,
+ 154:         layer: torch.nn.Module,
+ 155:         x: torch.Tensor,
+ 156:         bias: torch.Tensor | None = None,
+ 157:     ) -> torch.Tensor:
+ 158:         if self.input_transform is not None:
+ 159:             x = self.input_transform(x)
+ 160: 
+ 161:         assert bias is None
+ 162:         x = self.quant_method.apply(layer, x, bias)
+ 163: 
+ 164:         # In most cases, input transforms are preferred over output transforms
+ 165:         # (@ksayers): confirm that this is done concurrently
+ 166:         if self.output_transform is not None:
+ 167:             for part_id, (start, length) in enumerate(self.partition_ranges):
+ 168:                 x[:, start : start + length] = self.output_transform(
+ 169:                     x[:, start : start + length].clone(), part_id=part_id
+ 170:                 )
+ 171: 
+ 172:         return x
+ 173: 
+ 174:     def _validate_tfm_schemes(self, num_partitions: int):
+ 175:         if len(self.input_tfms) > 0:
+ 176:             if 0 not in self.input_tfms:
+ 177:                 raise ValueError("Must have same input")
+ 178: 
+ 179:             for part_index in range(num_partitions):
+ 180:                 if self.input_tfms[part_index] != self.input_tfms[0]:
+ 181:                     raise ValueError("Must have same input")
+ 182: 
+ 183:         if len(self.output_tfms) > 0:
+ 184:             scheme_name = list(self.output_tfms.values())[0].scheme_name
+ 185:             location = list(self.output_tfms.values())[0].args.location
+ 186: 
+ 187:             for tfm in self.output_tfms.values():
+ 188:                 if tfm.scheme_name != scheme_name:
+ 189:                     raise ValueError("Must have same scheme name")
+ 190:                 if tfm.args.location != location:
+ 191:                     raise ValueError("Must have same location")
+ 192: 
+ 193:         return self.input_tfms, self.output_tfms
+ 194: 
+ 195: 
+ 196: def get_linear_transform_schemes(
+ 197:     layer: torch.nn.Module,
+ 198:     layer_name: str,
+ 199:     transform_config: TransformConfig | None,
+ 200:     packed_modules_mapping: dict[str, list[str]],
+ 201: ) -> tuple[
+ 202:     dict[int, TransformTuple], dict[int, TransformTuple]
+ 203: ]:  # [input_transform, [output_transform, ...]]
+ 204:     # there can only be one transform input scheme per (fused) module
+ 205:     input_tfms = {}
+ 206:     output_tfms = {}
+ 207: 
+ 208:     partition_names = get_layer_partition_names(layer_name, packed_modules_mapping)
+ 209: 
+ 210:     for scheme_name, scheme, args in get_schemes_args(transform_config):
+ 211:         for part_index, part_name in enumerate(partition_names):
+ 212:             if (
+ 213:                 is_match(part_name, layer, args.targets, args.ignore)
+ 214:                 and args.is_online()
+ 215:             ):
+ 216:                 if args.location == TransformLocation.INPUT:
+ 217:                     input_tfms[part_index] = TransformTuple(scheme_name, scheme, args)
+ 218: 
+ 219:                 elif args.location == TransformLocation.OUTPUT:
+ 220:                     output_tfms[part_index] = TransformTuple(scheme_name, scheme, args)
+ 221: 
+ 222:                 else:
+ 223:                     raise ValueError(
+ 224:                         f"Cannot apply `{args.location}` transform to `{layer_name}`"
+ 225:                     )
+ 226: 
+ 227:     return (input_tfms, output_tfms)
+ 228: 
+ 229: 
+ 230: def get_schemes_args(
+ 231:     transform_config: TransformConfig | None,
+ 232: ) -> Generator[tuple[str, TransformScheme, TransformArgs]]:
+ 233:     if transform_config is None:
+ 234:         return
+ 235: 
+ 236:     for scheme_name, scheme in transform_config.config_groups.items():
+ 237:         for args in scheme.apply:
+ 238:             yield (scheme_name, scheme, args)
+ 239: 
+ 240: 
+ 241: def get_layer_partition_names(
+ 242:     layer_name: str, packed_modules_mapping: dict[str, list[str]]
+ 243: ) -> list[str]:
+ 244:     """Get all partition names associated with this layer.
+ 245:     Names are returned in order of their partition indices.
+ 246: 
+ 247:     ```python
+ 248:     mapping = {"gate_up_proj", "gate_proj", "up_proj"}
+ 249: 
+ 250:     assert get_layer_partition_names("mlp.gate_up_proj", mapping) == [
+ 251:         "gate_proj",
+ 252:         "up_proj",
+ 253:     ]
+ 254:     assert get_layer_partition_names("mlp.down_proj", mapping) == ["down_proj"]
+ 255:     ```
+ 256:     """
+ 257:     for fused_suffix, part_suffixes in packed_modules_mapping.items():
+ 258:         if layer_name.endswith(fused_suffix):
+ 259:             return [
+ 260:                 layer_name.removesuffix(fused_suffix) + part_suffix
+ 261:                 for part_suffix in part_suffixes
+ 262:             ]
+ 263: 
+ 264:     return [layer_name]

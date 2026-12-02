@@ -1,0 +1,364 @@
+{
+  "metadata": {
+    "generated_at_utc": "2026-12-02T08:11:32.508278+00:00",
+    "python_version": "3.12.16",
+    "torch_version": "2.15.0",
+    "torch_git_version": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "device": "cpu"
+  },
+  "example_4_numbers": {
+    "input": [
+      -0.2,
+      0.0,
+      0.6,
+      1.3
+    ],
+    "asymmetric_uint4": {
+      "scale": 0.10000000149011612,
+      "zero_point": 2,
+      "q": [
+        0,
+        2,
+        8,
+        15
+      ],
+      "dequant": [
+        -0.2,
+        0.0,
+        0.6,
+        1.3
+      ],
+      "mse": 3.552713678800501e-15
+    },
+    "symmetric_int4_restricted_7": {
+      "scale": 0.18571427464485168,
+      "zero_point": 0,
+      "q": [
+        -1,
+        0,
+        3,
+        7
+      ],
+      "dequant": [
+        -0.185714,
+        0.0,
+        0.557143,
+        1.3
+      ],
+      "mse": 0.0005102047580294311
+    },
+    "symmetric_int4_full_8": {
+      "scale": 0.1733333319425583,
+      "zero_point": 0,
+      "q": [
+        -1,
+        0,
+        3,
+        7
+      ],
+      "dequant": [
+        -0.173333,
+        0.0,
+        0.52,
+        1.213333
+      ],
+      "mse": 0.0036555537953972816
+    }
+  },
+  "pytorch_observer_subtleties": {
+    "strictly_positive_1_to_4_uint4": {
+      "include_zero_scale": 0.2666666805744171,
+      "include_zero_zp": 0,
+      "pytorch_observer_scale": 0.2666666805744171,
+      "pytorch_observer_zp": 0,
+      "no_zero_inclusion_scale": 0.20000000298023224,
+      "no_zero_inclusion_zp": -5,
+      "no_zero_inclusion_q": [
+        0,
+        5,
+        10,
+        15
+      ],
+      "no_zero_inclusion_mse": 0.0,
+      "no_zero_inclusion_zero_maps_to": 1.0
+    },
+    "symmetric_qint8_127_5_vs_127": {
+      "default_m128_127_scale": 0.007843137718737125,
+      "pytorch_default_scale": 0.007843137718737125,
+      "default_pos_edge_dequant": 0.9960784912109375,
+      "restricted_m127_127_scale": 0.007874015718698502,
+      "pytorch_restricted_scale": 0.007874015718698502,
+      "restricted_pos_edge_dequant": 1.0
+    }
+  },
+  "example_100_outlier_u_curve": {
+    "description": "50 of +0.30, 49 of -0.30, 1 outlier of +1.40 (INT4 sym [-7, 7])",
+    "minmax_1_40": {
+      "total_mse": 0.009899998819828068,
+      "rounding_mse": 0.009899998819828068,
+      "clipping_mse": 0.0,
+      "in_range_rounding_mse": 0.009899998819828068,
+      "clipped_fraction": 0.0,
+      "max_abs_error": 0.09999999403953552,
+      "theoretical_rounding_var": 0.003333333432674409,
+      "step_size": 0.20000000298023224,
+      "alpha": -1.399999976158142,
+      "beta": 1.399999976158142
+    },
+    "balanced_clip_0_70": {
+      "total_mse": 0.004899999833106996,
+      "rounding_mse": 0.0,
+      "clipping_mse": 0.004899999833106996,
+      "in_range_rounding_mse": 0.0,
+      "clipped_fraction": 0.01,
+      "max_abs_error": 0.699999988079071,
+      "theoretical_rounding_var": 0.0008333333581686022,
+      "step_size": 0.10000000149011612,
+      "alpha": -0.7,
+      "beta": 0.7
+    },
+    "over_clip_0_35": {
+      "total_mse": 0.01102499899864199,
+      "rounding_mse": 0.0,
+      "clipping_mse": 0.01102499899864199,
+      "in_range_rounding_mse": 0.0,
+      "clipped_fraction": 0.01,
+      "max_abs_error": 1.0499999523162842,
+      "theoretical_rounding_var": 0.00020833333954215055,
+      "step_size": 0.05000000074505806,
+      "alpha": -0.35,
+      "beta": 0.35
+    },
+    "mse_grid": {
+      "total_mse": 0.0010906666378283614,
+      "rounding_mse": 0.0001359191631452017,
+      "clipping_mse": 0.0009547474746831597,
+      "in_range_rounding_mse": 0.00013729208398505222,
+      "clipped_fraction": 0.01,
+      "max_abs_error": 0.30898988246917725,
+      "theoretical_rounding_var": 0.0020243250375427033,
+      "step_size": 0.1558585911989212,
+      "alpha": -1.0910100824303097,
+      "beta": 1.0910100824303097
+    }
+  },
+  "exercise2_outlier_calibration_4096": {
+    "moderate_outliers_3_5_to_4_2": {
+      "minmax": {
+        "total_mse": 0.02902160587575487,
+        "rounding_mse": 0.02902160587575487,
+        "clipping_mse": 0.0,
+        "in_range_rounding_mse": 0.02902160587575487,
+        "clipped_fraction": 0.0,
+        "max_abs_error": 0.2999888062477112,
+        "theoretical_rounding_var": 0.02999999642372142,
+        "step_size": 0.5999999642372131,
+        "alpha": -4.199999809265137,
+        "beta": 4.199999809265137
+      },
+      "percentile_99_5": {
+        "total_mse": 0.010693869989781507,
+        "rounding_mse": 0.0008601307465784082,
+        "clipping_mse": 0.009833739243203101,
+        "in_range_rounding_mse": 0.0008622358144848654,
+        "clipped_fraction": 0.00244140625,
+        "max_abs_error": 3.4827945232391357,
+        "theoretical_rounding_var": 0.0008748017022606377,
+        "step_size": 0.10245789587497711,
+        "alpha": -0.717205286026001,
+        "beta": 0.717205286026001
+      },
+      "percentile_99_9": {
+        "total_mse": 0.009945116592885878,
+        "rounding_mse": 0.0015438017605063753,
+        "clipping_mse": 0.008401314832379506,
+        "in_range_rounding_mse": 0.0015453108531363914,
+        "clipped_fraction": 0.0009765625,
+        "max_abs_error": 3.2466554641723633,
+        "theoretical_rounding_var": 0.0015456892827567976,
+        "step_size": 0.13619203865528107,
+        "alpha": -0.9533442258834839,
+        "beta": 0.9533442258834839
+      },
+      "mse_grid": {
+        "total_mse": 0.009376493534845631,
+        "rounding_mse": 0.002749888078391875,
+        "clipping_mse": 0.006626605456453757,
+        "in_range_rounding_mse": 0.002752576141029599,
+        "clipped_fraction": 0.0009765625,
+        "max_abs_error": 2.9170587062835693,
+        "theoretical_rounding_var": 0.0027992138758770233,
+        "step_size": 0.18327729403972626,
+        "alpha": -1.2829411182083001,
+        "beta": 1.2829411182083001
+      },
+      "mse_reduction_vs_minmax_ratio": 3.0951448713639693
+    },
+    "extreme_outliers_7_2_to_9_5": {
+      "minmax": {
+        "total_mse": 0.06079575712876953,
+        "rounding_mse": 0.06079575712876953,
+        "clipping_mse": 0.0,
+        "in_range_rounding_mse": 0.06079575712876953,
+        "clipped_fraction": 0.0,
+        "max_abs_error": 0.6781197786331177,
+        "theoretical_rounding_var": 0.1534863830018208,
+        "step_size": 1.3571428060531616,
+        "alpha": -9.5,
+        "beta": 9.5
+      },
+      "percentile_99_5": {
+        "total_mse": 0.06308956867945628,
+        "rounding_mse": 0.0008601307465784082,
+        "clipping_mse": 0.062229437932877864,
+        "in_range_rounding_mse": 0.0008622358144848654,
+        "clipped_fraction": 0.00244140625,
+        "max_abs_error": 8.782794952392578,
+        "theoretical_rounding_var": 0.0008748017022606377,
+        "step_size": 0.10245789587497711,
+        "alpha": -0.717205286026001,
+        "beta": 0.717205286026001
+      },
+      "mse_grid": {
+        "total_mse": 0.04709046391220327,
+        "rounding_mse": 0.017395366057629463,
+        "clipping_mse": 0.029695097854573804,
+        "in_range_rounding_mse": 0.017412370325525485,
+        "clipped_fraction": 0.0009765625,
+        "max_abs_error": 6.294747829437256,
+        "theoretical_rounding_var": 0.01747217905756678,
+        "step_size": 0.45789316296577454,
+        "alpha": -3.205252100840336,
+        "beta": 3.205252100840336
+      },
+      "mse_reduction_vs_minmax_ratio": 1.2910417965327072,
+      "minmax_actual_to_delta2_div_12_ratio": 0.39609870230669464
+    }
+  },
+  "uniform_noise_heuristic_gaussian_8192": {
+    "int8": {
+      "in_range_rounding_mse": 8.543431422337938e-05,
+      "theoretical_delta2_div_12": 8.553428752528999e-05,
+      "ratio_actual_to_theory": 0.9988311903354423
+    },
+    "int4": {
+      "in_range_rounding_mse": 0.028196980924312373,
+      "theoretical_delta2_div_12": 0.02815474264500158,
+      "ratio_actual_to_theory": 1.0015002189806304
+    }
+  },
+  "granularity_comparison_2x8_int4": {
+    "per_tensor": {
+      "scale_shape": [
+        1
+      ],
+      "mse": 0.02725127339363098,
+      "max_abs_error": 0.28571414947509766
+    },
+    "per_channel": {
+      "scale_shape": [
+        2
+      ],
+      "mse": 0.013411987572908401,
+      "max_abs_error": 0.28571414947509766
+    },
+    "per_group_g4": {
+      "scale_shape": [
+        2,
+        2
+      ],
+      "mse": 0.006613516248762608,
+      "max_abs_error": 0.28571414947509766
+    }
+  },
+  "effective_bits_per_weight": {
+    "INT8_per_tensor_sym": {
+      "weight_bits": 8,
+      "scale_bits": 16,
+      "zero_point_bits": 0,
+      "group_size": 16777216,
+      "metadata_bits_per_weight": 9.5367431640625e-07,
+      "effective_bits_per_weight": 8.000000953674316,
+      "compression_ratio_vs_fp16": 1.9999997615814493
+    },
+    "INT8_per_channel_sym_K4096": {
+      "weight_bits": 8,
+      "scale_bits": 16,
+      "zero_point_bits": 0,
+      "group_size": 4096,
+      "metadata_bits_per_weight": 0.00390625,
+      "effective_bits_per_weight": 8.00390625,
+      "compression_ratio_vs_fp16": 1.9990239141044412
+    },
+    "INT4_per_group_128_sym_fp16s": {
+      "weight_bits": 4,
+      "scale_bits": 16,
+      "zero_point_bits": 0,
+      "group_size": 128,
+      "metadata_bits_per_weight": 0.125,
+      "effective_bits_per_weight": 4.125,
+      "compression_ratio_vs_fp16": 3.878787878787879
+    },
+    "INT4_per_group_128_asym_fp16s_i4z": {
+      "weight_bits": 4,
+      "scale_bits": 16,
+      "zero_point_bits": 4,
+      "group_size": 128,
+      "metadata_bits_per_weight": 0.15625,
+      "effective_bits_per_weight": 4.15625,
+      "compression_ratio_vs_fp16": 3.8496240601503757
+    },
+    "INT4_per_group_128_asym_fp16s_fp16z": {
+      "weight_bits": 4,
+      "scale_bits": 16,
+      "zero_point_bits": 16,
+      "group_size": 128,
+      "metadata_bits_per_weight": 0.25,
+      "effective_bits_per_weight": 4.25,
+      "compression_ratio_vs_fp16": 3.764705882352941
+    },
+    "INT4_per_group_64_sym_fp16s": {
+      "weight_bits": 4,
+      "scale_bits": 16,
+      "zero_point_bits": 0,
+      "group_size": 64,
+      "metadata_bits_per_weight": 0.25,
+      "effective_bits_per_weight": 4.25,
+      "compression_ratio_vs_fp16": 3.764705882352941
+    },
+    "INT4_per_group_32_sym_fp16s": {
+      "weight_bits": 4,
+      "scale_bits": 16,
+      "zero_point_bits": 0,
+      "group_size": 32,
+      "metadata_bits_per_weight": 0.5,
+      "effective_bits_per_weight": 4.5,
+      "compression_ratio_vs_fp16": 3.5555555555555554
+    }
+  },
+  "pytorch_native_parity": {
+    "per_tensor_observer_scale_close": true,
+    "per_tensor_observer_zp_equal": true,
+    "per_tensor_affine_exact_equal": true,
+    "per_tensor_affine_max_abs_diff": 0.0,
+    "per_channel_sym_exact_equal": true,
+    "per_channel_sym_max_abs_diff": 0.0
+  },
+  "exercise2_integer_matmul": {
+    "asym_x_asym_w_per_tensor": {
+      "has_data_dependent_cross_term": true,
+      "max_abs_diff_vs_dequant_ref": 1.9073486328125e-06,
+      "max_abs_activation_sum_term": 346049,
+      "max_abs_weight_sum_term": 160200,
+      "constant_term_value": 187776
+    },
+    "asym_x_sym_w_per_channel": {
+      "has_data_dependent_cross_term": false,
+      "max_abs_diff_vs_dequant_ref": 1.9073486328125e-06,
+      "max_abs_activation_sum_term": 0,
+      "max_abs_weight_sum_term": 76248,
+      "constant_term_value": 0
+    }
+  }
+}

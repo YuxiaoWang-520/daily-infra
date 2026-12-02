@@ -1,0 +1,86 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/ao/quantization/observer.py#L348-L428
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: b8aaf335eb37612e479ad19785c28c920dc35fc437ad88fe55ecffbdf25255d4
+# Lines: 348-428 (verbatim)
+
+  348 |     @torch.jit.export
+  349 |     def _calculate_qparams(
+  350 |         self, min_val: torch.Tensor, max_val: torch.Tensor
+  351 |     ) -> tuple[torch.Tensor, torch.Tensor]:
+  352 |         r"""Calculates the quantization parameters, given min and max
+  353 |         value tensors. Works for both per tensor and per channel cases
+  354 | 
+  355 |         Args:
+  356 |             min_val: Minimum values per channel
+  357 |             max_val: Maximum values per channel
+  358 | 
+  359 |         Returns:
+  360 |             scales: Scales tensor of shape (#channels,)
+  361 |             zero_points: Zero points tensor of shape (#channels,)
+  362 |         """
+  363 |         # Functionally equivalent to 'determine_qparams' in utils.py. Observers must be torchscriptable however and qscheme
+  364 |         # as far as I can tell is not allowed to passed as a parameter in torchscript functions. This makes refactoring observer
+  365 |         # to use this utility a massive pain and very gross. For now Im opting just to duplicate as this code
+  366 |         # seems unlikely to change (last update over 1 year ago) and when torchscript is fully deprecated we can refactor.
+  367 |         # TODO(jakeszwe, jerryzh168)
+  368 |         if not check_min_max_valid(min_val, max_val):
+  369 |             return torch.tensor([1.0], device=min_val.device.type), torch.tensor(
+  370 |                 [0], device=min_val.device.type
+  371 |             )
+  372 | 
+  373 |         quant_min, quant_max = self.quant_min, self.quant_max
+  374 |         min_val_neg = torch.min(min_val, torch.zeros_like(min_val))
+  375 |         max_val_pos = torch.max(max_val, torch.zeros_like(max_val))
+  376 | 
+  377 |         device = min_val_neg.device
+  378 |         scale = torch.ones(min_val_neg.size(), dtype=torch.float32, device=device)
+  379 |         zero_point = torch.zeros(min_val_neg.size(), dtype=torch.int64, device=device)
+  380 | 
+  381 |         if (
+  382 |             self.qscheme == torch.per_tensor_symmetric
+  383 |             or self.qscheme == torch.per_channel_symmetric
+  384 |         ):
+  385 |             max_val_pos = torch.max(-min_val_neg, max_val_pos)
+  386 |             scale = max_val_pos / (float(quant_max - quant_min) / 2)
+  387 |             scale = torch.max(scale, self.eps)
+  388 |             if self.dtype in [torch.quint8, torch.uint8]:
+  389 |                 if self.has_customized_qrange:
+  390 |                     # When customized quantization range is used, down-rounded midpoint of the range is chosen.
+  391 |                     zero_point = zero_point.new_full(
+  392 |                         zero_point.size(), (quant_min + quant_max) // 2
+  393 |                     )
+  394 |                 else:
+  395 |                     zero_point = zero_point.new_full(zero_point.size(), 128)
+  396 |             elif self.dtype == torch.uint16:
+  397 |                 zero_point = zero_point.new_full(zero_point.size(), 2**15)
+  398 |         elif self.qscheme == torch.per_channel_affine_float_qparams:
+  399 |             scale = (max_val - min_val) / float(quant_max - quant_min)
+  400 |             scale = torch.where(scale > self.eps, scale, 1)
+  401 |             # We use the quantize function
+  402 |             # xq = Round(Xf * inv_scale + zero_point),
+  403 |             # setting zero_point to (-1 * min *inv_scale) we get
+  404 |             # Xq = Round((Xf - min) * inv_scale)
+  405 |             zero_point = -1 * min_val / scale
+  406 |         else:
+  407 |             scale = (max_val_pos - min_val_neg) / float(quant_max - quant_min)
+  408 |             scale = torch.max(scale, self.eps)
+  409 |             zero_point = quant_min - torch.round(min_val_neg / scale).to(torch.int)
+  410 |             zero_point = torch.clamp(zero_point, quant_min, quant_max)
+  411 | 
+  412 |         # For scalar values, cast them to Tensors of size 1 to keep the shape
+  413 |         # consistent with default values in FakeQuantize.
+  414 |         if len(scale.shape) == 0:
+  415 |             # TODO: switch to scale.item() after adding JIT support
+  416 |             scale = torch.tensor([float(scale)], dtype=scale.dtype, device=device)
+  417 |         if len(zero_point.shape) == 0:
+  418 |             # TODO: switch to zero_point.item() after adding JIT support
+  419 |             zero_point = torch.tensor(
+  420 |                 [int(zero_point)], dtype=zero_point.dtype, device=device
+  421 |             )
+  422 |             if self.qscheme == torch.per_channel_affine_float_qparams:
+  423 |                 zero_point = torch.tensor(
+  424 |                     [float(zero_point)], dtype=zero_point.dtype, device=device
+  425 |                 )
+  426 | 
+  427 |         return scale, zero_point
+  428 | 

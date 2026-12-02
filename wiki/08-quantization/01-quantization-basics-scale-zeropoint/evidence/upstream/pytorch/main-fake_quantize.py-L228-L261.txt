@@ -1,0 +1,39 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/ao/quantization/fake_quantize.py#L228-L261
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: 37c98e5f3f26cef21f728100d74d5723850ba7795a6983db3a8d7c51ab0601b3
+# Lines: 228-261 (verbatim)
+
+  228 |     def forward(self, X):
+  229 |         if self.observer_enabled[0] == 1:
+  230 |             self.activation_post_process(X.detach())
+  231 |             _scale, _zero_point = self.calculate_qparams()
+  232 |             _scale, _zero_point = (
+  233 |                 _scale.to(self.scale.device),
+  234 |                 _zero_point.to(self.zero_point.device),
+  235 |             )
+  236 |             if self.scale.shape != _scale.shape:
+  237 |                 self.scale.resize_(_scale.shape)
+  238 |                 self.zero_point.resize_(_zero_point.shape)
+  239 |             self.scale.copy_(_scale)
+  240 |             self.zero_point.copy_(_zero_point)
+  241 | 
+  242 |         if self.fake_quant_enabled[0] == 1:
+  243 |             if self.is_per_channel:
+  244 |                 X = torch.fake_quantize_per_channel_affine(
+  245 |                     X,
+  246 |                     self.scale,
+  247 |                     self.zero_point,
+  248 |                     self.ch_axis,
+  249 |                     self.activation_post_process.quant_min,
+  250 |                     self.activation_post_process.quant_max,
+  251 |                 )
+  252 |             else:
+  253 |                 X = torch.fake_quantize_per_tensor_affine(
+  254 |                     X,
+  255 |                     self.scale,
+  256 |                     self.zero_point,
+  257 |                     self.activation_post_process.quant_min,
+  258 |                     self.activation_post_process.quant_max,
+  259 |                 )
+  260 |         return X
+  261 | 

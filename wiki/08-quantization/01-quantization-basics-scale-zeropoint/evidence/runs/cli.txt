@@ -1,0 +1,6 @@
+Wrote CPU verification report to: evidence/runs/cpu/results.json
+[4-number INT4] asym MSE=0.000000, sym[-7,7] MSE=0.000510, sym[-8,7] MSE=0.003656
+[4096 moderate outlier INT4] minmax MSE=0.029022, pct99.5 MSE=0.010694, mse_grid MSE=0.009376 (3.10x lower than minmax)
+[4096 extreme outlier INT4] minmax MSE=0.060796, pct99.5 MSE=0.063090 (over-clipped), mse_grid MSE=0.047090 (1.29x lower than minmax)
+[PyTorch parity] per_tensor_exact=True, per_channel_exact=True
+[Integer matmul] asym x asym diff=1.91e-06 (data_dep=True), asym x sym_ch diff=1.91e-06 (data_dep=False)

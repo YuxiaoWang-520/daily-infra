@@ -1,0 +1,14 @@
+test_cholesky_lazy_block_matches_explicit_schur_oracle (test_answers.GPTQTests.test_cholesky_lazy_block_matches_explicit_schur_oracle) ... FAIL
+
+======================================================================
+FAIL: test_cholesky_lazy_block_matches_explicit_schur_oracle (test_answers.GPTQTests.test_cholesky_lazy_block_matches_explicit_schur_oracle)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/wangyuxiao/Documents/ChatGPT/daily-infra/wiki/08-quantization/03-weight-only-quantization-gptq-awq/code/test_answers.py", line 151, in test_cholesky_lazy_block_matches_explicit_schur_oracle
+    self.assertTrue(
+AssertionError: False is not true : Mismatch for sym=True, block_size=3
+
+----------------------------------------------------------------------
+Ran 1 test in 0.029s
+
+FAILED (failures=1)

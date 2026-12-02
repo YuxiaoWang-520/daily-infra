@@ -1,0 +1,110 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/quantization/w8a8/fp8/nvidia/quant_utils.cuh
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L43-L65, L220-L297
+# Full-File-SHA256: c1d42ab1964d592d3fe862d273d1399efa3ff82bde0cf942a351307218fa9b80
+
+--- csrc/quantization/w8a8/fp8/nvidia/quant_utils.cuh L43-L65 ---
+   43: /* Scaled and vectorized conversions, for data exchange between high and low
+   44:    precision domains Convention of the scale in API, e.g: FP8_data =
+   45:    Quantization( High_Precision_data / scale ) s.t. Quantize(HP / scale) => FP8
+   46:      Dequant(FP8) * scale =>  HP
+   47:  */
+   48: 
+   49: template <typename Tout, typename Tin>
+   50: __inline__ __device__ Tout scaled_vec_conversion(
+   51:     const Tin& x, const float scale, const __nv_fp8_interpretation_t fp8_type) {
+   52:   static_assert(
+   53:       _no_conversion_specialization<Tin>,
+   54:       "no scaled_vec_conversion specialization for this (Tout, Tin) pair");
+   55: }
+   56: 
+   57: // fp8 -> half
+   58: template <>
+   59: __inline__ __device__ uint16_t scaled_vec_conversion<uint16_t, uint8_t>(
+   60:     const uint8_t& a, const float scale,
+   61:     const __nv_fp8_interpretation_t fp8_type) {
+   62:   __half_raw tmp = __nv_cvt_fp8_to_halfraw(a, fp8_type);
+   63:   return float_to_half(half_to_float(tmp.x) * scale);
+   64: }
+   65: 
+
+--- csrc/quantization/w8a8/fp8/nvidia/quant_utils.cuh L220-L297 ---
+  220: // half -> fp8
+  221: template <>
+  222: __inline__ __device__ uint8_t scaled_vec_conversion<uint8_t, uint16_t>(
+  223:     const uint16_t& a, const float scale,
+  224:     const __nv_fp8_interpretation_t fp8_type) {
+  225:   __nv_fp8_storage_t res =
+  226:       __nv_cvt_float_to_fp8(half_to_float(a) / scale, __NV_SATFINITE, fp8_type);
+  227:   return (uint8_t)res;
+  228: }
+  229: 
+  230: // bf16 -> fp8
+  231: template <>
+  232: __inline__ __device__ uint8_t scaled_vec_conversion<uint8_t, __nv_bfloat16>(
+  233:     const __nv_bfloat16& a, const float scale,
+  234:     const __nv_fp8_interpretation_t fp8_type) {
+  235:     #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+  236:   assert(false);
+  237:     #else
+  238:   __nv_fp8_storage_t res = __nv_cvt_float_to_fp8(__bfloat162float(a) / scale,
+  239:                                                  __NV_SATFINITE, fp8_type);
+  240:   return (uint8_t)res;
+  241:     #endif
+  242:   __builtin_unreachable();  // Suppress missing return statement warning
+  243: }
+  244: 
+  245: // torch stable-ABI (headeronly) scalar types delegate to the CUDA-native
+  246: // conversions, so stable-ABI kernels dispatched on c10::BFloat16 /
+  247: // c10::Half quantize correctly without manual casts.
+  248: template <>
+  249: __inline__ __device__ uint8_t scaled_vec_conversion<uint8_t, c10::BFloat16>(
+  250:     const c10::BFloat16& a, const float scale,
+  251:     const __nv_fp8_interpretation_t fp8_type) {
+  252:   return scaled_vec_conversion<uint8_t, __nv_bfloat16>(
+  253:       reinterpret_cast<const __nv_bfloat16&>(a), scale, fp8_type);
+  254: }
+  255: 
+  256: template <>
+  257: __inline__ __device__ uint8_t scaled_vec_conversion<uint8_t, c10::Half>(
+  258:     const c10::Half& a, const float scale,
+  259:     const __nv_fp8_interpretation_t fp8_type) {
+  260:   return scaled_vec_conversion<uint8_t, uint16_t>(
+  261:       reinterpret_cast<const uint16_t&>(a), scale, fp8_type);
+  262: }
+  263: 
+  264: // float -> fp8
+  265: template <>
+  266: __inline__ __device__ uint8_t scaled_vec_conversion<uint8_t, float>(
+  267:     const float& a, const float scale,
+  268:     const __nv_fp8_interpretation_t fp8_type) {
+  269:   __nv_fp8_storage_t res =
+  270:       __nv_cvt_float_to_fp8(a / scale, __NV_SATFINITE, fp8_type);
+  271:   return (uint8_t)res;
+  272: }
+  273: 
+  274: // fp8x4 -> float4
+  275: template <>
+  276: __inline__ __device__ float4 scaled_vec_conversion<float4, uint32_t>(
+  277:     const uint32_t& a, const float scale,
+  278:     const __nv_fp8_interpretation_t fp8_type) {
+  279:   Float4_ tmp = scaled_vec_conversion<Float4_, uint32_t>(a, scale, fp8_type);
+  280:   float4 res = make_float4(tmp.x.x, tmp.x.y, tmp.y.x, tmp.y.y);
+  281:   return res;
+  282: }
+  283:   #endif  // ENABLE_FP8
+  284: 
+  285: template <typename Tout, typename Tin, Fp8KVCacheDataType kv_dt>
+  286: __inline__ __device__ Tout scaled_convert(const Tin& x, const float scale) {
+  287:   #ifdef ENABLE_FP8
+  288:   if constexpr (kv_dt == Fp8KVCacheDataType::kFp8E4M3) {
+  289:     return scaled_vec_conversion<Tout, Tin>(x, scale, __NV_E4M3);
+  290:   } else if constexpr (kv_dt == Fp8KVCacheDataType::kFp8E5M2) {
+  291:     return scaled_vec_conversion<Tout, Tin>(x, scale, __NV_E5M2);
+  292:   }
+  293:   #endif
+  294:   assert(false);
+  295:   __builtin_unreachable();  // Suppress missing return statement warning
+  296: }
+  297: 
+

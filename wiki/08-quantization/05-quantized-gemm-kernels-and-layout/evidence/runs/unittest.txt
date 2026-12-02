@@ -1,0 +1,23 @@
+test_decode_ieee754_fp16_bits_matches_torch_and_struct (test_answers.Exercise1BitPackingAndDequantTests.test_decode_ieee754_fp16_bits_matches_torch_and_struct) ... ok
+test_dequant_interleaved_uint32_exact_against_torch_fp16 (test_answers.Exercise1BitPackingAndDequantTests.test_dequant_interleaved_uint32_exact_against_torch_fp16) ... ok
+test_exercise1_input_validation (test_answers.Exercise1BitPackingAndDequantTests.test_exercise1_input_validation) ... ok
+test_interleaved_undo_order_matches_vllm_awq_marlin_repack (test_answers.Exercise1BitPackingAndDequantTests.test_interleaved_undo_order_matches_vllm_awq_marlin_repack) ... ok
+test_lop3_b32_matches_bitwise_formulas (test_answers.Exercise1BitPackingAndDequantTests.test_lop3_b32_matches_bitwise_formulas) ... ok
+test_marlin_16x64_tile_repack_and_fused_matmul_matches_torch (test_answers.Exercise1BitPackingAndDequantTests.test_marlin_16x64_tile_repack_and_fused_matmul_matches_torch) ... ok
+test_marlin_matmul_rounds_non_fp16_python_scales_and_rejects_bad_inputs (test_answers.Exercise1BitPackingAndDequantTests.test_marlin_matmul_rounds_non_fp16_python_scales_and_rejects_bad_inputs) ... ok
+test_pack_unpack_roundtrip_sequential_and_interleaved (test_answers.Exercise1BitPackingAndDequantTests.test_pack_unpack_roundtrip_sequential_and_interleaved) ... ok
+test_round_to_fp16_overflow_and_boundary (test_answers.Exercise1BitPackingAndDequantTests.test_round_to_fp16_overflow_and_boundary) ... ok
+test_single_nibble_fp16_trick_exact_for_all_16_values (test_answers.Exercise1BitPackingAndDequantTests.test_single_nibble_fp16_trick_exact_for_all_16_values) ... ok
+test_4096x4096_m1_exact_hbm_ledger (test_answers.Exercise2HbmAndRooflineComparatorTests.test_4096x4096_m1_exact_hbm_ledger) ... ok
+test_batch_size_crossovers_on_h100_and_a100 (test_answers.Exercise2HbmAndRooflineComparatorTests.test_batch_size_crossovers_on_h100_and_a100) ... ok
+test_group_size_32_per_channel_and_zero_point_bytes (test_answers.Exercise2HbmAndRooflineComparatorTests.test_group_size_32_per_channel_and_zero_point_bytes) ... ok
+test_non_fp8_spec_allows_small_int4_shape_not_divisible_by_fp8_block (test_answers.Exercise2HbmAndRooflineComparatorTests.test_non_fp8_spec_allows_small_int4_shape_not_divisible_by_fp8_block) ... ok
+test_unhidden_dequant_never_double_counts_serial_bound (test_answers.Exercise2HbmAndRooflineComparatorTests.test_unhidden_dequant_never_double_counts_serial_bound) ... ok
+test_workload_and_spec_validation (test_answers.Exercise2HbmAndRooflineComparatorTests.test_workload_and_spec_validation) ... ok
+test_run_answers_refuses_overwrite_and_symlink_dir (test_answers.RunAnswersCliTests.test_run_answers_refuses_overwrite_and_symlink_dir) ... ok
+test_starter_stubs_raise_not_implemented (test_answers.StarterStubTests.test_starter_stubs_raise_not_implemented) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.061s
+
+OK

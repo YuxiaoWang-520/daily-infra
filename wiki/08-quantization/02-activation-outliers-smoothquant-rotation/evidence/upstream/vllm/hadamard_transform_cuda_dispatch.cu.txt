@@ -1,0 +1,103 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/quantization/hadamard/hadacore/hadamard_transform_cuda.cu#L731-L828
+# Repo commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: 731-828 (of 828)
+# License: Apache-2.0 (see LICENSE; hadacore CUDA kernel retains BSD-3-Clause Meta notice in file header)
+
+ 731: template <torch::headeronly::ScalarType dtype>
+ 732: void run_fht(void* a_mat_ptr, void* out_ptr, int64_t numel, int64_t had_size, cudaStream_t stream) {
+ 733:     int64_t num_chunks = numel / 256; // caller required to ensure divisible by 256
+ 734:     // for size 256, use (2, 1)
+ 735:     // for size 32k use (8, 16)
+ 736:     constexpr int64_t chunks_per_warp_small = 1;// 8;
+ 737:     constexpr int64_t warps_per_block_small = 1;//2;//16;
+ 738:     constexpr int64_t blocks_per_sm_small = 24;
+ 739:     constexpr int64_t chunks_per_warp_large = 2;
+ 740:     constexpr int64_t warps_per_block_large = 1;
+ 741:     constexpr int64_t blocks_per_sm_large = 24;
+ 742: 
+ 743:     b16* a_mat = (b16*) a_mat_ptr;
+ 744:     b16* out = (b16*) out_ptr;
+ 745: 
+ 746:     if (numel <= 256) {
+ 747:         switch (had_size) {
+ 748:             case (1<<1): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 1, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 749:             case (1<<2): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 2, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 750:             case (1<<3): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 3, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 751:             case (1<<4): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 4, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 752:             case (1<<5): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 5, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 753:             case (1<<6): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 6, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 754:             case (1<<7): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 7, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 755:             case (1<<8): run_kernel<dtype, chunks_per_warp_small, warps_per_block_small, 8, blocks_per_sm_small>(a_mat, out, num_chunks, stream); break;
+ 756:         }
+ 757:     } else {
+ 758:         switch (had_size) {
+ 759:             case (1<<1):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 1, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 760:             case (1<<2):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 2, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 761:             case (1<<3):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 3, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 762:             case (1<<4):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 4, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 763:             case (1<<5):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 5, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 764:             case (1<<6):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 6, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 765:             case (1<<7):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 7, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 766:             case (1<<8):  run_kernel<dtype, chunks_per_warp_large, warps_per_block_large, 8, blocks_per_sm_large, true>(a_mat, out, num_chunks, stream); break;
+ 767:             case (1<<9):  run_kernel<dtype, launch_configs_big[0][0], launch_configs_big[0][1], 9 , launch_configs_big[0][2]>(a_mat, out, num_chunks, stream); break;
+ 768:             case (1<<10): run_kernel<dtype, launch_configs_big[1][0], launch_configs_big[1][1], 10, launch_configs_big[1][2]>(a_mat, out, num_chunks, stream); break;
+ 769:             case (1<<11): run_kernel<dtype, launch_configs_big[2][0], launch_configs_big[2][1], 11, launch_configs_big[2][2]>(a_mat, out, num_chunks, stream); break;
+ 770:             case (1<<12): run_kernel<dtype, launch_configs_big[3][0], launch_configs_big[3][1], 12, launch_configs_big[3][2]>(a_mat, out, num_chunks, stream); break;
+ 771:             case (1<<13): run_kernel<dtype, launch_configs_big[4][0], launch_configs_big[4][1], 13, launch_configs_big[4][2]>(a_mat, out, num_chunks, stream); break;
+ 772:             case (1<<14): run_kernel<dtype, launch_configs_big[5][0], launch_configs_big[5][1], 14, launch_configs_big[5][2]>(a_mat, out, num_chunks, stream); break;
+ 773:             case (1<<15): run_kernel<dtype, launch_configs_big[6][0], launch_configs_big[6][1], 15, launch_configs_big[6][2]>(a_mat, out, num_chunks, stream); break;
+ 774:         }
+ 775:     }
+ 776: }
+ 777: 
+ 778: template void run_fht<torch::headeronly::ScalarType::Half>(void* a_mat_ptr, void* out_ptr, int64_t numel, int64_t had_size, cudaStream_t stream);
+ 779: template void run_fht<torch::headeronly::ScalarType::BFloat16>(void* a_mat_ptr, void* out_ptr, int64_t numel, int64_t had_size, cudaStream_t stream);
+ 780: 
+ 781: }  // namespace hadacore
+ 782: 
+ 783: constexpr bool is_power_of_two(int x) { return x && !(x & (x - 1)); }
+ 784: 
+ 785: torch::stable::Tensor hadacore_transform(torch::stable::Tensor& x, bool inplace) {
+ 786:     auto dtype = x.scalar_type();
+ 787:     STD_TORCH_CHECK(dtype == torch::headeronly::ScalarType::Half || dtype == torch::headeronly::ScalarType::BFloat16, "Only fp16 and bf16 supported currently");
+ 788:     STD_TORCH_CHECK(x.is_cuda());
+ 789: 
+ 790:     const int had_size = x.size(-1);
+ 791:     STD_TORCH_CHECK(is_power_of_two(had_size) && (had_size <= (1U << 15)),
+ 792:         "Only power of two Hadamard sizes up to 2^15 are supported, got ", had_size);
+ 793: 
+ 794:     const auto res_shape = x.sizes();
+ 795:     x = torch::stable::reshape(x, {-1, had_size});
+ 796: 
+ 797:     auto numel = x.numel();
+ 798:     if (numel % 256 != 0) {
+ 799:         x = torch::stable::pad(x, {0, 0, 0, (256 - numel % 256) / had_size});
+ 800:     }
+ 801: 
+ 802:     if (x.stride(-1) != 1) {
+ 803:         x = torch::stable::contiguous(x);
+ 804:     }
+ 805:     torch::stable::Tensor out = inplace ? x : torch::stable::empty_like(x);
+ 806: 
+ 807:     torch::stable::accelerator::DeviceGuard device_guard(x.get_device_index());
+ 808:     auto stream = get_current_cuda_stream();
+ 809: 
+ 810:     VLLM_STABLE_DISPATCH_HALF_TYPES(x.scalar_type(), "hadacore_transform_runfht", [&] {
+ 811:       auto constexpr SCALAR_TYPE = torch::headeronly::CppTypeToScalarType<scalar_t>::value;
+ 812:       hadacore::run_fht<SCALAR_TYPE>(x.data_ptr(), out.data_ptr(), x.numel(), had_size, stream);
+ 813:     });
+ 814: 
+ 815:     if (numel % 256 != 0) {
+ 816:         out = torch::stable::narrow(out, 0, 0, numel / had_size);
+ 817:     }
+ 818: 
+ 819:     if (inplace && out.data_ptr() != x.data_ptr()) {
+ 820:         torch::stable::copy_(x, torch::stable::view(out, res_shape));
+ 821:         return x;
+ 822:     }
+ 823:     return torch::stable::reshape(out, res_shape);
+ 824: }
+ 825: 
+ 826: STABLE_TORCH_LIBRARY_IMPL(_C, CUDA, m) {
+ 827:     m.impl("hadacore_transform", TORCH_BOX(&hadacore_transform));
+ 828: }

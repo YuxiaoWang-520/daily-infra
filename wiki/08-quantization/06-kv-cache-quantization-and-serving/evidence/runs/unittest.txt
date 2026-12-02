@@ -1,0 +1,20 @@
+test_dynamic_phys_order_scales_beyond_6_blocks_and_validates_workload (test_answers.Exercise1PagedFP8AndINT4Tests.test_dynamic_phys_order_scales_beyond_6_blocks_and_validates_workload) ... ok
+test_key_value_asymmetry_and_pre_rope_sink_advantage (test_answers.Exercise1PagedFP8AndINT4Tests.test_key_value_asymmetry_and_pre_rope_sink_advantage) ... ok
+test_paged_attention_matches_exact_dequant_ref_and_zero_pads_weights (test_answers.Exercise1PagedFP8AndINT4Tests.test_paged_attention_matches_exact_dequant_ref_and_zero_pads_weights) ... ok
+test_per_channel_streaming_residual_preserves_unflushed_tail (test_answers.Exercise1PagedFP8AndINT4Tests.test_per_channel_streaming_residual_preserves_unflushed_tail) ... ok
+test_reject_invalid_scales_slots_and_index_dtypes (test_answers.Exercise1PagedFP8AndINT4Tests.test_reject_invalid_scales_slots_and_index_dtypes) ... ok
+test_reshape_and_cache_all_negative_slots_is_noop (test_answers.Exercise1PagedFP8AndINT4Tests.test_reshape_and_cache_all_negative_slots_is_noop) ... ok
+test_reshape_and_cache_skips_negative_padding_slots (test_answers.Exercise1PagedFP8AndINT4Tests.test_reshape_and_cache_skips_negative_padding_slots) ... ok
+test_reshape_and_paged_attention_support_float8_e5m2 (test_answers.Exercise1PagedFP8AndINT4Tests.test_reshape_and_paged_attention_support_float8_e5m2) ... ok
+test_uncalibrated_scale_1_clips_and_calibration_fixes_clipping_and_underflow (test_answers.Exercise1PagedFP8AndINT4Tests.test_uncalibrated_scale_1_clips_and_calibration_fixes_clipping_and_underflow) ... ok
+test_all_five_starter_stubs_raise_not_implemented (test_answers.Exercise2CapacityAndPrefixIsolationTests.test_all_five_starter_stubs_raise_not_implemented) ... ok
+test_cli_runner_exports_valid_json_and_refuses_unsafe_targets (test_answers.Exercise2CapacityAndPrefixIsolationTests.test_cli_runner_exports_valid_json_and_refuses_unsafe_targets) ... ok
+test_exact_70b_gqa_capacity_and_metadata_accounting (test_answers.Exercise2CapacityAndPrefixIsolationTests.test_exact_70b_gqa_capacity_and_metadata_accounting) ... ok
+test_partial_block_is_not_hashed_and_chain_propagates_prefix_change (test_answers.Exercise2CapacityAndPrefixIsolationTests.test_partial_block_is_not_hashed_and_chain_propagates_prefix_change) ... ok
+test_prefix_cache_naive_aliases_isolated_and_tenant_leak_detection (test_answers.Exercise2CapacityAndPrefixIsolationTests.test_prefix_cache_naive_aliases_isolated_and_tenant_leak_detection) ... ok
+test_skip_layers_page_alignment_and_upfront_validation (test_answers.Exercise2CapacityAndPrefixIsolationTests.test_skip_layers_page_alignment_and_upfront_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 1.852s
+
+OK

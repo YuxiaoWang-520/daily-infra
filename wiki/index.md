@@ -2,8 +2,8 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**38 篇**（覆盖第 1—7 章，均通过两轮审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
-- 当前活跃连载章：[第 8 章：模型量化原理、算法与工程落地](08-quantization/README.md)（规划中，下一篇将从 `08.01` 开始连载）。
+- 已发布小节：**44 篇**（覆盖第 1—8 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 当前活跃推进方向：[第 4 章：大模型推理引擎与服务调度](04-inference-serving/README.md)高阶扩展（`04.07`—`04.09`）及后续第 9—12 章专题。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
 
@@ -20,7 +20,7 @@ flowchart TB
   C5 --> C6
   C5 --> C7["第 7 章：训练数据流、混合精度与优化动力学<br/>07.01—07.07（7 节）"]
   C6 --> C7
-  C1 -. "数值与误差基础" .-> C8["第 8 章：模型量化原理、算法与工程落地<br/>08.01—08.06（活跃规划中）"]
+  C1 -. "数值与误差基础" .-> C8["第 8 章：模型量化原理、算法与工程落地<br/>08.01—08.06（6 节）"]
   C2 -. "Roofline 与 Tensor Core" .-> C8
   C4 -. "推理带宽与 KV 容量" .-> C8
 ```
@@ -43,11 +43,11 @@ flowchart TB
 | 第 5 章 | [分布式并行与集合通信](05-distributed-parallelism/README.md) | 已成形 | 7／7 | DDP、AllReduce 拓扑、FSDP／ZeRO、TP、PP、CP、MoE／EP AllToAll |
 | 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 5／5 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](07-training-data-and-optimization/README.md) | 已成形 | 7／7 | DataLoader、分片 Shuffle、Sequence Packing、AMP 跳步、AdamW、全局梯度裁剪、LR 时钟 |
-| 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | **活跃连载章** | 0／6 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化 |
+| 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | 已成形 | 6／6 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化 |
 
 ---
 
-## 全书已发布小节清单（共 38 篇）
+## 全书已发布小节清单（共 44 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -122,9 +122,16 @@ flowchart TB
 | `07.06` | 2026-12-01 | [训练中的全局梯度范数与裁剪，在梯度累积和参数分片后应该怎样计算？](07-training-data-and-optimization/06-global-gradient-norm-clipping/README.md) | 全局范数、梯度裁剪、累积窗口、分片与副本、更新量 | `05.01`、`05.03`、`07.04`—`07.05` |
 | `07.07` | 2026-12-02 | [学习率调度应跟随 microbatch、optimizer step 还是有效 token，warmup 怎样影响训练？](07-training-data-and-optimization/07-learning-rate-schedule-clocks/README.md) | 学习率、warmup、进度单位、AMP 跳步与状态恢复 | `05.01`、`06.03`、`07.03`—`07.06` |
 
-### [第 8 章：模型量化原理、算法与工程落地](08-quantization/README.md)（活跃连载规划中）
+### [第 8 章：模型量化原理、算法与工程落地](08-quantization/README.md)
 
-本章目前处于大纲就绪状态（`0 / 6` 节已发布），下一篇日更将从 `08.01`（量化基础、粒度与误差）开始依次推进，完整规划见 [第 8 章总览](08-quantization/README.md)。
+| 节号 | 发布日期 | 核心问题与正文 | 关键领域 | 前置阅读 |
+| --- | --- | --- | --- | --- |
+| `08.01` | 2026-12-02 | [量化怎样把连续浮点数映射到低比特网格，量化粒度与截断范围如何影响误差？](08-quantization/01-quantization-basics-scale-zeropoint/README.md) | 仿射／对称量化、`scale`／`zero_point`、量化粒度、舍入 vs 截断误差与整数域矩阵乘 | `01.03`、`02.01` |
+| `08.02` | 2026-12-02 | [为什么大模型激活里少数离群值会破坏 W8A8 量化，平滑缩放与旋转变换各自改变了什么？](08-quantization/02-activation-outliers-smoothquant-rotation/README.md) | 离群值、SmoothQuant、QuaRot／SpinQuant、RMSNorm 可交换性与在线 Hadamard | `02.04`、`08.01` |
+| `08.03` | 2026-12-02 | [W4A16 仅权重量化何时能提速，GPTQ 与 AWQ 在降低量化误差上有什么本质区别？](08-quantization/03-weight-only-quantization-gptq-awq/README.md) | W4A16、GPTQ Hessian 补偿、AWQ 激活感知缩放、`desc_act` 与 Decode Roofline | `02.01`、`04.01`、`08.01` |
+| `08.04` | 2026-12-02 | [FP8（E4M3／E5M2）与 INT8 有何区别，延迟缩放、动态缩放与块级缩放怎样影响硬件执行？](08-quantization/04-fp8-quantization-and-scaling/README.md) | FP8 位编码、Delayed／Dynamic／Blockwise 缩放、TransformerEngine、vLLM 与 WGMMA 累加 | `01.03`、`02.05`、`08.01` |
+| `08.05` | 2026-12-02 | [为什么朴素的“先反量化再矩阵乘”反而更慢，量化 GEMM 的打包布局与融合算子如何设计？](08-quantization/05-quantized-gemm-kernels-and-layout/README.md) | 量化 GEMM、Marlin／Machete／AWQ 打包重排、`0x6400`／`lop3` 寄存器反量化与 batch 拐点 | `02.04`—`02.06`、`08.03`—`08.04` |
+| `08.06` | 2026-12-02 | [KV Cache 量化怎样与分页块表和 Attention 结合，上线前应如何设计精度与吞吐验收？](08-quantization/06-kv-cache-quantization-and-serving/README.md) | FP8／INT4 分页 KV、K／V 离群不对称、Pre-RoPE、Attention Sink 与 Prefix Cache 隔离 | `04.02`—`04.03`、`08.01`、`08.04` |
 
 ---
 

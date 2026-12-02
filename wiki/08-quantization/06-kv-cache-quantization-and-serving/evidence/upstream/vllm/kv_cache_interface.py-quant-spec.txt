@@ -1,0 +1,187 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/kv_cache_interface.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L41-L150, L456-L523
+# Full-File-SHA256: 0d7133b3f4fd32f9cbfcf906f5a0e65f4e37ed55a1e4c7418b2a9e5274db8976
+
+--- vllm/v1/kv_cache_interface.py L41-L150 ---
+   41: class KVQuantMode(IntEnum):
+   42:     """KV cache quantization mode.
+   43: 
+   44:     Used by attention backends and kernels to dispatch quantization logic
+   45:     without string matching on `kv_cache_dtype`.
+   46:     """
+   47: 
+   48:     NONE = 0
+   49:     FP8_PER_TENSOR = 1  # per-tensor scales (current fp8 path)
+   50:     INT8_PER_TOKEN_HEAD = 2  # per-token-head dynamic scales for int8
+   51:     FP8_PER_TOKEN_HEAD = 3  # per-token-head dynamic scales for fp8
+   52:     INT4_PER_TOKEN_HEAD = 4  # packed 2×int4/byte, RHT + asymmetric zp
+   53:     NVFP4 = 5  # packed fp4 data + fp8 block scales
+   54:     # Hadamard-rotated Lloyd-Max quant, packed K+V per slot.
+   55:     TURBOQUANT_K8V4 = 6
+   56:     TURBOQUANT_4BIT_NC = 7
+   57:     TURBOQUANT_K3V4_NC = 8
+   58:     TURBOQUANT_3BIT_NC = 9
+   59:     NVFP4_DS_MLA = 10  # opaque-bytes NVFP4 DS-MLA layouts (FlashMLA sparse)
+   60:     ULTRAQUANT_4BIT = 11  # packed FP4 values + UE8M0 group scales
+   61:     # Hadamard-rotated Lloyd-Max codes, packed K+V per slot (ROCm).
+   62:     OCTAVE_K3V4 = 12
+   63:     OCTAVE_K3V3 = 13
+   64:     OCTAVE_K3V3_COMPACT = 14
+   65: 
+   66:     # Backend self-manages kernel dispatch. Reads as quantized but matches no
+   67:     # generic kernel mode (is_per_token_head / is_nvfp4 / is_turboquant all
+   68:     # False). Registered handlers return this when they own kernel selection
+   69:     # rather than reusing an upstream kernel path. See KVCacheDTypeHandler.
+   70:     CUSTOM = 15
+   71: 
+   72:     @property
+   73:     def is_per_token_head(self) -> bool:
+   74:         """True for any per-token-head quantization mode."""
+   75:         return self in (
+   76:             KVQuantMode.INT8_PER_TOKEN_HEAD,
+   77:             KVQuantMode.FP8_PER_TOKEN_HEAD,
+   78:             KVQuantMode.INT4_PER_TOKEN_HEAD,
+   79:         )
+   80: 
+   81:     @property
+   82:     def is_nvfp4(self) -> bool:
+   83:         """True for NVFP4 packed quantization mode."""
+   84:         return self == KVQuantMode.NVFP4
+   85: 
+   86:     @property
+   87:     def is_octave(self) -> bool:
+   88:         """True for any Octave quantization mode."""
+   89:         return self in (
+   90:             KVQuantMode.OCTAVE_K3V4,
+   91:             KVQuantMode.OCTAVE_K3V3,
+   92:             KVQuantMode.OCTAVE_K3V3_COMPACT,
+   93:         )
+   94: 
+   95:     @property
+   96:     def is_turboquant(self) -> bool:
+   97:         """True for any turboquant quantization mode."""
+   98:         return self in (
+   99:             KVQuantMode.TURBOQUANT_K8V4,
+  100:             KVQuantMode.TURBOQUANT_4BIT_NC,
+  101:             KVQuantMode.TURBOQUANT_K3V4_NC,
+  102:             KVQuantMode.TURBOQUANT_3BIT_NC,
+  103:         )
+  104: 
+  105:     @property
+  106:     def is_ultraquant(self) -> bool:
+  107:         """True for the UltraQuant 4-bit KV-cache format."""
+  108:         return self == KVQuantMode.ULTRAQUANT_4BIT
+  109: 
+  110: 
+  111: def get_kv_quant_mode(kv_cache_dtype: str) -> KVQuantMode:
+  112:     """Map a `kv_cache_dtype` string to a `KVQuantMode`."""
+  113:     from vllm.config.cache import get_kv_cache_dtype_handler
+  114: 
+  115:     handler = get_kv_cache_dtype_handler(kv_cache_dtype)
+  116:     if handler is not None:
+  117:         return handler.quant_mode()
+  118:     if kv_cache_dtype == "int4_per_token_head":
+  119:         return KVQuantMode.INT4_PER_TOKEN_HEAD
+  120:     if kv_cache_dtype == "int8_per_token_head":
+  121:         return KVQuantMode.INT8_PER_TOKEN_HEAD
+  122:     if kv_cache_dtype == "fp8_per_token_head":
+  123:         return KVQuantMode.FP8_PER_TOKEN_HEAD
+  124:     # Must precede the ``nvfp4`` prefix test below, which would otherwise match.
+  125:     if kv_cache_dtype == "nvfp4_ds_mla":
+  126:         # Page size is keyed on cache_dtype_str in the MLA specs, not
+  127:         # nvfp4_kv_cache_full_dim.
+  128:         return KVQuantMode.NVFP4_DS_MLA
+  129:     if kv_cache_dtype.startswith("nvfp4"):
+  130:         return KVQuantMode.NVFP4
+  131:     if isinstance(kv_cache_dtype, str) and kv_cache_dtype.startswith("turboquant_"):
+  132:         return KVQuantMode[kv_cache_dtype.upper()]
+  133:     if isinstance(kv_cache_dtype, str) and kv_cache_dtype.startswith("octave_"):
+  134:         return KVQuantMode[kv_cache_dtype.upper()]
+  135:     if kv_cache_dtype == "ultraquant_4bit":
+  136:         return KVQuantMode.ULTRAQUANT_4BIT
+  137:     if isinstance(kv_cache_dtype, str) and kv_cache_dtype.startswith("fp8"):
+  138:         return KVQuantMode.FP8_PER_TENSOR
+  139:     return KVQuantMode.NONE
+  140: 
+  141: 
+  142: def is_quantized_kv_cache(kv_cache_dtype: str) -> bool:
+  143:     return get_kv_quant_mode(kv_cache_dtype) != KVQuantMode.NONE
+  144: 
+  145: 
+  146: def kv_cache_uses_per_token_head_scales(kv_cache_dtype: str) -> bool:
+  147:     """Return True if *kv_cache_dtype* needs per-token-head scales."""
+  148:     return get_kv_quant_mode(kv_cache_dtype).is_per_token_head
+  149: 
+  150: 
+
+--- vllm/v1/kv_cache_interface.py L456-L523 ---
+  456: @dataclass(frozen=True, kw_only=True)
+  457: class AttentionSpec(KVCacheSpec):
+  458:     dcp_sharded: bool = True
+  459:     max_tp_shards: int | None = None
+  460:     """Distinct shards this cache splits into across TP; TP ranks beyond this
+  461:     hold replicas. None: unknown, treated as not replicated."""
+  462:     num_kv_heads: int
+  463:     head_size: int
+  464:     dtype: torch.dtype
+  465:     head_size_v: int = None  # type: ignore[assignment]
+  466:     kv_quant_mode: KVQuantMode = KVQuantMode.NONE
+  467:     page_size_padded: int | None = None
+  468:     num_head_slots: int | None = None
+  469:     """H of the logical `[B, H, N, C]` page when packing diverges from one
+  470:     slot per KV head. None means one slot per KV head. Published by the backend.
+  471:     """
+  472:     state_content_bytes: int | None = None
+  473:     """C in bytes when packed; None means dense K/V content."""
+  474:     kv_head_major_slots: bool = False
+  475:     """Whether `num_head_slots` slots are grouped by KV head (`H2ND`: head
+  476:     `h`'s K and V slots are adjacent), so every KV head is one contiguous run
+  477:     of the page and the page re-shards across TP by byte offset."""
+  478:     tokens_per_state: int | Fraction = 1
+  479:     """Tokens covered by one stored state. Ints > 1 compress multiple tokens
+  480:     into one state (DSv4 sparse MLA); fractions < 1 store multiple states per
+  481:     token (Whisper block pooling: `Fraction(1, block_pool_size)`)."""
+  482:     cache_role: SparseCacheRole | None = None
+  483:     """Role in a sparse-attention index group; None for dense attention."""
+  484:     topk_buffer_width: int | None = None
+  485:     """Width of the model's sparse top-k indices buffer, including padding."""
+  486:     is_index_group_leader: bool = False
+  487: 
+  488:     def __post_init__(self):
+  489:         super().__post_init__()
+  490:         if self.head_size_v is None:
+  491:             object.__setattr__(self, "head_size_v", self.head_size)
+  492: 
+  493:     @property
+  494:     def num_heads(self) -> int:
+  495:         if self.num_head_slots is not None:
+  496:             return self.num_head_slots
+  497:         return self.num_kv_heads
+  498: 
+  499:     @property
+  500:     def state_content_size_bytes(self) -> int:
+  501:         """Bytes per (head slot, stored state) cell of the page."""
+  502:         if self.state_content_bytes is not None:
+  503:             return self.state_content_bytes
+  504:         return (self.head_size + self.head_size_v) * get_dtype_size(self.dtype)
+  505: 
+  506:     @property
+  507:     def unpadded_page_size_bytes(self) -> int:
+  508:         return self.num_heads * self.num_states * self.state_content_size_bytes
+  509: 
+  510:     @property
+  511:     def page_size_bytes(self) -> int:
+  512:         if self.page_size_padded is not None:
+  513:             assert self.page_size_padded >= self.unpadded_page_size_bytes
+  514:             return self.page_size_padded
+  515:         return self.unpadded_page_size_bytes
+  516: 
+  517:     @property
+  518:     def real_page_size_bytes(self) -> int:
+  519:         """Alias of `unpadded_page_size_bytes`
+  520:         TODO(lucas): follow up with TPU backend to see if we can remove this property.
+  521:         """
+  522:         return self.unpadded_page_size_bytes
+  523: 
+

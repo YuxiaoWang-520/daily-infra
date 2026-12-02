@@ -1,0 +1,827 @@
+{
+  "at": "2026-12-02T16:10:08.183291+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "torch": "2.15.0",
+    "cuda_available": false
+  },
+  "exercise1": {
+    "sample_logical_8x_int4": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "sequential_uint32_hex": "0x76543210",
+    "interleaved_uint32_hex": "0x75316420",
+    "unpacked_interleaved": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "dequant_9inst_unsigned": [
+      0.0,
+      1.0,
+      2.0,
+      3.0,
+      4.0,
+      5.0,
+      6.0,
+      7.0
+    ],
+    "dequant_9inst_signed_kU4B8": [
+      -8.0,
+      -7.0,
+      -6.0,
+      -5.0,
+      -4.0,
+      -3.0,
+      -2.0,
+      -1.0
+    ],
+    "all_16_nibble_verification": [
+      {
+        "q": 0,
+        "injected_fp16_hex": "0x6400",
+        "unsigned_fp16": 0.0,
+        "signed_kU4B8_fp16": -8.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 1,
+        "injected_fp16_hex": "0x6401",
+        "unsigned_fp16": 1.0,
+        "signed_kU4B8_fp16": -7.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 2,
+        "injected_fp16_hex": "0x6402",
+        "unsigned_fp16": 2.0,
+        "signed_kU4B8_fp16": -6.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 3,
+        "injected_fp16_hex": "0x6403",
+        "unsigned_fp16": 3.0,
+        "signed_kU4B8_fp16": -5.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 4,
+        "injected_fp16_hex": "0x6404",
+        "unsigned_fp16": 4.0,
+        "signed_kU4B8_fp16": -4.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 5,
+        "injected_fp16_hex": "0x6405",
+        "unsigned_fp16": 5.0,
+        "signed_kU4B8_fp16": -3.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 6,
+        "injected_fp16_hex": "0x6406",
+        "unsigned_fp16": 6.0,
+        "signed_kU4B8_fp16": -2.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 7,
+        "injected_fp16_hex": "0x6407",
+        "unsigned_fp16": 7.0,
+        "signed_kU4B8_fp16": -1.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 8,
+        "injected_fp16_hex": "0x6408",
+        "unsigned_fp16": 8.0,
+        "signed_kU4B8_fp16": 0.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 9,
+        "injected_fp16_hex": "0x6409",
+        "unsigned_fp16": 9.0,
+        "signed_kU4B8_fp16": 1.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 10,
+        "injected_fp16_hex": "0x640A",
+        "unsigned_fp16": 10.0,
+        "signed_kU4B8_fp16": 2.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 11,
+        "injected_fp16_hex": "0x640B",
+        "unsigned_fp16": 11.0,
+        "signed_kU4B8_fp16": 3.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 12,
+        "injected_fp16_hex": "0x640C",
+        "unsigned_fp16": 12.0,
+        "signed_kU4B8_fp16": 4.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 13,
+        "injected_fp16_hex": "0x640D",
+        "unsigned_fp16": 13.0,
+        "signed_kU4B8_fp16": 5.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 14,
+        "injected_fp16_hex": "0x640E",
+        "unsigned_fp16": 14.0,
+        "signed_kU4B8_fp16": 6.0,
+        "torch_fp16_exact_match": true
+      },
+      {
+        "q": 15,
+        "injected_fp16_hex": "0x640F",
+        "unsigned_fp16": 15.0,
+        "signed_kU4B8_fp16": 7.0,
+        "torch_fp16_exact_match": true
+      }
+    ],
+    "all_16_exact_match": true,
+    "marlin_16x64_tile_repack_words": 128,
+    "marlin_16x64_tile_gemm_max_abs_err": 4.76837158203125e-07
+  },
+  "exercise2": {
+    "model_note": "Analytical HBM byte-traffic and Roofline + dequant overhead estimates using published GPU datasheet peaks; not GPU hardware measurements.",
+    "h100_spec": {
+      "name": "NVIDIA H100 SXM5 80GB (published dense spec)",
+      "hbm_bandwidth_gb_s": 3350.0,
+      "fp16_peak_tflops": 989.0,
+      "fp8_peak_tflops": 1979.0
+    },
+    "a100_spec": {
+      "name": "NVIDIA A100 SXM4 80GB (published dense spec)",
+      "hbm_bandwidth_gb_s": 2039.0,
+      "fp16_peak_tflops": 312.0,
+      "fp8_peak_tflops": null
+    },
+    "h100_dequant_spec": {
+      "tile_m": 64,
+      "dequant_throughput_gweights_s": 12000.0,
+      "unhidden_dequant_fraction": 0.25,
+      "tc_efficiency_ratio": 0.9
+    },
+    "a100_dequant_spec": {
+      "tile_m": 64,
+      "dequant_throughput_gweights_s": 8000.0,
+      "unhidden_dequant_fraction": 0.25,
+      "tc_efficiency_ratio": 0.9
+    },
+    "h100_4096x4096_g128_sweep": [
+      {
+        "m": 1,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 1,
+            "flops": 33554432,
+            "hbm_bytes": 33570816,
+            "hbm_mib": 32.015625,
+            "arithmetic_intensity": 0.9995119570522206,
+            "mem_time_us": 10.021139104477612,
+            "compute_time_us": 0.03392763599595551,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 10.021139104477612,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 1,
+            "flops": 33554432,
+            "hbm_bytes": 75776000,
+            "hbm_mib": 72.265625,
+            "arithmetic_intensity": 0.4428108108108108,
+            "mem_time_us": 22.619701492537313,
+            "compute_time_us": 1.432028969329289,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 22.619701492537313,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 1,
+            "flops": 33554432,
+            "hbm_bytes": 8667136,
+            "hbm_mib": 8.265625,
+            "arithmetic_intensity": 3.8714555765595464,
+            "mem_time_us": 2.587204776119403,
+            "compute_time_us": 1.3981013333333334,
+            "dequant_extra_us": 0.34952533333333335,
+            "total_time_us": 2.587204776119403,
+            "bottleneck": "memory_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 1,
+            "flops": 33554432,
+            "hbm_bytes": 16793728,
+            "hbm_mib": 16.0157470703125,
+            "arithmetic_intensity": 1.99803355157354,
+            "mem_time_us": 5.013053134328358,
+            "compute_time_us": 0.016955246083880746,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.013053134328358,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 3.8733459357277886,
+        "naive_vs_fp16_speedup": 0.44302702702702706,
+        "fp8_vs_fused_speedup": 0.5160936273351574
+      },
+      {
+        "m": 8,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 8,
+            "flops": 268435456,
+            "hbm_bytes": 33685504,
+            "hbm_mib": 32.125,
+            "arithmetic_intensity": 7.968871595330739,
+            "mem_time_us": 10.05537432835821,
+            "compute_time_us": 0.2714210879676441,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 10.05537432835821,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 8,
+            "flops": 268435456,
+            "hbm_bytes": 75890688,
+            "hbm_mib": 72.375,
+            "arithmetic_intensity": 3.53713298791019,
+            "mem_time_us": 22.65393671641791,
+            "compute_time_us": 1.6695224213009774,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 22.65393671641791,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 8,
+            "flops": 268435456,
+            "hbm_bytes": 8781824,
+            "hbm_mib": 8.375,
+            "arithmetic_intensity": 30.567164179104477,
+            "mem_time_us": 2.6214399999999998,
+            "compute_time_us": 1.3981013333333334,
+            "dequant_extra_us": 0.34952533333333335,
+            "total_time_us": 2.6214399999999998,
+            "bottleneck": "memory_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 8,
+            "flops": 268435456,
+            "hbm_bytes": 16880640,
+            "hbm_mib": 16.0986328125,
+            "arithmetic_intensity": 15.901971489232636,
+            "mem_time_us": 5.038997014925373,
+            "compute_time_us": 0.13564196867104597,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.038997014925373,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 3.835820895522389,
+        "naive_vs_fp16_speedup": 0.44386873920552683,
+        "fp8_vs_fused_speedup": 0.5202305125872004
+      },
+      {
+        "m": 16,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 16,
+            "flops": 536870912,
+            "hbm_bytes": 33816576,
+            "hbm_mib": 32.25,
+            "arithmetic_intensity": 15.875968992248062,
+            "mem_time_us": 10.094500298507462,
+            "compute_time_us": 0.5428421759352882,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 10.094500298507462,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 16,
+            "flops": 536870912,
+            "hbm_bytes": 76021760,
+            "hbm_mib": 72.5,
+            "arithmetic_intensity": 7.062068965517241,
+            "mem_time_us": 22.693062686567163,
+            "compute_time_us": 1.9409435092686216,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 22.693062686567163,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 16,
+            "flops": 536870912,
+            "hbm_bytes": 8912896,
+            "hbm_mib": 8.5,
+            "arithmetic_intensity": 60.23529411764706,
+            "mem_time_us": 2.6605659701492534,
+            "compute_time_us": 1.3981013333333334,
+            "dequant_extra_us": 0.34952533333333335,
+            "total_time_us": 2.6605659701492534,
+            "bottleneck": "memory_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 16,
+            "flops": 536870912,
+            "hbm_bytes": 16979968,
+            "hbm_mib": 16.193359375,
+            "arithmetic_intensity": 31.617898926546857,
+            "mem_time_us": 5.068647164179104,
+            "compute_time_us": 0.27128393734209194,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.068647164179104,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 3.794117647058824,
+        "naive_vs_fp16_speedup": 0.44482758620689655,
+        "fp8_vs_fused_speedup": 0.5249065251477505
+      },
+      {
+        "m": 32,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 32,
+            "flops": 1073741824,
+            "hbm_bytes": 34078720,
+            "hbm_mib": 32.5,
+            "arithmetic_intensity": 31.50769230769231,
+            "mem_time_us": 10.17275223880597,
+            "compute_time_us": 1.0856843518705763,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 10.17275223880597,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 32,
+            "flops": 1073741824,
+            "hbm_bytes": 76283904,
+            "hbm_mib": 72.75,
+            "arithmetic_intensity": 14.075601374570446,
+            "mem_time_us": 22.77131462686567,
+            "compute_time_us": 2.4837856852039097,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 22.77131462686567,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 32,
+            "flops": 1073741824,
+            "hbm_bytes": 9175040,
+            "hbm_mib": 8.75,
+            "arithmetic_intensity": 117.02857142857142,
+            "mem_time_us": 2.738817910447761,
+            "compute_time_us": 1.555841279856196,
+            "dequant_extra_us": 0.34952533333333335,
+            "total_time_us": 2.738817910447761,
+            "bottleneck": "memory_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 32,
+            "flops": 1073741824,
+            "hbm_bytes": 17178624,
+            "hbm_mib": 16.3828125,
+            "arithmetic_intensity": 62.50453028135431,
+            "mem_time_us": 5.127947462686567,
+            "compute_time_us": 0.5425678746841839,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.127947462686567,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 3.714285714285715,
+        "naive_vs_fp16_speedup": 0.44673539518900346,
+        "fp8_vs_fused_speedup": 0.5340963280877443
+      },
+      {
+        "m": 64,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 64,
+            "flops": 2147483648,
+            "hbm_bytes": 34603008,
+            "hbm_mib": 33.0,
+            "arithmetic_intensity": 62.06060606060606,
+            "mem_time_us": 10.329256119402984,
+            "compute_time_us": 2.1713687037411527,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 10.329256119402984,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 64,
+            "flops": 2147483648,
+            "hbm_bytes": 76808192,
+            "hbm_mib": 73.25,
+            "arithmetic_intensity": 27.959044368600683,
+            "mem_time_us": 22.927818507462685,
+            "compute_time_us": 3.569470037074486,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 22.927818507462685,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 64,
+            "flops": 2147483648,
+            "hbm_bytes": 9699328,
+            "hbm_mib": 9.25,
+            "arithmetic_intensity": 221.40540540540542,
+            "mem_time_us": 2.8953217910447764,
+            "compute_time_us": 2.7621572263790584,
+            "dequant_extra_us": 0.34952533333333335,
+            "total_time_us": 2.8953217910447764,
+            "bottleneck": "memory_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 64,
+            "flops": 2147483648,
+            "hbm_bytes": 17575936,
+            "hbm_mib": 16.76171875,
+            "arithmetic_intensity": 122.18317408529481,
+            "mem_time_us": 5.246548059701492,
+            "compute_time_us": 1.0851357493683678,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.246548059701492,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 3.567567567567567,
+        "naive_vs_fp16_speedup": 0.45051194539249145,
+        "fp8_vs_fused_speedup": 0.5518527149848521
+      },
+      {
+        "m": 128,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 128,
+            "flops": 4294967296,
+            "hbm_bytes": 35651584,
+            "hbm_mib": 34.0,
+            "arithmetic_intensity": 120.47058823529412,
+            "mem_time_us": 10.642263880597014,
+            "compute_time_us": 4.342737407482305,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 10.642263880597014,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 128,
+            "flops": 4294967296,
+            "hbm_bytes": 77856768,
+            "hbm_mib": 74.25,
+            "arithmetic_intensity": 55.16498316498316,
+            "mem_time_us": 23.24082626865672,
+            "compute_time_us": 5.740838740815638,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 23.240826268656715,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 128,
+            "flops": 4294967296,
+            "hbm_bytes": 10747904,
+            "hbm_mib": 10.25,
+            "arithmetic_intensity": 399.609756097561,
+            "mem_time_us": 3.2083295522388062,
+            "compute_time_us": 5.524314452758117,
+            "dequant_extra_us": 0.6990506666666667,
+            "total_time_us": 5.524314452758117,
+            "bottleneck": "compute_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 128,
+            "flops": 4294967296,
+            "hbm_bytes": 18370560,
+            "hbm_mib": 17.51953125,
+            "arithmetic_intensity": 233.79620958751394,
+            "mem_time_us": 5.483749253731343,
+            "compute_time_us": 2.1702714987367355,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.483749253731343,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 1.926440641930451,
+        "naive_vs_fp16_speedup": 0.4579124579124579,
+        "fp8_vs_fused_speedup": 1.0073973475353877
+      },
+      {
+        "m": 192,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 192,
+            "flops": 6442450944,
+            "hbm_bytes": 36700160,
+            "hbm_mib": 35.0,
+            "arithmetic_intensity": 175.54285714285714,
+            "mem_time_us": 10.955271641791043,
+            "compute_time_us": 6.514106111223458,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 10.955271641791043,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 192,
+            "flops": 6442450944,
+            "hbm_bytes": 78905344,
+            "hbm_mib": 75.25,
+            "arithmetic_intensity": 81.64784053156146,
+            "mem_time_us": 23.553834029850748,
+            "compute_time_us": 7.912207444556792,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 23.553834029850744,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 192,
+            "flops": 6442450944,
+            "hbm_bytes": 11796480,
+            "hbm_mib": 11.25,
+            "arithmetic_intensity": 546.1333333333333,
+            "mem_time_us": 3.5213373134328356,
+            "compute_time_us": 8.286471679137176,
+            "dequant_extra_us": 1.048576,
+            "total_time_us": 8.286471679137176,
+            "bottleneck": "compute_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 192,
+            "flops": 6442450944,
+            "hbm_bytes": 19165184,
+            "hbm_mib": 18.27734375,
+            "arithmetic_intensity": 336.15387903398164,
+            "mem_time_us": 5.720950447761194,
+            "compute_time_us": 3.2554072481051035,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.720950447761194,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 1.3220671072071721,
+        "naive_vs_fp16_speedup": 0.46511627906976744,
+        "fp8_vs_fused_speedup": 1.4484431834888483
+      },
+      {
+        "m": 256,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 256,
+            "flops": 8589934592,
+            "hbm_bytes": 37748736,
+            "hbm_mib": 36.0,
+            "arithmetic_intensity": 227.55555555555554,
+            "mem_time_us": 11.268279402985076,
+            "compute_time_us": 8.68547481496461,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 11.268279402985076,
+            "bottleneck": "memory_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 256,
+            "flops": 8589934592,
+            "hbm_bytes": 79953920,
+            "hbm_mib": 76.25,
+            "arithmetic_intensity": 107.43606557377049,
+            "mem_time_us": 23.866841791044777,
+            "compute_time_us": 10.083576148297944,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 23.866841791044777,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 256,
+            "flops": 8589934592,
+            "hbm_bytes": 12845056,
+            "hbm_mib": 12.25,
+            "arithmetic_intensity": 668.734693877551,
+            "mem_time_us": 3.834345074626866,
+            "compute_time_us": 11.048628905516233,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 11.048628905516233,
+            "bottleneck": "compute_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 256,
+            "flops": 8589934592,
+            "hbm_bytes": 19959808,
+            "hbm_mib": 19.03515625,
+            "arithmetic_intensity": 430.36158423968806,
+            "mem_time_us": 5.958151641791045,
+            "compute_time_us": 4.340542997473471,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 5.958151641791045,
+            "bottleneck": "memory_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 1.0198803398455332,
+        "naive_vs_fp16_speedup": 0.4721311475409837,
+        "fp8_vs_fused_speedup": 1.8543718874189261
+      },
+      {
+        "m": 384,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 384,
+            "flops": 12884901888,
+            "hbm_bytes": 39845888,
+            "hbm_mib": 38.0,
+            "arithmetic_intensity": 323.36842105263156,
+            "mem_time_us": 11.894294925373135,
+            "compute_time_us": 13.028212222446916,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 13.028212222446916,
+            "bottleneck": "compute_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 384,
+            "flops": 12884901888,
+            "hbm_bytes": 82051072,
+            "hbm_mib": 78.25,
+            "arithmetic_intensity": 157.03514376996804,
+            "mem_time_us": 24.492857313432836,
+            "compute_time_us": 14.426313555780249,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 25.626774610506615,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 384,
+            "flops": 12884901888,
+            "hbm_bytes": 14942208,
+            "hbm_mib": 14.25,
+            "arithmetic_intensity": 862.3157894736842,
+            "mem_time_us": 4.460360597014925,
+            "compute_time_us": 16.57294335827435,
+            "dequant_extra_us": 2.097152,
+            "total_time_us": 16.57294335827435,
+            "bottleneck": "compute_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 384,
+            "flops": 12884901888,
+            "hbm_bytes": 21549056,
+            "hbm_mib": 20.55078125,
+            "arithmetic_intensity": 597.9334727238167,
+            "mem_time_us": 6.432554029850746,
+            "compute_time_us": 6.510814496210207,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 6.510814496210207,
+            "bottleneck": "compute_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 0.7861133620505821,
+        "naive_vs_fp16_speedup": 0.5083828308657123,
+        "fp8_vs_fused_speedup": 2.545448556078671
+      },
+      {
+        "m": 512,
+        "schemes": {
+          "fp16_baseline": {
+            "scheme": "fp16_baseline",
+            "m": 512,
+            "flops": 17179869184,
+            "hbm_bytes": 41943040,
+            "hbm_mib": 40.0,
+            "arithmetic_intensity": 409.6,
+            "mem_time_us": 12.520310447761194,
+            "compute_time_us": 17.37094962992922,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 17.37094962992922,
+            "bottleneck": "compute_bound"
+          },
+          "naive_two_kernel_w4a16": {
+            "scheme": "naive_two_kernel_w4a16",
+            "m": 512,
+            "flops": 17179869184,
+            "hbm_bytes": 84148224,
+            "hbm_mib": 80.25,
+            "arithmetic_intensity": 204.1619937694704,
+            "mem_time_us": 25.118872835820895,
+            "compute_time_us": 18.769050963262554,
+            "dequant_extra_us": 1.3981013333333334,
+            "total_time_us": 29.969512017988922,
+            "bottleneck": "memory_bound"
+          },
+          "fused_w4a16": {
+            "scheme": "fused_w4a16",
+            "m": 512,
+            "flops": 17179869184,
+            "hbm_bytes": 17039360,
+            "hbm_mib": 16.25,
+            "arithmetic_intensity": 1008.2461538461539,
+            "mem_time_us": 5.086376119402985,
+            "compute_time_us": 22.097257811032467,
+            "dequant_extra_us": 2.796202666666667,
+            "total_time_us": 22.097257811032467,
+            "bottleneck": "compute_bound"
+          },
+          "fp8_w8a8": {
+            "scheme": "fp8_w8a8",
+            "m": 512,
+            "flops": 17179869184,
+            "hbm_bytes": 23138304,
+            "hbm_mib": 22.06640625,
+            "arithmetic_intensity": 742.4861037351743,
+            "mem_time_us": 6.906956417910448,
+            "compute_time_us": 8.681085994946942,
+            "dequant_extra_us": 0.0,
+            "total_time_us": 8.681085994946942,
+            "bottleneck": "compute_bound"
+          }
+        },
+        "fused_vs_fp16_speedup": 0.7861133620505822,
+        "naive_vs_fp16_speedup": 0.5796207031833708,
+        "fp8_vs_fused_speedup": 2.545448556078671
+      }
+    ],
+    "h100_4096x4096_g32_m1_hbm_mib": {
+      "fp16_baseline": 32.015625,
+      "naive_two_kernel_w4a16": 73.015625,
+      "fused_w4a16": 9.015625,
+      "fp8_w8a8": 16.015747
+    },
+    "crossovers": {
+      "h100_realistic_dequant_g128": {
+        "fused_compute_bound_from_m": 65,
+        "fp16_overtakes_fused_w4a16_at_m": 257,
+        "fp8_overtakes_fused_w4a16_at_m": 127
+      },
+      "h100_ideal_zero_overhead_g128": {
+        "fused_compute_bound_from_m": 89,
+        "fp16_overtakes_fused_w4a16_at_m": null,
+        "fp8_overtakes_fused_w4a16_at_m": 166
+      },
+      "a100_realistic_dequant_g128": {
+        "fused_compute_bound_from_m": 34,
+        "fp16_overtakes_fused_w4a16_at_m": 134,
+        "fp8_overtakes_fused_w4a16_at_m": null
+      },
+      "a100_ideal_zero_overhead_g128": {
+        "fused_compute_bound_from_m": 43,
+        "fp16_overtakes_fused_w4a16_at_m": null,
+        "fp8_overtakes_fused_w4a16_at_m": null
+      }
+    }
+  }
+}

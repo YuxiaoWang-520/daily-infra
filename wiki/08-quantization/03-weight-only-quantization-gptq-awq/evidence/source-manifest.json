@@ -1,0 +1,116 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "commit_date": "2026-12-02T14:22:14+08:00",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0",
+  "license_local_file": "evidence/upstream/vllm/LICENSE",
+  "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "files": [
+    {
+      "local_file": "evidence/upstream/vllm/auto_gptq_snippets.py",
+      "upstream_path": "vllm/model_executor/layers/quantization/auto_gptq.py",
+      "upstream_full_sha256": "f8ef7b1785ee7ecc7cccc702ab7a2cb016bc7652ce9bec9a1202d1b31fe60100",
+      "upstream_total_lines": 826,
+      "snippet_sha256": "8cc7a3d20b5c09143b7907ca0adc649cb0c5ca80921e22fcf9425a3afce7e0ed",
+      "ranges": [
+        {
+          "start_line": 104,
+          "end_line": 243,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/auto_gptq.py#L104-L243"
+        },
+        {
+          "start_line": 316,
+          "end_line": 510,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/auto_gptq.py#L316-L510"
+        }
+      ]
+    },
+    {
+      "local_file": "evidence/upstream/vllm/auto_awq_snippets.py",
+      "upstream_path": "vllm/model_executor/layers/quantization/auto_awq.py",
+      "upstream_full_sha256": "ea719786db5dbef526e40e42b871f77cb3192c1d389c5692275037b9299131b2",
+      "upstream_total_lines": 912,
+      "snippet_sha256": "9f10414974b844d7b870bd863b2002303263610027ecc988209c6b44c9d1dad4",
+      "ranges": [
+        {
+          "start_line": 74,
+          "end_line": 263,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/auto_awq.py#L74-L263"
+        },
+        {
+          "start_line": 290,
+          "end_line": 338,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/auto_awq.py#L290-L338"
+        },
+        {
+          "start_line": 392,
+          "end_line": 536,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/auto_awq.py#L392-L536"
+        },
+        {
+          "start_line": 880,
+          "end_line": 912,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/auto_awq.py#L880-L912"
+        }
+      ]
+    },
+    {
+      "local_file": "evidence/upstream/vllm/gptq_utils_snippets.py",
+      "upstream_path": "vllm/model_executor/layers/quantization/utils/gptq_utils.py",
+      "upstream_full_sha256": "f640d76e527daff331a9bce3e24a718357abdb27c68c027cf96dc4e49bd350f6",
+      "upstream_total_lines": 248,
+      "snippet_sha256": "4c33e0f3015b892fa7be97ad09b43d8be6c43027a7b2e8d7a8d2b50d48c46b3c",
+      "ranges": [
+        {
+          "start_line": 23,
+          "end_line": 84,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/utils/gptq_utils.py#L23-L84"
+        }
+      ]
+    },
+    {
+      "local_file": "evidence/upstream/vllm/base_config_g_idx_snippet.py",
+      "upstream_path": "vllm/model_executor/layers/quantization/base_config.py",
+      "upstream_full_sha256": "88b15779cbccc8bf01b2f391d8a13ff58e0c68826643fb2af45dc9f776350b00",
+      "upstream_total_lines": 436,
+      "snippet_sha256": "24f9521b8b26e060057f38486a995951e6cf1fd7ec5942a3ffc94e1b975722bf",
+      "ranges": [
+        {
+          "start_line": 266,
+          "end_line": 273,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/base_config.py#L266-L273"
+        }
+      ]
+    },
+    {
+      "local_file": "evidence/upstream/vllm/marlin_snippets.py",
+      "upstream_path": "vllm/model_executor/kernels/linear/mixed_precision/marlin.py",
+      "upstream_full_sha256": "41154b2fda85e9b3d5d07d38cd2f84de4868bce43ca9ebb4a15a29052fd90974",
+      "upstream_total_lines": 181,
+      "snippet_sha256": "a085067e3693fbc330e55532ac9de2e8045963ccb2562ab674ef68a140ba78f2",
+      "ranges": [
+        {
+          "start_line": 29,
+          "end_line": 141,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/kernels/linear/mixed_precision/marlin.py#L29-L141"
+        }
+      ]
+    },
+    {
+      "local_file": "evidence/upstream/vllm/marlin_utils_snippet.py",
+      "upstream_path": "vllm/model_executor/layers/quantization/utils/marlin_utils.py",
+      "upstream_full_sha256": "07f7da25d5cc9f851ba3449e5c42c9df1c4f65c71fb32b56dc6d61ef5a19d1d0",
+      "upstream_total_lines": 736,
+      "snippet_sha256": "fc52dd6079c31054ac76b569381f4f33db9d2eda89cf202ad629a3fd53b2304d",
+      "ranges": [
+        {
+          "start_line": 26,
+          "end_line": 38,
+          "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/utils/marlin_utils.py#L26-L38"
+        }
+      ]
+    }
+  ]
+}

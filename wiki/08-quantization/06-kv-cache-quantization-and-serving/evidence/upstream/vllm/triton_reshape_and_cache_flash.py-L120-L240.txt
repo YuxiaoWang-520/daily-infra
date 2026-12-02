@@ -1,0 +1,128 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/attention/ops/triton_reshape_and_cache_flash.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L120-L240
+# Full-File-SHA256: c04f325a7de8176462d7028dd28dad4fd7a2c3917556439fd245ea3a22621812
+
+--- vllm/v1/attention/ops/triton_reshape_and_cache_flash.py L120-L240 ---
+  120:     key_load = tl.load(
+  121:         key_ptr + src_key_idx + tile_pos, mask=tile_pos < (num_heads * head_size)
+  122:     )
+  123:     if FP8_KV_CACHE:
+  124:         # tl.store will do the correct implicit cast to fp8,
+  125:         # based on the key_cache_ptr.dtype.element_ty
+  126:         key_tile = key_load if key_load.dtype.is_fp8() else key_load / tl.load(k_scale)
+  127:     else:
+  128:         key_tile = key_load
+  129: 
+  130:     # [TILE_SIZE]
+  131:     value_load = tl.load(
+  132:         value_ptr + src_value_idx + tile_pos, mask=tile_pos < (num_heads * head_size)
+  133:     )
+  134:     if FP8_KV_CACHE:
+  135:         if value_load.dtype.is_fp8():
+  136:             value_tile = value_load
+  137:         else:
+  138:             # tl.store will do the correct implicit cast to fp8,
+  139:             #  based on the value_cache_ptr.dtype.element_ty
+  140:             value_tile = value_load / tl.load(v_scale)
+  141:     else:
+  142:         value_tile = value_load
+  143: 
+  144:     tl.store(
+  145:         key_cache_ptr + tgt_idx_k,
+  146:         key_tile,
+  147:         mask=tile_pos < (num_heads * head_size),
+  148:     )
+  149:     tl.store(
+  150:         value_cache_ptr + tgt_idx_v,
+  151:         value_tile,
+  152:         mask=tile_pos < (num_heads * head_size),
+  153:     )
+  154:     return
+  155: 
+  156: 
+  157: # ---------------------------------------------------------------------------
+  158: # Per-token-head dynamic quantization kernel
+  159: # Grid: (num_tokens, NUM_KV_HEADS)
+  160: # Each program handles one (token, head) pair:
+  161: #   1. Loads K (or V) for that single head
+  162: #   2. Computes absmax across head_size → scale = absmax / QUANT_MAX
+  163: #   3. Quantizes and stores the data + per-head scale
+  164: #
+  165: # Parametrised by QUANT_MAX / QUANT_MIN so the same code path works
+  166: # for int8 (±127/128), fp8_e4m3 (±448), and other formats.
+  167: # ---------------------------------------------------------------------------
+  168: @triton.jit
+  169: def _reshape_cache_per_token_head(
+  170:     key_ptr,  # [num_tokens, num_kv_heads, head_size]
+  171:     value_ptr,  # [num_tokens, num_kv_heads, head_size_v]
+  172:     key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_size]
+  173:     value_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_size_v]
+  174:     k_scale_cache_ptr,  # [num_blocks, block_size, num_kv_heads] float32
+  175:     v_scale_cache_ptr,  # [num_blocks, block_size, num_kv_heads] float32
+  176:     slot_mapping_ptr,  # [num_tokens]
+  177:     stride_key_tok: tl.int64,
+  178:     stride_key_head: tl.int64,
+  179:     stride_val_tok: tl.int64,
+  180:     stride_val_head: tl.int64,
+  181:     stride_kc_blk: tl.int64,  # key_cache stride over blocks
+  182:     stride_kc_slot: tl.int64,  # key_cache stride over slots
+  183:     stride_kc_head: tl.int64,  # key_cache stride over heads
+  184:     stride_vc_blk: tl.int64,
+  185:     stride_vc_slot: tl.int64,
+  186:     stride_vc_head: tl.int64,
+  187:     stride_ks_blk: tl.int64,  # k_scale_cache stride[0] (blocks)
+  188:     stride_ks_slot: tl.int64,  # k_scale_cache stride[1] (slots)
+  189:     stride_ks_head: tl.int64,  # k_scale_cache stride[2] (heads)
+  190:     stride_vs_blk: tl.int64,  # v_scale_cache stride[0] (blocks)
+  191:     stride_vs_slot: tl.int64,  # v_scale_cache stride[1] (slots)
+  192:     stride_vs_head: tl.int64,  # v_scale_cache stride[2] (heads)
+  193:     block_size: tl.constexpr,
+  194:     head_size: tl.constexpr,
+  195:     head_size_v: tl.constexpr,
+  196:     HEAD_SIZE_PADDED: tl.constexpr,  # next_power_of_2(max(head_size, head_size_v))
+  197:     QUANT_MAX: tl.constexpr = 127.0,
+  198:     QUANT_MIN: tl.constexpr = -128.0,
+  199:     IS_INT_QUANT: tl.constexpr = False,
+  200: ):
+  201:     tok = tl.program_id(0)
+  202:     head = tl.program_id(1)
+  203: 
+  204:     slot = tl.load(slot_mapping_ptr + tok).to(tl.int64)
+  205:     if slot < 0:
+  206:         return
+  207: 
+  208:     blk = slot // block_size
+  209:     slot_in_blk = slot % block_size
+  210: 
+  211:     dim_offs = tl.arange(0, HEAD_SIZE_PADDED)
+  212: 
+  213:     # ---- Key: load one head → absmax → quantize → store -------------------
+  214:     k_mask = dim_offs < head_size
+  215:     k_h = tl.load(
+  216:         key_ptr + tok * stride_key_tok + head * stride_key_head + dim_offs,
+  217:         mask=k_mask,
+  218:         other=0.0,
+  219:     ).to(tl.float32)
+  220: 
+  221:     k_scale = tl.maximum(tl.max(tl.abs(k_h)) / QUANT_MAX, 1e-6)
+  222:     tl.store(
+  223:         k_scale_cache_ptr
+  224:         + blk * stride_ks_blk
+  225:         + slot_in_blk * stride_ks_slot
+  226:         + head * stride_ks_head,
+  227:         k_scale,
+  228:     )
+  229: 
+  230:     k_q = k_h * (1.0 / k_scale)
+  231:     if IS_INT_QUANT:
+  232:         # Round half away from zero before the int8 store truncates.
+  233:         k_q = tl.where(k_q >= 0, k_q + 0.5, k_q - 0.5)
+  234:     k_q = tl.clamp(k_q, QUANT_MIN, QUANT_MAX)
+  235:     tl.store(
+  236:         key_cache_ptr
+  237:         + blk * stride_kc_blk
+  238:         + slot_in_blk * stride_kc_slot
+  239:         + head * stride_kc_head
+  240:         + dim_offs,
+

@@ -1,0 +1,85 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/aten/src/ATen/native/quantized/FakeQuantPerTensorAffine.cpp#L31-L110
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: 1740d7f695d57269b7d1c510134e276126d1decbfe26b38dffe5beb4f1abd451
+# Lines: 31-110 (verbatim)
+
+   31 | Tensor fake_quantize_per_tensor_affine(
+   32 |     const Tensor& self,
+   33 |     double scale,
+   34 |     int64_t zero_point,
+   35 |     int64_t quant_min,
+   36 |     int64_t quant_max) {
+   37 |   auto res = at::fake_quantize_per_tensor_affine_cachemask(
+   38 |       self, scale, zero_point, quant_min, quant_max);
+   39 |   return std::get<0>(std::move(res));
+   40 | }
+   41 | 
+   42 | Tensor fake_quantize_per_tensor_affine(
+   43 |     const Tensor& self,
+   44 |     const Tensor& scale,
+   45 |     const Tensor& zero_point,
+   46 |     int64_t quant_min,
+   47 |     int64_t quant_max) {
+   48 |   auto res = at::_fake_quantize_per_tensor_affine_cachemask_tensor_qparams(
+   49 |       self, scale, zero_point, at::ones(1, self.options().dtype(at::kLong)), quant_min, quant_max);
+   50 |   return std::get<0>(std::move(res));
+   51 | }
+   52 | 
+   53 | /* Fake-quantizes the 'inputs' tensor, saving a mask for the backward pass.
+   54 | 
+   55 | This is numerically equivalent to `fake_quantize_per_tensor_affine`,
+   56 | but has a lower memory overhead in the backward pass.
+   57 | 
+   58 | Args:
+   59 |   self: Forward input tensor.
+   60 |   scale: scale of per tensor affine quantization
+   61 |   zero_point: zero_point of per tensor affine quantization
+   62 |   quant_min: minimum quantized value
+   63 |   quant_max: maximum quantized value
+   64 | 
+   65 | Returns:
+   66 |   Quantized tensor (double dtype).
+   67 |   Mask (bool dtype).
+   68 | */
+   69 | std::tuple<Tensor, Tensor> fake_quantize_per_tensor_affine_cachemask(
+   70 |     const Tensor& self,
+   71 |     double scale,
+   72 |     int64_t zero_point,
+   73 |     int64_t quant_min,
+   74 |     int64_t quant_max) {
+   75 |   TORCH_CHECK(
+   76 |       quant_min <= quant_max,
+   77 |       "`quant_min` should be less than or \
+   78 |         equal to `quant_max`.");
+   79 |   TORCH_CHECK(
+   80 |       zero_point >= quant_min && zero_point <= quant_max,
+   81 |       "`zero_point` must be between `quant_min` and `quant_max`.");
+   82 | 
+   83 |   auto Y = at::empty_like(self, self.options(), MemoryFormat::Preserve);
+   84 |   auto mask = at::empty_like(self, at::kBool, MemoryFormat::Preserve);
+   85 |   fake_quant_tensor_cachemask_stub(
+   86 |       self.device().type(), Y, mask, self, scale, zero_point, quant_min, quant_max);
+   87 |   // TODO(future, optional): look into packing the mask further (BoolTensor uses
+   88 |   //   1 byte per element, we only need 1 bit per element).
+   89 |   return std::make_tuple(std::move(Y), std::move(mask));
+   90 | }
+   91 | 
+   92 | std::tuple<Tensor, Tensor> _fake_quantize_per_tensor_affine_cachemask_tensor_qparams(
+   93 |     const Tensor& self,
+   94 |     const Tensor& scale,
+   95 |     const Tensor& zero_point,
+   96 |     const Tensor& fake_quant_enabled,
+   97 |     int64_t quant_min,
+   98 |     int64_t quant_max) {
+   99 |   TORCH_CHECK(
+  100 |       quant_min <= quant_max,
+  101 |       "`quant_min` should be less than or \
+  102 |         equal to `quant_max`.");
+  103 |   auto Y = at::empty_like(self, self.options(), MemoryFormat::Preserve);
+  104 |   auto mask = at::empty_like(self, at::kBool, MemoryFormat::Preserve);
+  105 |   fake_quant_tensor_cachemask_tensor_qparams_stub(
+  106 |       self.device().type(), Y, mask, self, scale, zero_point, fake_quant_enabled, quant_min, quant_max);
+  107 |   // TODO(future, optional): look into packing the mask further (BoolTensor uses
+  108 |   //   1 byte per element, we only need 1 bit per element).
+  109 |   return std::make_tuple(std::move(Y), std::move(mask));
+  110 | }

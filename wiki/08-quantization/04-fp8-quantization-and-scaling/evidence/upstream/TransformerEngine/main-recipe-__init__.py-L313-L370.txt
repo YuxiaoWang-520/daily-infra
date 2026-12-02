@@ -1,0 +1,59 @@
+# Source: https://github.com/NVIDIA/TransformerEngine.git @ 3326e96e83035d66662b6e613cefa70e7087819f (transformer_engine/common/recipe/__init__.py:L313-L370)
+@dataclass(repr=False)
+class Float8CurrentScaling(Recipe):
+    """
+    Use the per-tensor current scaling factor strategy.
+
+    Parameters
+    ----------
+    fp8_format : {Format.E4M3, Format.HYBRID}, default = Format.HYBRID
+                Controls the FP8 data format used during forward and backward
+                pass.
+    backward_override : {None, 'high_precision', 'dequantized'}, default = None
+            Backward precision mode. None does not modify backward behavior,
+            `high_precision` keeps original high-precision operands for backward,
+            and `dequantized` dequantizes saved operands to the active high-precision
+            compute dtype (e.g. BF16/FP16/FP32) for backward.
+    """
+
+    use_power_2_scales: bool = os.getenv("NVTE_FP8_CURRENT_SCALING_POWER_2_SCALES", "0") == "1"
+    fp8_format: Format = Format.HYBRID
+    fp8_gemm_fprop: MMParams = MMParams(use_split_accumulator=False)
+    fp8_gemm_dgrad: MMParams = MMParams(use_split_accumulator=True)
+    fp8_gemm_wgrad: MMParams = MMParams(use_split_accumulator=True)
+    fp8_dpa: bool = False
+    fp8_mha: bool = False
+    backward_override: Optional[str] = os.getenv("NVTE_BACKWARD_OVERRIDE", None)
+    fp8_quant_fwd_inp: QParams = field(init=False, repr=False, compare=False)
+    fp8_quant_fwd_weight: QParams = field(init=False, repr=False, compare=False)
+    fp8_quant_bwd_grad: QParams = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        assert self.fp8_format in (Format.E4M3, Format.HYBRID), "Unsupported FP8 format."
+        assert (
+            self.backward_override in _BACKWARD_OVERRIDES
+        ), "NVTE_BACKWARD_OVERRIDE must be unset or one of: 'high_precision', 'dequantized'."
+        self.fp8_quant_fwd_inp = QParams(power_2_scale=self.use_power_2_scales, amax_epsilon=0.0)
+        self.fp8_quant_fwd_weight = QParams(power_2_scale=self.use_power_2_scales, amax_epsilon=0.0)
+        self.fp8_quant_bwd_grad = QParams(power_2_scale=self.use_power_2_scales, amax_epsilon=0.0)
+
+    def __setstate__(self, state) -> None:
+        self.__dict__.update(state)
+        if "fp8_quant_fwd_inp" not in state:
+            self.__post_init__()
+
+    def _make_repr(self) -> str:
+        return (
+            f"recipe_type={self.__class__.__name__}, "
+            f"format={str(self.fp8_format).split('.')[1]}, "
+            f"fp8_quant_fwd_inp={self.fp8_quant_fwd_inp}, "
+            f"fp8_quant_fwd_weight={self.fp8_quant_fwd_weight}, "
+            f"fp8_quant_bwd_grad={self.fp8_quant_bwd_grad}, "
+            f"fp8_gemm_fprop={self.fp8_gemm_fprop}, "
+            f"fp8_gemm_dgrad={self.fp8_gemm_dgrad}, "
+            f"fp8_gemm_wgrad={self.fp8_gemm_wgrad}, "
+            f"fp8_dpa={self.fp8_dpa}, "
+            f"fp8_mha={self.fp8_mha}, "
+            f"backward_override={self.backward_override}"
+        )
+

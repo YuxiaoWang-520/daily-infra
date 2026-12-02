@@ -3,10 +3,16 @@
 本文件按 `Asia/Shanghai` 发布日期倒序记录全部已通过审查并归档的 Wiki 小节。
 
 - **职责分离**：[全书总目录](index.md) 按教科书章节组织阅读顺序；本日志专门记录生产时间、历史序号对照与每日幂等去重依据（周一至周五每日最多发布一篇新小节）。
-- **历史说明**：2026-10-22 与 2026-10-23 两日按用户授权集中完成起步前 10 篇（见 [起步说明](../docs/BOOTSTRAP10.md)）；其余日期均严格遵循每工作日最多一篇。
+- **历史说明**：2026-10-22 与 2026-10-23 两日按用户授权集中完成起步前 10 篇（见 [起步说明](../docs/BOOTSTRAP10.md)）；2026-12-02 在完成日更 `07.07` 与全库教科书重构后，按用户明确要求批量补齐第 8 章及后续专题章；日常定时任务仍严格遵循每工作日最多一篇。
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | `08.06` | — | [第 8 章](08-quantization/README.md) | [KV Cache 量化怎样与分页块表和 Attention 结合，上线前应如何设计精度与吞吐验收？](08-quantization/06-kv-cache-quantization-and-serving/README.md) |
+| 2026-12-02 | `08.05` | — | [第 8 章](08-quantization/README.md) | [为什么朴素的“先反量化再矩阵乘”反而更慢，量化 GEMM 的打包布局与融合算子如何设计？](08-quantization/05-quantized-gemm-kernels-and-layout/README.md) |
+| 2026-12-02 | `08.04` | — | [第 8 章](08-quantization/README.md) | [FP8（E4M3／E5M2）与 INT8 有何区别，延迟缩放、动态缩放与块级缩放怎样影响硬件执行？](08-quantization/04-fp8-quantization-and-scaling/README.md) |
+| 2026-12-02 | `08.03` | — | [第 8 章](08-quantization/README.md) | [W4A16 仅权重量化何时能提速，GPTQ 与 AWQ 在降低量化误差上有什么本质区别？](08-quantization/03-weight-only-quantization-gptq-awq/README.md) |
+| 2026-12-02 | `08.02` | — | [第 8 章](08-quantization/README.md) | [为什么大模型激活里少数离群值会破坏 W8A8 量化，平滑缩放与旋转变换各自改变了什么？](08-quantization/02-activation-outliers-smoothquant-rotation/README.md) |
+| 2026-12-02 | `08.01` | — | [第 8 章](08-quantization/README.md) | [量化怎样把连续浮点数映射到低比特网格，量化粒度与截断范围如何影响误差？](08-quantization/01-quantization-basics-scale-zeropoint/README.md) |
 | 2026-12-02 | `07.07` | 38 | [第 7 章](07-training-data-and-optimization/README.md) | [学习率调度应跟随 microbatch、optimizer step 还是有效 token，warmup 怎样影响训练？](07-training-data-and-optimization/07-learning-rate-schedule-clocks/README.md) |
 | 2026-12-01 | `07.06` | 37 | [第 7 章](07-training-data-and-optimization/README.md) | [训练中的全局梯度范数与裁剪，在梯度累积和参数分片后应该怎样计算？](07-training-data-and-optimization/06-global-gradient-norm-clipping/README.md) |
 | 2026-11-30 | `07.05` | 36 | [第 7 章](07-training-data-and-optimization/README.md) | [AdamW 的动量、权重衰减与更新精度，怎样影响显存和训练行为？](07-training-data-and-optimization/05-adamw-state-weight-decay-precision/README.md) |

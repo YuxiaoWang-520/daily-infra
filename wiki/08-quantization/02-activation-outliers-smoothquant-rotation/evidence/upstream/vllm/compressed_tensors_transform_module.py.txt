@@ -1,0 +1,169 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/quantization/compressed_tensors/transform/module.py#L1-L164
+# Repo commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: 1-164 (of 164)
+# License: Apache-2.0 (see LICENSE; hadacore CUDA kernel retains BSD-3-Clause Meta notice in file header)
+
+   1: # SPDX-License-Identifier: Apache-2.0
+   2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+   3: import math
+   4: from collections.abc import Callable, Hashable
+   5: 
+   6: import torch
+   7: from compressed_tensors.transform import (
+   8:     TransformArgs,
+   9:     TransformLocation,
+  10:     TransformScheme,
+  11: )
+  12: from torch import Tensor
+  13: 
+  14: import vllm._custom_ops as ops
+  15: from vllm.distributed.parallel_state import get_tensor_model_parallel_world_size
+  16: from vllm.model_executor.layers.linear import LinearBase
+  17: from vllm.model_executor.layers.quantization.compressed_tensors.transform.utils import (  # noqa: E501
+  18:     TransformTuple,
+  19: )
+  20: from vllm.model_executor.layers.utils import dispatch_unquantized_gemm
+  21: from vllm.model_executor.layers.vocab_parallel_embedding import VocabParallelEmbedding
+  22: from vllm.model_executor.parameter import SharedWeightParameter
+  23: 
+  24: 
+  25: class HadamardTransform(torch.nn.Module):
+  26:     """Class which handles weight loading, postprocessing, and application of
+  27:     transforms. Meant to be used with `CompressedTensorsLinearTransformMethod`
+  28:     and attention transforms method (not implemented yet)
+  29:     """
+  30: 
+  31:     transforms: dict[int, TransformTuple]  # info parsed from transforms config
+  32:     weight: SharedWeightParameter  # container for shared tensors
+  33: 
+  34:     scaled_data_ptrs: set[int] = set()
+  35: 
+  36:     def __init__(
+  37:         self,
+  38:         transforms: dict[int, TransformTuple],
+  39:         layer: torch.nn.Module,
+  40:         weight_loader: Callable,
+  41:         input_size_per_partition: int,
+  42:         output_partition_sizes: list[int],
+  43:     ):
+  44:         super().__init__()
+  45:         self.transforms = transforms
+  46: 
+  47:         if get_tensor_model_parallel_world_size() > 1:
+  48:             raise NotImplementedError(
+  49:                 "Online transforms with tensor parallelism is not supported"
+  50:             )
+  51: 
+  52:         # Similar to row/col parallel params, but tensors are separate
+  53:         # to allow for loading with shared memory
+  54:         self.weight = SharedWeightParameter(weight_loader=weight_loader)
+  55: 
+  56:         # create shared partition data for each partition of the original weight
+  57:         input_size = input_size_per_partition
+  58:         for part_index, (_scheme_name, scheme, args) in self.transforms.items():
+  59:             output_size = output_partition_sizes[part_index]
+  60:             weight_size = self._get_weight_size(
+  61:                 layer, scheme, args, input_size, output_size
+  62:             )
+  63: 
+  64:             data_key = self._get_data_key(scheme, weight_size)
+  65:             # load up in model's default precision, rather than using scheme.precision
+  66:             self.weight.add_partition(
+  67:                 part_index,
+  68:                 data_key,
+  69:                 size=(weight_size, weight_size),
+  70:             )
+  71: 
+  72:         # validate that shared tensors and schemes are correct
+  73:         self._validate_input_transforms()
+  74: 
+  75:     def process_weights_after_loading(self):
+  76:         for partition in self.weight.partitions.values():
+  77:             # required by torch.compile
+  78:             self.weight.process_weights_after_loading()
+  79: 
+  80:             # Merge normalization scale directly into weight, must be done only once
+  81:             data_ptr = partition.data.data_ptr()
+  82:             if data_ptr not in HadamardTransform.scaled_data_ptrs:
+  83:                 partition.data.div_(math.sqrt(partition.data.size(0)))
+  84:                 HadamardTransform.scaled_data_ptrs.add(data_ptr)
+  85: 
+  86:             # FUTURE: avoid runtime transpose by processing weights
+  87:             # prior to apply
+  88: 
+  89:     def forward(self, value: Tensor, part_id: int = 0) -> Tensor:
+  90:         if part_id not in self.weight.partitions:
+  91:             return value
+  92: 
+  93:         # use hadacore if possible
+  94:         if self.transforms[part_id].scheme.type == "hadamard":
+  95:             if self.transforms[part_id].scheme.head_dim is not None:
+  96:                 weight_size = self.transforms[part_id].scheme.head_dim
+  97:                 value = value.unflatten(-1, (-1, weight_size))
+  98:                 value = ops.hadacore_transform(value, inplace=False)
+  99:                 value = value.flatten(-2, -1)
+ 100: 
+ 101:                 return value
+ 102: 
+ 103:             # sylvester transforms are symmetric, inv => transpose => original
+ 104:             return ops.hadacore_transform(value, inplace=False)
+ 105: 
+ 106:         # fall back to dense
+ 107:         else:
+ 108:             weight = self.weight.partitions[part_id]
+ 109:             weight = (
+ 110:                 weight if self.transforms[part_id].args.inverse else weight.T
+ 111:             )  # linear := x(W.T)
+ 112: 
+ 113:             if self.transforms[part_id].scheme.head_dim is not None:
+ 114:                 value = value.unflatten(-1, (-1, weight.size(0)))
+ 115:                 value = dispatch_unquantized_gemm()(
+ 116:                     self, value.to(weight.dtype), weight, None
+ 117:                 ).to(value.dtype)
+ 118:                 value = value.flatten(-2, -1)
+ 119: 
+ 120:                 return value
+ 121: 
+ 122:             return dispatch_unquantized_gemm()(
+ 123:                 self, value.to(weight.dtype), weight, None
+ 124:             ).to(value.dtype)
+ 125: 
+ 126:     def _get_data_key(self, scheme: TransformScheme, weight_size: int) -> Hashable:
+ 127:         return (id(scheme), weight_size)
+ 128: 
+ 129:     def _get_weight_size(
+ 130:         self,
+ 131:         layer: torch.nn.Module,
+ 132:         scheme: TransformScheme,
+ 133:         args: TransformArgs,
+ 134:         input_size: int,
+ 135:         output_size: int,
+ 136:     ) -> int:
+ 137:         if scheme.head_dim is not None:
+ 138:             return scheme.head_dim
+ 139: 
+ 140:         if isinstance(layer, LinearBase):
+ 141:             if args.location == TransformLocation.INPUT:
+ 142:                 return input_size
+ 143: 
+ 144:             elif args.location == TransformLocation.OUTPUT:
+ 145:                 return output_size
+ 146: 
+ 147:         elif isinstance(layer, VocabParallelEmbedding):
+ 148:             if args.location == TransformLocation.INPUT:
+ 149:                 return output_size
+ 150: 
+ 151:             elif args.location == TransformLocation.OUTPUT:
+ 152:                 return input_size
+ 153: 
+ 154:         raise ValueError()
+ 155: 
+ 156:     def _validate_input_transforms(self):
+ 157:         assert len(self.transforms) > 0
+ 158:         location = list(self.transforms.values())[0].args.location
+ 159: 
+ 160:         if location == TransformLocation.INPUT:
+ 161:             first_data = self.weight.partitions[0].data
+ 162:             for partition in self.weight.partitions.values():
+ 163:                 if partition.data.data_ptr() != first_data.data_ptr():
+ 164:                     raise ValueError("")

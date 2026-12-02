@@ -1,0 +1,7 @@
+$ ruff format --check code
+5 files already formatted
+exit_code=0
+
+$ ruff check code
+All checks passed!
+exit_code=0

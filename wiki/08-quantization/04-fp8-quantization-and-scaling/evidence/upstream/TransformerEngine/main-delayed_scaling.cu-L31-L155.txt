@@ -1,0 +1,126 @@
+# Source: https://github.com/NVIDIA/TransformerEngine.git @ 3326e96e83035d66662b6e613cefa70e7087819f (transformer_engine/common/recipe/delayed_scaling.cu:L31-L155)
+// Maximum representable value of an FP8 dtype
+inline float fp8_dtype_max(DType dtype) {
+  switch (dtype) {
+    case DType::kFloat8E4M3:
+      return 448;
+    case DType::kFloat8E5M2:
+      return 57344;
+    default:
+      NVTE_ERROR("Expected FP8 dtype, but got ", dtype_name(dtype));
+  }
+  return 0;
+}
+
+// struct for amax parameters
+struct AmaxParam {
+  int num_scale = 0;
+  float* amax_history = nullptr;
+  float* scale = nullptr;
+};
+
+// dummy struct for kernel_bulk's other params
+struct OtherParams {
+  float* a;
+  size_t b;
+  AmaxComputeAlgo c;
+  float d;
+};
+
+#if CUDART_VERSION >= 12010
+constexpr size_t max_constant_memory_per_kernel = 32768;
+constexpr size_t AMAX_PARAMS_LIMIT =
+    (max_constant_memory_per_kernel - sizeof(OtherParams)) / sizeof(AmaxParam);
+#else
+constexpr size_t max_constant_memory_per_kernel = 4096;
+constexpr size_t AMAX_PARAMS_LIMIT =
+    (max_constant_memory_per_kernel - sizeof(OtherParams)) / sizeof(AmaxParam);
+#endif
+
+struct AmaxParams {
+  AmaxParam param[AMAX_PARAMS_LIMIT];
+};
+
+namespace amax_and_scale_update_impl {
+
+// CUDA block size
+constexpr size_t bsize = 256;
+
+/* CUDA kernel to update amax history and FP8 scaling factors
+ *
+ * Block dims: bsize x 1 x 1
+ *
+ * Grid dims: num_scales x 1 x 1
+ */
+__global__ void __launch_bounds__(bsize)
+    kernel(const float* amax_history_ptr, const float* scale_ptr, float* updated_amax_history_ptr,
+           float* updated_scale_ptr, size_t amax_history_length, size_t amax_history_stride,
+           AmaxComputeAlgo amax_compute_algo, float scaled_max) {
+  const size_t tid = threadIdx.x;
+  const size_t bid = blockIdx.x;
+
+  // Update amax
+  float amax = 0;
+  {
+    // Roll amax history
+    const auto* amax_history = amax_history_ptr + bid;
+    auto* updated_amax_history = updated_amax_history_ptr + bid;
+    const auto last_amax = amax_history[0];
+    const auto& length = amax_history_length;
+    const auto& stride = amax_history_stride;
+    for (size_t off = 0; off < length; off += bsize) {
+      const size_t i = off + tid;
+      float a = 0;
+      if (i < length) {
+        a = (i < length - 1) ? amax_history[(i + 1) * stride] : last_amax;
+        amax = fmaxf(amax, a);
+      }
+      __syncthreads();  // In case roll is in-place
+      if (i < length) {
+        updated_amax_history[i * stride] = (i > 0) ? a : 0;
+      }
+    }
+
+    // Compute amax to use for scaling factor
+    switch (amax_compute_algo) {
+      case AmaxComputeAlgo::MOST_RECENT:
+        amax = last_amax;
+        break;
+      case AmaxComputeAlgo::MAX: {
+        __shared__ float shared_amax[bsize];
+        shared_amax[tid] = amax;
+        __syncthreads();
+#pragma unroll
+        for (size_t off = bsize / 2; off > 0; off /= 2) {
+          if (tid < off) {
+            shared_amax[tid] = fmaxf(shared_amax[tid], shared_amax[tid + off]);
+          }
+          __syncthreads();
+        }
+        amax = shared_amax[tid];
+      } break;
+      default:
+        amax = 0;
+    }
+  }
+
+  // Update scale
+  if (tid == 0) {
+    // Update scale
+    float scale;
+    if (isfinite(amax) && amax > 0) {
+      scale = scaled_max / amax;
+    } else {
+      scale = scale_ptr[bid];
+    }
+    // When the amax is too tiny that the scale becoming infinite in FP32,
+    // we set the scale to the max value of FP32. In this case, the tensor’s
+    // amax won't get mapped to the FP8 max representable, but rather
+    // something below that, but this is the best thing we can do.
+    if (isinf(scale)) {
+      scale = std::numeric_limits<float>::max();
+    }
+    updated_scale_ptr[bid] = scale;
+  }
+}
+

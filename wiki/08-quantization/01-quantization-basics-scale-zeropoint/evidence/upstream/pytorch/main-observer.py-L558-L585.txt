@@ -1,0 +1,33 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/ao/quantization/observer.py#L558-L585
+# Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb
+# Full-file SHA256: b8aaf335eb37612e479ad19785c28c920dc35fc437ad88fe55ecffbdf25255d4
+# Lines: 558-585 (verbatim)
+
+  558 |     def forward(self, x_orig):
+  559 |         r"""Records the running minimum and maximum of ``x``."""
+  560 |         if x_orig.numel() == 0:
+  561 |             return x_orig
+  562 |         x = x_orig.detach()  # avoid keeping autograd tape
+  563 |         x = x.to(self.min_val.dtype)
+  564 |         min_val_cur, max_val_cur = torch.aminmax(x)
+  565 |         min_val = torch.min(min_val_cur, self.min_val)
+  566 |         max_val = torch.max(max_val_cur, self.max_val)
+  567 |         self.min_val.copy_(min_val)
+  568 |         self.max_val.copy_(max_val)
+  569 |         return x_orig
+  570 | 
+  571 |     @torch.jit.export
+  572 |     def calculate_qparams(self):  # type: ignore[override]
+  573 |         r"""Calculates the quantization parameters."""
+  574 |         return self._calculate_qparams(self.min_val, self.max_val)
+  575 | 
+  576 |     @torch.jit.export
+  577 |     def extra_repr(self):
+  578 |         return f"min_val={self.min_val}, max_val={self.max_val}"
+  579 | 
+  580 |     @torch.jit.export
+  581 |     def reset_min_max_vals(self):
+  582 |         """Resets the min/max values."""
+  583 |         self.min_val.copy_(torch.tensor(float("inf")))
+  584 |         self.max_val.copy_(torch.tensor(float("-inf")))
+  585 | 

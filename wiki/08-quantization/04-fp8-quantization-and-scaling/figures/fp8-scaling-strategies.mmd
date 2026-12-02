@@ -1,0 +1,27 @@
+flowchart TD
+    IN["输入激活 X (BF16/FP16) 与权重 W"] --> A1["路径 A：Delayed Scaling (训练常见)"]
+    IN --> B1["路径 B：Dynamic Current / Per-Token Scaling (推理常见)"]
+    IN --> C1["路径 C：Blockwise Scaling 1x128 与 128x128 (DeepSeek-V3 风格)"]
+
+    subgraph DELAYED["延迟缩放：单次 HBM 读取，承担一步滞后风险"]
+        A1 --> A2["读取上一步历史 amax_history 算出的 scale"]
+        A2 --> A3["单 pass 缩放并转为 FP8，同时顺带记录本步真实 amax"]
+        A3 --> A4["Tensor Core 全张量 FP8 GEMM (快速内部累加)"]
+        A4 --> A5["Epilogue 乘标量 scale_inv_A * scale_inv_W 写回"]
+        A3 -. "步末滚动更新历史，供下一步使用" .-> A2
+    end
+
+    subgraph DYNAMIC["在线动态缩放：零滞后，增加规约开销"]
+        B1 --> B2["在线求本步 amax：全张量需二次 HBM 读，逐 token 可 CTA 内规约"]
+        B2 --> B3["即时算出 scale = amax / 448 并截断转 FP8"]
+        B3 --> B4["Tensor Core FP8 GEMM"]
+        B4 --> B5["Epilogue 按张量或逐行乘 scale_A * scale_W 还原"]
+    end
+
+    subgraph BLOCKWISE["细粒度块级缩放：隔离离群值，强制 K=128 主循环提升累加"]
+        C1 --> C2["每 1x128 激活组缓存至 Shared Memory 单次读 HBM 求组 scale"]
+        C2 --> C3["主循环沿 K 每 128 维切分：执行 4 条 Hopper WGMMA (每条 K=32)"]
+        C3 --> C4["退出 Tensor Core 低位宽累加，提升部分和至 CUDA Core FP32 寄存器"]
+        C4 --> C5["乘块缩放 s_A(m,bk) * s_W(bk,n) 累加进全精度 FP32 累加器"]
+        C5 -. "循环下一 K=128 块直至 K 结束" .-> C3
+    end

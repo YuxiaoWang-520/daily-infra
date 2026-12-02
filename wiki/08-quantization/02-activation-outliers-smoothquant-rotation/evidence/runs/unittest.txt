@@ -1,0 +1,20 @@
+test_cli_export_schema_no_overwrite_and_symlink_rejection (test_answers.CliExportTests.test_cli_export_schema_no_overwrite_and_symlink_rejection) ... ok
+test_exercise_two_wrapper_and_validation (test_answers.HadamardRotationTests.test_exercise_two_wrapper_and_validation) ... ok
+test_fwht_matches_explicit_matrix_involution_and_noncontiguous (test_answers.HadamardRotationTests.test_fwht_matches_explicit_matrix_involution_and_noncontiguous) ... ok
+test_online_rotation_beats_smoothquant_on_token_varying_spikes (test_answers.HadamardRotationTests.test_online_rotation_beats_smoothquant_on_token_varying_spikes) ... ok
+test_randomized_hadamard_roundtrip_and_linear_invariance (test_answers.HadamardRotationTests.test_randomized_hadamard_roundtrip_and_linear_invariance) ... ok
+test_rmsnorm_commutation_requires_folding_gamma_first (test_answers.HadamardRotationTests.test_rmsnorm_commutation_requires_folding_gamma_first) ... ok
+test_four_channel_naive_int8_destroys_small_channel (test_answers.HandWorkedExampleTests.test_four_channel_naive_int8_destroys_small_channel) ... ok
+test_four_channel_smoothquant_alpha_half (test_answers.HandWorkedExampleTests.test_four_channel_smoothquant_alpha_half) ... ok
+test_four_element_hadamard_spike_flattening (test_answers.HandWorkedExampleTests.test_four_element_hadamard_spike_flattening) ... ok
+test_error_metrics_and_input_validation (test_answers.SmoothQuantTests.test_error_metrics_and_input_validation) ... ok
+test_exercise_one_wrapper_matches_sweep (test_answers.SmoothQuantTests.test_exercise_one_wrapper_matches_sweep) ... ok
+test_offline_folding_exact_fp_equivalence_and_w8a8_mse_drop (test_answers.SmoothQuantTests.test_offline_folding_exact_fp_equivalence_and_w8a8_mse_drop) ... ok
+test_smoothquant_input_validation (test_answers.SmoothQuantTests.test_smoothquant_input_validation) ... ok
+test_zero_and_subnormal_boundaries_without_warnings (test_answers.SmoothQuantTests.test_zero_and_subnormal_boundaries_without_warnings) ... ok
+test_starter_stubs_raise_not_implemented (test_answers.StarterStubTests.test_starter_stubs_raise_not_implemented) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.475s
+
+OK
