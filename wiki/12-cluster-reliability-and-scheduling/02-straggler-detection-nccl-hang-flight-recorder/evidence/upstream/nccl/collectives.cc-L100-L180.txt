@@ -1,0 +1,82 @@
+# Source: src/ras/collectives.cc @ 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 (lines 100-180)
+   100	void rasCollReqInit(struct rasCollRequest* req) {
+   101	  memcpy(&req->rootAddr, &rasNetListeningSocket.addr, sizeof(req->rootAddr));
+   102	  req->rootId = ++rasCollLastId;
+   103	}
+   104	
+   105	// Sends a collective request message through all regular RAS network connections (effectively, broadcasts it).
+   106	// Also used for re-broadcasts (on peers receiving the request over the network).
+   107	// Checking for duplicates is the responsibility of the caller.
+   108	// For collectives other than broadcasts, initializes a rasCollective structure and fills it with local data,
+   109	// in preparation for collective response messages.
+   110	// pAllDone indicates on return if the collective operation is already finished, which is unusual, but possible
+   111	// in scenarios such as a total of two peers.
+   112	// pColl provides on return a pointer to the allocated rasCollective structure to track this collective (unless
+   113	// it's a broadcast, which require no such tracking).
+   114	ncclResult_t rasNetSendCollReq(const struct rasCollRequest* req, bool* pAllDone, struct rasCollective** pColl,
+   115	                               struct rasConnection* fromConn) {
+   116	  struct rasCollective* coll = nullptr;
+   117	  struct rasCollRequest* reqMod = (struct rasCollRequest*)req;
+   118	  size_t reqLen = 0;
+   119	  if (req->type >= RAS_COLL_CONNS) {
+   120	    // Keep track of this collective operation so that we can handle the responses appropriately.
+   121	    NCCLCHECK(getNewCollEntry(&coll));
+   122	    if (pColl) *pColl = coll;
+   123	    memcpy(&coll->rootAddr, &req->rootAddr, sizeof(coll->rootAddr));
+   124	    coll->rootId = req->rootId;
+   125	    coll->type = req->type;
+   126	    coll->timeout = req->timeout;
+   127	    coll->fromConn = fromConn;
+   128	    if (ncclCalloc(&coll->peers, 1) == ncclSuccess) {
+   129	      memcpy(coll->peers, &rasNetListeningSocket.addr, sizeof(*coll->peers));
+   130	      coll->nPeers = 1;
+   131	    }
+   132	
+   133	    // Collective-specific initialization of accumulated data (using local data for now). If initialization fails, keep
+   134	    // the collective alive and continue with an empty local response so duplicate requests are suppressed and upstream
+   135	    // peers do not have to wait for a timeout.
+   136	    if (req->type == RAS_COLL_CONNS) (void)rasCollConnsInit(&reqMod, &reqLen, &coll->data, &coll->nData);
+   137	    else if (req->type == RAS_COLL_COMMS) (void)rasCollCommsInit(&reqMod, &reqLen, &coll->data, &coll->nData);
+   138	    else if (req->type == RAS_COLL_DIAG) {
+   139	      ncclResult_t ret = rasCollDiagInit(&reqMod, &reqLen, &coll->data, &coll->nData);
+   140	      if (ret != ncclSuccess) {
+   141	        WARN("RAS diagnostics collective initialization failed (%d); continuing with empty local response", ret);
+   142	      }
+   143	    }
+   144	  } else {
+   145	    // req->type < RAS_COLL_CONNS
+   146	    // Add the info to the collective message history.
+   147	    rasCollHistoryAdd(&req->rootAddr, req->rootId);
+   148	
+   149	    // Collective-specific message handling.
+   150	    if (req->type == RAS_BC_DEADPEER) {
+   151	      bool done = false;
+   152	      rasMsgHandleBCDeadPeer(&reqMod, &reqLen, &done);
+   153	      if (done) goto exit;
+   154	    } else if (req->type == RAS_BC_PROFILER_MASK) {
+   155	      bool done = false;
+   156	      rasMsgHandleBCProfilerMask(&reqMod, &reqLen, &done);
+   157	      if (done) goto exit;
+   158	    }
+   159	  } // req->type < RAS_COLL_CONNS
+   160	
+   161	  for (struct rasConnection* conn = rasConnsHead; conn; conn = conn->next) conn->linkFlag = false;
+   162	
+   163	  (void)rasLinkSendCollReq(&rasNextLink, coll, reqMod, reqLen, fromConn);
+   164	  (void)rasLinkSendCollReq(&rasPrevLink, coll, reqMod, reqLen, fromConn);
+   165	
+   166	  if (coll && pAllDone) *pAllDone = (coll->nFwdSent == coll->nFwdRecv);
+   167	exit:
+   168	  if (reqMod != req) free(reqMod);
+   169	  return ncclSuccess;
+   170	}
+   171	
+   172	// Sends the collective message through all connections associated with this link (with the exception of the one
+   173	// the message came from, if any).
+   174	static ncclResult_t rasLinkSendCollReq(struct rasLink* link, struct rasCollective* coll,
+   175	                                       const struct rasCollRequest* req, size_t reqLen,
+   176	                                       struct rasConnection* fromConn) {
+   177	  for (struct rasLinkConn* linkConn = link->conns; linkConn; linkConn = linkConn->next) {
+   178	    if (linkConn->conn && linkConn->conn != fromConn && !linkConn->conn->linkFlag) {
+   179	      // We send collective messages through fully established and operational connections only.
+   180	      if (linkConn->conn->sock && linkConn->conn->sock->status == RAS_SOCK_READY &&

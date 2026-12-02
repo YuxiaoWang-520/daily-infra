@@ -1,0 +1,43 @@
+test_all_scheduled_and_mixed_started_completed (test_answers.TestExercise1FlightRecorder.test_all_scheduled_and_mixed_started_completed)
+Handle all-SCHEDULED prior-kernel hang and mixed STARTED+COMPLETED hang. ... ok
+test_exercise1_suite_covers_all_six_classifications (test_answers.TestExercise1FlightRecorder.test_exercise1_suite_covers_all_six_classifications)
+Reference Exercise 1 suite exercises all 6 HangClassification variants. ... ok
+test_healthy_completed_and_case_insensitive_collective (test_answers.TestExercise1FlightRecorder.test_healthy_completed_and_case_insensitive_collective)
+All ranks completed cleanly (even with mixed case/whitespace collective). ... ok
+test_partial_group_proven_faults_beat_missing_dump (test_answers.TestExercise1FlightRecorder.test_partial_group_proven_faults_beat_missing_dump)
+Observed mismatch and confirmed non-enqueuer precede MISSING_RANK_DUMP. ... ok
+test_pure_missing_dump_in_multi_pg_analysis (test_answers.TestExercise1FlightRecorder.test_pure_missing_dump_in_multi_pg_analysis)
+All surviving ranks match on ("dp", 2) so missing Rank 2 yields MISSING. ... ok
+test_rank_never_enqueued_and_created_time_tie (test_answers.TestExercise1FlightRecorder.test_rank_never_enqueued_and_created_time_tie)
+Fastest arriving rank reports first; equal time_created_us breaks by rank. ... ok
+test_strict_majority_isolates_lowest_rank_and_flags_ties (test_answers.TestExercise1FlightRecorder.test_strict_majority_isolates_lowest_rank_and_flags_ties)
+Strict majority isolates Rank 0; 1v1 and 2v2 ties implicate all ranks. ... ok
+test_uneven_all_to_all_allows_different_input_sizes (test_answers.TestExercise1FlightRecorder.test_uneven_all_to_all_allows_different_input_sizes)
+Uneven all_to_all across ranks is not falsely flagged as size mismatch. ... ok
+test_amplification_accuracy_zero_sign_tiny_p_and_huge_n (test_answers.TestExercise2Stragglers.test_amplification_accuracy_zero_sign_tiny_p_and_huge_n)
+Verify 1024-GPU math, +0.0 sign, tiny-p precision, and huge-N saturation. ... ok
+test_exercise2_suite_runs (test_answers.TestExercise2Stragglers.test_exercise2_suite_runs)
+Reference Exercise 2 suite returns 3 trace scenarios and 6 scaling points. ... ok
+test_persistent_straggler_separates_victims (test_answers.TestExercise2Stragglers.test_persistent_straggler_separates_victims)
+Rank 5 thermal throttle is isolated while 7 waiting peers become victims. ... ok
+test_transient_straggler_and_healthy_cluster (test_answers.TestExercise2Stragglers.test_transient_straggler_and_healthy_cluster)
+One-off spikes classify as transient; tight jitter stays healthy. ... ok
+test_exercises_answers_shared_types_and_interop (test_answers.TestValidationParityAndAtomicCLI.test_exercises_answers_shared_types_and_interop)
+Verify shared runtime types (assertIs) and direct cross-module calls. ... ok
+test_exercises_signatures_and_not_implemented_stubs (test_answers.TestValidationParityAndAtomicCLI.test_exercises_signatures_and_not_implemented_stubs)
+Verify 100% signature parity and NotImplementedError on all 6 stubs. ... ok
+test_rejects_bad_ex1_dumps (test_answers.TestValidationParityAndAtomicCLI.test_rejects_bad_ex1_dumps)
+Reject unknown rank dumps, duplicate RankDumps, and duplicate seq entries. ... ok
+test_rejects_bad_ex1_entries (test_answers.TestValidationParityAndAtomicCLI.test_rejects_bad_ex1_entries)
+Reject duplicate ranks, bad timestamps, overlap, and timeout overflow. ... ok
+test_rejects_bad_ex2_inputs_and_under_3_ranks (test_answers.TestValidationParityAndAtomicCLI.test_rejects_bad_ex2_inputs_and_under_3_ranks)
+Reject <3 ranks, mismatched step ranks, invalid thresholds/probs/NaNs. ... ok
+test_run_answers_atomic_publish_and_security_guards (test_answers.TestValidationParityAndAtomicCLI.test_run_answers_atomic_publish_and_security_guards)
+Verify dir_fd publish, zero .tmp leftovers, and unsafe path rejections. ... ok
+test_run_answers_subprocess_and_tmp_root (test_answers.TestValidationParityAndAtomicCLI.test_run_answers_subprocess_and_tmp_root)
+Verify CLI via subprocess including Darwin system symlink ancestors. ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.156s
+
+OK

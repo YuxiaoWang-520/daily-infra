@@ -1,0 +1,70 @@
+# Source: torch/distributed/flight_recorder/fr_trace.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 1-69)
+     1	#!/usr/bin/env python3
+     2	"""Flight Recorder Trace Analyzer
+     3	
+     4	This script primarily merges data from individual flight recorder buffers from individual ranks in a
+     5	PyTorch Distributed program into a flattened database format that can be used for further analysis.
+     6	
+     7	However as part of the merging process, it is necessary to perform some analysis in order to match operators
+     8	on one rank with corresponding operators on other ranks and register them as one 'collective' entry.  During this
+     9	process, a significant amount of useful information can already be extracted such as where the first mismatch occurs
+    10	in cases of desync (when not all ranks issue a compatible collective in a particular process group).
+    11	
+    12	
+    13	Not Yet Implemented
+    14	- TODO- tracebacks aren't implemented
+    15	
+    16	Known Issues
+    17	- Flight Recorder buffer sequence_id information is not sufficient to match collectives and coalesced collectives
+    18	  unless we have the trace data from the beginning of the program.  To enable confident analysis of trace buffers that
+    19	  do not start from zero (and to simplify the script's matching logic) we need to add more information to the recorder.
+    20	- Currently, the script omits checking the 'status' of collectives.  We can look for the first 'non completed'
+    21	  collective easily enough and report that.
+    22	
+    23	Usage
+    24	python fr_trace.py <dump dir containing trace files> [-o <output file>]
+    25	
+    26	- Omitting the optional output file will still yield analysis information to stdout
+    27	- The output file is a pickle of the flat DB, which may change in format in the future.
+    28	- This script is versioned so that we can ensure our future changes to flight recorder are backwards compatible.
+    29	"""
+    30	
+    31	import pickle
+    32	from collections.abc import Sequence
+    33	
+    34	from torch.distributed.flight_recorder.components.builder import build_db, transform_ft
+    35	from torch.distributed.flight_recorder.components.config_manager import JobConfig
+    36	from torch.distributed.flight_recorder.components.loader import read_dir
+    37	from torch.distributed.flight_recorder.components.types import types
+    38	
+    39	
+    40	__all__ = ["main"]
+    41	
+    42	
+    43	def main(args: Sequence[str] | None = None) -> None:
+    44	    config = JobConfig()
+    45	    # pyrefly: ignore [bad-assignment]
+    46	    args = config.parse_args(args)
+    47	    # pyrefly: ignore [missing-attribute]
+    48	    if not args.trace_dir:
+    49	        raise AssertionError("Trace directory trace_dir is required")
+    50	    # pyrefly: ignore [bad-argument-type]
+    51	    details, version = read_dir(args)
+    52	    # pyrefly: ignore [missing-attribute]
+    53	    if args.transform_ft:
+    54	        # pyrefly: ignore [missing-attribute]
+    55	        if not args.group_world_size:
+    56	            raise AssertionError("World size is required for transform_ft")
+    57	        # pyrefly: ignore [bad-argument-type]
+    58	        details = transform_ft(details, args.group_world_size)
+    59	    # pyrefly: ignore [bad-argument-type]
+    60	    db = build_db(details, args, version)
+    61	    # pyrefly: ignore [missing-attribute]
+    62	    if args.output:
+    63	        # pyrefly: ignore [no-matching-overload]
+    64	        with open(args.output, "wb") as f:
+    65	            pickle.dump((types, db), f)
+    66	
+    67	
+    68	if __name__ == "__main__":
+    69	    main()

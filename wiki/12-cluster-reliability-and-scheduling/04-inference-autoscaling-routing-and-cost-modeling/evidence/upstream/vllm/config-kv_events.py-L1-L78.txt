@@ -1,0 +1,82 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/config/kv_events.py (L1-L78)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/config/kv_events.py#L1-L78
+
+    1: # SPDX-License-Identifier: Apache-2.0
+    2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    3: 
+    4: 
+    5: from typing import Literal
+    6: 
+    7: from vllm.config.utils import config
+    8: 
+    9: 
+   10: @config
+   11: class PublisherConfig:
+   12:     """Transport settings shared by all cache event publishers.
+   13: 
+   14:     Subclasses add the switch that gates the events they publish and override
+   15:     `enable_events`, which resolves `publisher` to "null" when they are off.
+   16:     """
+   17: 
+   18:     publisher: Literal["null", "zmq"] = None  # type: ignore[assignment]
+   19:     """The publisher to use for publishing cache events. Can be "null", "zmq".
+   20:     """
+   21: 
+   22:     endpoint: str = "tcp://*:5557"
+   23:     """The zmq endpoint to use for publishing cache events.
+   24:     """
+   25: 
+   26:     replay_endpoint: str | None = None
+   27:     """The zmq endpoint to use for replaying cache events.
+   28:     """
+   29: 
+   30:     buffer_steps: int = 10_000
+   31:     """The number of steps to cache for replay endpoint. Will only save
+   32:     events from the last N steps for the replay endpoint.
+   33: 
+   34:     The replay socket's send high-water mark is 2 * (buffer_steps + 1).
+   35:     """
+   36: 
+   37:     hwm: int = 100_000
+   38:     """The zmq high water mark for the event publisher. After queueing N events,
+   39:     events will start dropping if the consumer is not keeping up.
+   40:     """
+   41: 
+   42:     max_queue_size: int = 100_000
+   43:     """The maximum number of events to queue while waiting for publishing.
+   44:     """
+   45: 
+   46:     topic: str = ""
+   47:     """The topic to use for the event publisher. Consumers can subscribe to
+   48:     this topic to receive events.
+   49:     """
+   50: 
+   51:     @property
+   52:     def enable_events(self) -> bool:
+   53:         """Whether the events gated by this config are enabled."""
+   54:         return True
+   55: 
+   56:     def __post_init__(self):
+   57:         if self.publisher is None:
+   58:             self.publisher = "zmq" if self.enable_events else "null"
+   59: 
+   60: 
+   61: @config
+   62: class _KVEventsToggle:
+   63:     """The original first positional argument of `KVEventsConfig`."""
+   64: 
+   65:     enable_kv_cache_events: bool = False
+   66:     """If True, enable KV cache events for tracking block storage and removal.
+   67:     Events can be published externally by zmq using the event publisher config.
+   68:     """
+   69: 
+   70: 
+   71: @config
+   72: class KVEventsConfig(PublisherConfig, _KVEventsToggle):
+   73:     """Configuration for KV event publishing."""
+   74: 
+   75:     # Dataclasses collect base fields in reverse MRO, so the toggle stays first.
+   76:     @property
+   77:     def enable_events(self) -> bool:
+   78:         return self.enable_kv_cache_events

@@ -1,0 +1,141 @@
+# Source: torch/distributed/flight_recorder/components/types.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 246-385)
+   246	class EntryState:
+   247	    """
+   248	    Util class to keep track of the state of an entry and standardize the way we
+   249	    log the error info during analysis.
+   250	    """
+   251	
+   252	    def __init__(self, entry: dict[str, Any], expected_ranks: set[int]) -> None:
+   253	        self.pg_name = entry["process_group"][0]
+   254	        self.desc = entry["process_group"][1]
+   255	        self.pg_desc = (
+   256	            f"{self.pg_name}:{self.desc}" if self.desc != "undefined" else self.pg_name
+   257	        )
+   258	        self.profiling_name = entry["profiling_name"]
+   259	        self.collective_seq_id = entry["collective_seq_id"]
+   260	        self.p2p_seq_id = entry["p2p_seq_id"]
+   261	        self.record_id = entry["record_id"]
+   262	        self.input_sizes = entry["input_sizes"]
+   263	        self.output_sizes = entry["output_sizes"]
+   264	        self.collective_state = entry["state"]
+   265	        self.collective_frames = entry.get("frames", [])
+   266	        self.expected_ranks = expected_ranks
+   267	        self.missing_ranks: set[int]
+   268	        self.input_numel: int
+   269	        self.output_numel: int
+   270	        self.errors: set[tuple[int, MatchInfo]]
+   271	
+   272	    def log(
+   273	        self,
+   274	        logger: FlightRecorderLogger,
+   275	        logger_msg: str,
+   276	        frame_formatter: Any,
+   277	        total_numel: tuple[int, int] | None = None,
+   278	        errors: set[tuple[int, MatchInfo]] | None = None,
+   279	        missing_ranks: set[int] | None = None,
+   280	    ) -> None:
+   281	        logger.info(
+   282	            logger_msg,
+   283	            self.collective_seq_id,
+   284	        )
+   285	        logger.info("internal record id: %s", self.record_id)
+   286	        logger.info("group info: %s", self.pg_desc)
+   287	        logger.info("collective: %s", self.profiling_name)
+   288	        if missing_ranks:
+   289	            self.missing_ranks = missing_ranks
+   290	            logger.info("missing ranks: %s", missing_ranks)
+   291	        if total_numel:
+   292	            self.input_numel = total_numel[0]
+   293	            self.output_numel = total_numel[1]
+   294	            logger.info("total input numel: %d", total_numel[0])
+   295	            logger.info("total output numel: %d", total_numel[1])
+   296	        logger.info("input sizes: %s", self.input_sizes)
+   297	        logger.info("output sizes: %s", self.output_sizes)
+   298	        logger.info("world size: %d", len(self.expected_ranks))
+   299	        logger.info("expected ranks: %s", self.expected_ranks)
+   300	        logger.info("collective state: %s", self.collective_state)
+   301	        if errors:
+   302	            self.errors = errors
+   303	            error_msg = ", ".join(
+   304	                f"Culprit rank {error[0]}; {str(error[1])}" for error in errors
+   305	            )
+   306	            logger.info("error msg: %s", error_msg)
+   307	        logger.info(
+   308	            "collective stack trace: \n %s", frame_formatter(self.collective_frames)
+   309	        )
+   310	
+   311	    def to_collective(
+   312	        self,
+   313	        id: int,
+   314	        errors: set[tuple[int, MatchInfo]] | None = None,
+   315	        idx_map: dict[int, int] | None = None,
+   316	        all_entries: dict[int, list[dict[str, Any]]] | None = None,
+   317	    ) -> Collective:
+   318	        if not errors:
+   319	            return Collective(
+   320	                id=id,
+   321	                group_id=self.pg_name,
+   322	                record_id=self.record_id,
+   323	                pg_desc=self.pg_desc,
+   324	                pass_check=True,
+   325	                collective_seq_id=self.collective_seq_id,
+   326	                p2p_seq_id=self.p2p_seq_id,
+   327	                collective_name=self.profiling_name,
+   328	                input_sizes=self.input_sizes,
+   329	                output_sizes=self.output_sizes,
+   330	                expected_ranks=self.expected_ranks,
+   331	                collective_state=self.collective_state,
+   332	                collective_frames=self.collective_frames,
+   333	                missing_ranks=getattr(self, "missing_ranks", None),
+   334	            )
+   335	        else:
+   336	            if idx_map is None:
+   337	                raise AssertionError("idx_map is None")
+   338	            if all_entries is None:
+   339	                raise AssertionError("all_entries is None")
+   340	            mismatch_collectives = {}
+   341	            for rank, error in errors:
+   342	                idx = idx_map[rank]
+   343	                entry = all_entries[rank][idx]
+   344	                desc = entry["process_group"][1]
+   345	                pg_name = entry["process_group"][0]
+   346	                mismatch_collectives[rank] = Collective(
+   347	                    id=id,
+   348	                    group_id=entry["process_group"][0],
+   349	                    record_id=entry["record_id"],
+   350	                    pg_desc=f"{pg_name}:{desc}" if desc != "undefined" else pg_name,
+   351	                    pass_check=False,
+   352	                    collective_seq_id=entry["collective_seq_id"],
+   353	                    p2p_seq_id=entry["p2p_seq_id"],
+   354	                    collective_name=entry["profiling_name"],
+   355	                    input_sizes=entry["input_sizes"],
+   356	                    output_sizes=entry["output_sizes"],
+   357	                    expected_ranks=self.expected_ranks,
+   358	                    collective_state=entry["state"],
+   359	                    collective_frames=entry.get("frames", []),
+   360	                    type_of_mismatch=error,
+   361	                )
+   362	            return Collective(
+   363	                id=id,
+   364	                group_id=self.pg_name,
+   365	                record_id=self.record_id,
+   366	                pg_desc=self.pg_desc,
+   367	                pass_check=False,
+   368	                collective_seq_id=self.collective_seq_id,
+   369	                p2p_seq_id=self.p2p_seq_id,
+   370	                collective_name=self.profiling_name,
+   371	                input_sizes=self.input_sizes,
+   372	                output_sizes=self.output_sizes,
+   373	                expected_ranks=self.expected_ranks,
+   374	                collective_state=self.collective_state,
+   375	                collective_frames=self.collective_frames,
+   376	                input_numel=self.input_numel if hasattr(self, "input_numel") else None,
+   377	                output_numel=self.output_numel
+   378	                if hasattr(self, "output_numel")
+   379	                else None,
+   380	                missing_ranks=self.missing_ranks
+   381	                if hasattr(self, "missing_ranks")
+   382	                else None,
+   383	                mismatch_collectives=mismatch_collectives,
+   384	            )
+   385	

@@ -1,0 +1,133 @@
+#define RAS_DIAG_XID_HOST_NAME_BYTES 64
+
+#define RAS_DIAG_XID_DOC "https://docs.nvidia.com/deploy/xid-errors/analyzing-xid-catalog.html"
+#define RAS_DIAG_XID_ARCHIVE_DOC "https://docs.nvidia.com/deploy/xid-errors/archive/index.html"
+#define RAS_DIAG_SXID_DOC "https://docs.nvidia.com/hgx-platforms/fabric-manager-user-guide/index.html"
+
+typedef enum {
+  RAS_DIAG_EVENT_XID = 1,
+  RAS_DIAG_EVENT_SXID = 2,
+} rasDiagnosticsEventType;
+
+typedef enum {
+  RAS_DIAG_SXID_CLASS_UNKNOWN = 0,
+  RAS_DIAG_SXID_CLASS_NON_FATAL = 1,
+  RAS_DIAG_SXID_CLASS_FATAL = 2,
+} rasDiagnosticsSxidClass;
+
+typedef enum {
+  RAS_DIAG_XID_GUIDANCE_NO_USER_ACTION = 0,
+  RAS_DIAG_XID_GUIDANCE_RESTART_APPLICATION = 1,
+  RAS_DIAG_XID_GUIDANCE_RESET_GPU = 2,
+  RAS_DIAG_XID_GUIDANCE_CHECK_DOCUMENTATION = 3, // All other Xids; no specific guidance.
+  RAS_DIAG_XID_GUIDANCE_PRE_AMPERE = 4,
+} rasDiagnosticsXidGuidance;
+
+struct rasDiagnosticsXidEvent {
+  uint32_t code;
+  uint16_t count;
+  int16_t link; // -1 for Xids.
+  int64_t bdf;
+  uint8_t type;
+  uint8_t sxidClass;
+  bool bdfValid;
+  bool countSaturated;
+};
+
+struct rasDiagnosticsXidScan {
+  struct rasDiagnosticsXidEvent events[RAS_DIAG_XID_MAX_EVENTS];
+  uint8_t nStored;
+  bool scanned;
+static rasDiagnosticsXidGuidance rasDiagnosticsXidClassify(uint32_t code) {
+  static const uint16_t noUserAction[] = {63, 106, 107};
+  static const uint16_t restartApplication[] = {8,   11,  13,  25,  31,  32,  39,  40,  41,  60,  68,  69,
+                                                70,  71,  72,  75,  76,  77,  80,  82,  83,  84,  85,  86,
+                                                88,  89,  94,  96,  97,  98,  99,  100, 101, 102, 103, 104,
+                                                105, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 139};
+  static const uint16_t resetGpu[] = {46, 62, 64, 95, 109, 110, 119, 120, 136, 140, 143, 155, 156, 158};
+
+  if (rasDiagnosticsXidCodeInSet(code, noUserAction)) return RAS_DIAG_XID_GUIDANCE_NO_USER_ACTION;
+  if (rasDiagnosticsXidCodeInSet(code, restartApplication)) return RAS_DIAG_XID_GUIDANCE_RESTART_APPLICATION;
+  if (rasDiagnosticsXidCodeInSet(code, resetGpu)) return RAS_DIAG_XID_GUIDANCE_RESET_GPU;
+  return RAS_DIAG_XID_GUIDANCE_CHECK_DOCUMENTATION;
+}
+
+static rasDiagnosticsXidGuidance rasDiagnosticsSxidClassify(const struct rasDiagnosticsXidEvent* event) {
+  static const uint16_t noUserAction[] = {11012, 11021, 11022, 11023, 12021, 12023, 15008, 15011, 19049, 19055,
+                                          19057, 19059, 19062, 19065, 19068, 19071, 22013, 24001, 24002, 24003};
+
+  if (event->sxidClass != RAS_DIAG_SXID_CLASS_NON_FATAL) return RAS_DIAG_XID_GUIDANCE_CHECK_DOCUMENTATION;
+  return rasDiagnosticsXidCodeInSet(event->code, noUserAction) ? RAS_DIAG_XID_GUIDANCE_NO_USER_ACTION :
+                                                                 RAS_DIAG_XID_GUIDANCE_CHECK_DOCUMENTATION;
+}
+
+ncclResult_t rasDiagnosticsXidCollectLocal(const struct rasDiagnosticsContext* ctx,
+                                           struct rasDiagnosticsLocalData* data) {
+  struct rasDiagnosticsXidScan scan;
+  struct rasDiagnosticsXidWindow window;
+  ncclUniquePtr<char> records;
+  const size_t recordStride = sizeof(struct rasDiagnosticsXidData);
+  char hostName[RAS_DIAG_XID_HOST_NAME_BYTES];
+  uint64_t hostHash;
+  int nRecords;
+  bool participates = false;
+  bool preAmpere = false;
+
+  if (data == nullptr || ctx == nullptr) {
+    WARN("RAS diagnostics Xid/SXid collection received invalid arguments");
+    return ncclInternalError;
+  }
+  memset(data, 0, sizeof(*data));
+
+  // A communicator filter controls participation only. Xid/SXid events are reported per host.
+  {
+    std::lock_guard<std::mutex> lock(ncclCommsMutex);
+    for (int i = 0; i < nNcclComms; i++) {
+      struct ncclComm* comm = ncclComms[i];
+      if (comm == nullptr || !COMPILER_ATOMIC_LOAD(&comm->peerInfoValid, std::memory_order_acquire)) continue;
+      if (rasDiagnosticsCommMatchesContext(ctx, comm)) {
+        participates = true;
+        preAmpere |= comm->compCap < 80;
+      }
+    }
+  }
+  if (!participates) return ncclSuccess;
+
+  if (!rasDiagnosticsXidCaptureWindow(&window)) {
+    WARN("RAS diagnostics could not capture the Xid/SXid scan interval: %s", strerror(errno));
+    return ncclSystemError;
+  }
+  rasDiagnosticsXidScanLocal(&window, &scan);
+
+  nRecords = 1 + scan.nStored;
+  NCCLCHECK(ncclCalloc(records, (size_t)nRecords * recordStride));
+
+  hostHash = getHostHash();
+  (void)getHostName(hostName, sizeof(hostName), '\0');
+  struct rasDiagnosticsXidData* scanData = (struct rasDiagnosticsXidData*)records.get();
+  scanData->kind = RAS_DIAG_XID_RECORD_SCAN_STATUS;
+  scanData->scan.hostHash = hostHash;
+  snprintf(scanData->scan.hostName, sizeof(scanData->scan.hostName), "%s", hostName);
+  scanData->scan.scanned = scan.scanned;
+  scanData->scan.truncated = scan.truncated;
+  scanData->scan.preAmpere = preAmpere;
+  for (int eventIdx = 0; eventIdx < scan.nStored; eventIdx++) {
+    struct rasDiagnosticsXidData* eventData =
+      (struct rasDiagnosticsXidData*)(records.get() + (size_t)(eventIdx + 1) * recordStride);
+    eventData->kind = RAS_DIAG_XID_RECORD_EVENT;
+    eventData->event.value = scan.events[eventIdx];
+    eventData->event.hostHash = hostHash;
+  }
+
+  data->records = records.release();
+  data->recordsBytes = (int)((size_t)nRecords * recordStride);
+  data->recordStride = (int)recordStride;
+  data->nRecords = nRecords;
+  // Advance the cursor only after the records have been built successfully. Events generated during this scan are
+  // newer than the window end and remain part of the next interval.
+  rasDiagnosticsXidCursor.monotonicUsec = window.monotonicEndUsec;
+  rasDiagnosticsXidCursor.realtimeSec = window.realtimeEndSec;
+  return ncclSuccess;
+}
+
+static bool rasDiagnosticsXidEventValid(const struct rasDiagnosticsXidEvent* event) {

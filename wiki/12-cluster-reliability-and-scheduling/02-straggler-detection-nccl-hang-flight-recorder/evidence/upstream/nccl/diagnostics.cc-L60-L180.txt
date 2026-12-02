@@ -1,0 +1,122 @@
+# Source: src/ras/diagnostics.cc @ 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 (lines 60-180)
+    60	
+    61	// Dispatcher table for diagnostics checks. Each entry binds the stable request id
+    62	// to the local collection and summary callbacks for that check.
+    63	static const struct rasDiagnosticsCheck rasDiagnosticsChecks[RAS_DIAG_CHECK_COUNT] = {
+    64	  {RAS_DIAG_CHECK_GPU_MODEL, rasDiagnosticsGpuModelCollectLocal, rasDiagnosticsGpuModelSummarize},
+    65	  {RAS_DIAG_CHECK_CUDA_DRIVER_VERSION, rasDiagnosticsCudaDriverVersionCollectLocal,
+    66	   rasDiagnosticsCudaDriverVersionSummarize},
+    67	  {RAS_DIAG_CHECK_ECC, rasDiagnosticsEccCollectLocal, rasDiagnosticsEccSummarize},
+    68	  {RAS_DIAG_CHECK_NVLINK, rasDiagnosticsNvLinkCollectLocal, rasDiagnosticsNvLinkSummarize},
+    69	  {RAS_DIAG_CHECK_NCCL_ENV, rasDiagnosticsNcclEnvCollectLocal, rasDiagnosticsNcclEnvSummarize},
+    70	  {RAS_DIAG_CHECK_RDMA_TOPO, rasDiagnosticsRdmaTopoCollectLocal, rasDiagnosticsRdmaTopoSummarize},
+    71	  {RAS_DIAG_CHECK_IOMMU_MODE, rasDiagnosticsIommuCollectLocal, rasDiagnosticsIommuSummarize},
+    72	  {RAS_DIAG_CHECK_ATS, rasDiagnosticsAtsCollectLocal, rasDiagnosticsAtsSummarize},
+    73	  {RAS_DIAG_CHECK_XID_SXID, rasDiagnosticsXidCollectLocal, rasDiagnosticsXidSummarize},
+    74	  {RAS_DIAG_CHECK_NVIDIA_DRIVER_VERSION, rasDiagnosticsNvidiaDriverVersionCollectLocal,
+    75	   rasDiagnosticsNvidiaDriverVersionSummarize},
+    76	  {RAS_DIAG_CHECK_PATHS, rasDiagnosticsPathsCollectLocal, rasDiagnosticsPathsSummarize},
+    77	  {RAS_DIAG_CHECK_NET_DEVICE, rasDiagnosticsNetDeviceCollectLocal, rasDiagnosticsNetDeviceSummarize},
+    78	};
+    79	
+    80	static ncclResult_t rasDiagnosticsSummarizePeerPayloads(
+    81	  const struct rasDiagnosticsContext* ctx, const struct rasDiagnosticsReporter* reporter, const char* data, int nData);
+    82	
+    83	ncclResult_t rasDiagnosticsContextInit(struct rasDiagnosticsContext* ctx, const struct ncclComm* comm) {
+    84	  if (ctx == nullptr) {
+    85	    WARN("RAS diagnostics context init received null context");
+    86	    return ncclInternalError;
+    87	  }
+    88	
+    89	  memset(ctx, 0, sizeof(*ctx));
+    90	
+    91	  if (comm == nullptr) return ncclSuccess;
+    92	  if (!COMPILER_ATOMIC_LOAD(&comm->peerInfoValid, std::memory_order_acquire)) {
+    93	    WARN("RAS diagnostics requested before communicator peerInfo is available");
+    94	    return ncclInternalError;
+    95	  }
+    96	
+    97	  ctx->hasCommFilter = true;
+    98	  ctx->commFilter.commHash = comm->commHash;
+    99	  ctx->commFilter.hostHash = comm->peerInfo[0].hostHash;
+   100	  ctx->commFilter.pidHash = comm->peerInfo[0].pidHash;
+   101	  ctx->commNRanks = comm->nRanks;
+   102	  return ncclSuccess;
+   103	}
+   104	
+   105	static ncclResult_t rasDiagnosticsGetCheck(rasDiagnosticsCheckId checkId, const struct rasDiagnosticsCheck** check) {
+   106	  int id = (int)checkId;
+   107	
+   108	  if (check == nullptr) {
+   109	    WARN("RAS diagnostics check lookup received null output pointer");
+   110	    return ncclInternalError;
+   111	  }
+   112	  if (id < 0 || id >= RAS_DIAG_CHECK_COUNT) {
+   113	    WARN("RAS diagnostics check id %d is out of range", id);
+   114	    return ncclInternalError;
+   115	  }
+   116	
+   117	  *check = &rasDiagnosticsChecks[id];
+   118	  if ((*check)->id != checkId) {
+   119	    WARN("RAS diagnostics check id %d does not match dispatch table entry %d", id, (int)(*check)->id);
+   120	    return ncclInternalError;
+   121	  }
+   122	
+   123	  if ((*check)->collectLocal == nullptr || (*check)->summarize == nullptr) {
+   124	    WARN("RAS diagnostics check id %d has incomplete dispatch table entry", id);
+   125	    return ncclInternalError;
+   126	  }
+   127	
+   128	  return ncclSuccess;
+   129	}
+   130	
+   131	static ncclResult_t rasDiagnosticsSummarizeCheck(rasDiagnosticsCheckId checkId, const struct rasDiagnosticsContext* ctx,
+   132	                                                 const struct rasDiagnosticsReporter* reporter, const char* data,
+   133	                                                 int nData) {
+   134	  const struct rasDiagnosticsCheck* check = nullptr;
+   135	
+   136	  NCCLCHECK(rasDiagnosticsGetCheck(checkId, &check));
+   137	  NCCLCHECK(check->summarize(ctx, reporter, data, nData));
+   138	  return ncclSuccess;
+   139	}
+   140	
+   141	static ncclResult_t rasDiagnosticsAppendData(char** data, int* nData, const void* extra, int nExtra) {
+   142	  if (data == nullptr || nData == nullptr || *nData < 0 || nExtra < 0 || *nData > INT_MAX - nExtra) {
+   143	    WARN("RAS diagnostics payload size is invalid");
+   144	    return ncclInternalError;
+   145	  }
+   146	  if (nExtra == 0) return ncclSuccess;
+   147	  if (extra == nullptr) {
+   148	    WARN("RAS diagnostics payload append received null data");
+   149	    return ncclInternalError;
+   150	  }
+   151	
+   152	  NCCLCHECK(ncclRealloc(data, *nData, *nData + nExtra));
+   153	  memcpy(*data + *nData, extra, nExtra);
+   154	  *nData += nExtra;
+   155	  return ncclSuccess;
+   156	}
+   157	
+   158	static ncclResult_t rasDiagnosticsValidateLocalData(rasDiagnosticsCheckId checkId,
+   159	                                                    const struct rasDiagnosticsLocalData* data) {
+   160	  int id = (int)checkId;
+   161	
+   162	  if (data == nullptr) {
+   163	    WARN("RAS diagnostics check id %d produced null local payload metadata", id);
+   164	    return ncclInternalError;
+   165	  }
+   166	  if (data->recordsBytes < 0 || data->recordStride < 0 || data->nRecords < 0) {
+   167	    WARN("RAS diagnostics check id %d produced invalid local payload metadata", id);
+   168	    return ncclInternalError;
+   169	  }
+   170	  if (data->nRecords == 0) {
+   171	    if (data->records != nullptr || data->recordsBytes != 0) {
+   172	      WARN("RAS diagnostics check id %d produced records for an empty local payload", id);
+   173	      return ncclInternalError;
+   174	    }
+   175	    return ncclSuccess;
+   176	  }
+   177	  if (data->records == nullptr || data->recordStride == 0 || data->nRecords > INT_MAX / data->recordStride ||
+   178	      data->recordsBytes != data->nRecords * data->recordStride) {
+   179	    WARN("RAS diagnostics check id %d produced malformed local payload", id);
+   180	    return ncclInternalError;

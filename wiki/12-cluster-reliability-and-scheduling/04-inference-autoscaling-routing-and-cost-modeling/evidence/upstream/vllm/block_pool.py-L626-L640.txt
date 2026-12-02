@@ -1,0 +1,19 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/core/block_pool.py (L626-L640)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/block_pool.py#L626-L640
+
+  626:     def _emit_block_removed_events(
+  627:         self,
+  628:         block_hashes: list[BlockHashWithGroupId],
+  629:     ) -> None:
+  630:         if not self.enable_kv_cache_events:
+  631:             return
+  632:         for block_hash in block_hashes:
+  633:             self.kv_event_queue.append(
+  634:                 BlockRemoved(
+  635:                     block_hashes=[maybe_convert_block_hash(get_block_hash(block_hash))],
+  636:                     medium=self.medium,
+  637:                     group_idx=get_group_id(block_hash),
+  638:                 )
+  639:             )
+  640: 

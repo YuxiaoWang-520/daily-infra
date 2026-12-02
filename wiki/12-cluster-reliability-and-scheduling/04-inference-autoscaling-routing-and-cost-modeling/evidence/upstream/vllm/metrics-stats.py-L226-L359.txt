@@ -1,0 +1,138 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/metrics/stats.py (L226-L359)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/metrics/stats.py#L226-L359
+
+  226: @dataclass(slots=True)
+  227: class SchedulerStats:
+  228:     """Stats associated with the scheduler."""
+  229: 
+  230:     num_running_reqs: int = 0
+  231: 
+  232:     num_waiting_reqs: int = 0  # waiting requests not deferred
+  233:     # waiting requests deferred by transient constraints or a blocked status
+  234:     num_skipped_waiting_reqs: int = 0
+  235:     # requests preempted since the previous stats, counted at preemption time
+  236:     num_preempted_reqs: int = 0
+  237: 
+  238:     num_kv_fetch_reqs_by_stage: dict[str, int] = field(default_factory=dict)
+  239: 
+  240:     # These are used for internal DP load-balancing.
+  241:     step_counter: int = 0
+  242:     current_wave: int = 0
+  243: 
+  244:     kv_cache_usage: float = 0.0
+  245:     # Iterations to report: timed on the GPU by the output worker, or untimed
+  246:     # from EngineCore.
+  247:     iteration_records: list[SchedulerIterationDetails] = field(default_factory=list)
+  248:     # The waiting requests when these stats were made, which is later than the
+  249:     # iterations in iteration_records ran. Only with
+  250:     # --enable-logging-iteration-details.
+  251:     queued_workload: QueuedWorkload | None = None
+  252: 
+  253:     prefix_cache_stats: PrefixCacheStats = field(default_factory=PrefixCacheStats)
+  254:     connector_prefix_cache_stats: PrefixCacheStats | None = None
+  255: 
+  256:     kv_cache_eviction_events: list[KVCacheEvictionEvent] = field(default_factory=list)
+  257: 
+  258:     spec_decoding_stats: SpecDecodingStats | None = None
+  259:     kv_connector_stats: dict[str, Any] | None = None
+  260:     ec_connector_stats: dict[str, Any] | None = None
+  261: 
+  262:     waiting_lora_adapters: dict[str, int] = field(default_factory=dict)
+  263:     running_lora_adapters: dict[str, int] = field(default_factory=dict)
+  264: 
+  265:     cudagraph_stats: CUDAGraphStat | None = None
+  266: 
+  267:     perf_stats: PerfStats | None = None
+  268: 
+  269: 
+  270: @dataclass(slots=True)
+  271: class RequestStateStats:
+  272:     """Stats that need to be tracked across delta updates."""
+  273: 
+  274:     num_generation_tokens: int = 0
+  275:     num_preemptions: int = 0
+  276: 
+  277:     # This is an engine frontend timestamp (wall-clock)
+  278:     arrival_time: float = 0.0
+  279: 
+  280:     # These are engine core timestamps (monotonic)
+  281:     queued_ts: float = 0.0
+  282:     scheduled_ts: float = 0.0
+  283:     first_token_ts: float = 0.0
+  284:     last_token_ts: float = 0.0
+  285: 
+  286:     # first token latency
+  287:     first_token_latency: float = 0.0
+  288: 
+  289:     # Track if this request is corrupted (NaNs in logits)
+  290:     is_corrupted: bool = False
+  291: 
+  292:     # Track if this request was sampled with the engine watermark
+  293:     is_watermarked: bool = False
+  294: 
+  295:     # Track if this request asked for the watermark but could not use it
+  296:     is_watermark_skipped: bool = False
+  297: 
+  298: 
+  299: @dataclass(slots=True)
+  300: class FinishedRequestStats:
+  301:     """Stats associated with a finished request."""
+  302: 
+  303:     finish_reason: "FinishReason"
+  304:     request_id: str | None = None
+  305:     e2e_latency: float = 0.0
+  306:     num_prompt_tokens: int = 0
+  307:     num_preemptions: int = 0
+  308:     num_generation_tokens: int = 0
+  309:     max_tokens_param: int | None = None
+  310:     queued_time: float = 0.0
+  311:     prefill_time: float = 0.0
+  312:     inference_time: float = 0.0
+  313:     decode_time: float = 0.0
+  314:     mean_time_per_output_token: float = 0.0
+  315:     is_corrupted: bool = False
+  316:     num_cached_tokens: int = 0
+  317: 
+  318: 
+  319: @dataclass(slots=True)
+  320: class PrefillStats:
+  321:     """Breakdown of a scheduled prefill computation.
+  322: 
+  323:     Fields:
+  324:         num_prompt_tokens: Total number of tokens to be prefilled.
+  325:         num_computed_tokens: Tokens to be prefilled locally (actual compute work).
+  326:         num_cached_tokens: Tokens to be prefilled without actual compute work.
+  327:         num_local_cached_tokens: Tokens to be prefilled from local prefix cache.
+  328:         num_external_cached_tokens: Tokens to be prefilled from external KV transfer.
+  329:         num_cache_creation_tokens: Tokens computed and written to the prefix cache.
+  330:     """
+  331: 
+  332:     num_prompt_tokens: int = 0
+  333:     num_computed_tokens: int = 0
+  334:     num_cached_tokens: int = 0
+  335:     num_local_cached_tokens: int = 0
+  336:     num_external_cached_tokens: int = 0
+  337:     num_cache_creation_tokens: int = 0
+  338: 
+  339:     def set(
+  340:         self,
+  341:         num_prompt_tokens: int,
+  342:         num_local_cached_tokens: int,
+  343:         num_external_cached_tokens: int,
+  344:     ):
+  345:         num_cached_tokens = num_local_cached_tokens + num_external_cached_tokens
+  346:         assert num_cached_tokens <= num_prompt_tokens
+  347: 
+  348:         self.num_prompt_tokens = num_prompt_tokens
+  349:         self.num_computed_tokens = num_prompt_tokens - num_cached_tokens
+  350:         self.num_cached_tokens = num_cached_tokens
+  351:         self.num_local_cached_tokens = num_local_cached_tokens
+  352:         self.num_external_cached_tokens = num_external_cached_tokens
+  353: 
+  354:     def finalize(self, num_cached_tokens: int) -> None:
+  355:         assert num_cached_tokens >= 0
+  356:         self.num_cache_creation_tokens = max(
+  357:             0, min(num_cached_tokens, self.num_prompt_tokens) - self.num_cached_tokens
+  358:         )
+  359: 

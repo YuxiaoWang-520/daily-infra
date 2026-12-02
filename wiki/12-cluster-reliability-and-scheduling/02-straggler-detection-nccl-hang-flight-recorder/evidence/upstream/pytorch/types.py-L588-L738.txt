@@ -1,0 +1,152 @@
+# Source: torch/distributed/flight_recorder/components/types.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 588-738)
+   588	    def match(self, other: "Op") -> MatchInfo:
+   589	        # TODO: I think this can validly not match,
+   590	        # e.g. if one PG was used for p2p ops between only some of the peers?
+   591	        # if self.seq_id != other.seq_id:
+   592	        # return False
+   593	
+   594	        # A recv_any_source names no peer (self._src is None), so its src
+   595	        # matches whatever the send side says.
+   596	        src_matches = self._src is None or other._src is None or self._src == other._src
+   597	        if self.type == "send":
+   598	            # TODO: We need more states for p2p ops.
+   599	            return (
+   600	                MatchInfo(MatchState.FULLY_MATCHED)
+   601	                if (
+   602	                    other.type == "recv"
+   603	                    and src_matches
+   604	                    and self.dst == other.dst
+   605	                    and self.input_sizes == other.output_sizes
+   606	                )
+   607	                else MatchInfo(MatchState.SIZE_OR_SYNTAX_MISMATCH)
+   608	            )
+   609	        elif self.type == "recv":
+   610	            return (
+   611	                MatchInfo(MatchState.FULLY_MATCHED)
+   612	                if (
+   613	                    other.type == "send"
+   614	                    and src_matches
+   615	                    and self.dst == other.dst
+   616	                    and self.output_sizes == other.input_sizes
+   617	                )
+   618	                else MatchInfo(MatchState.SIZE_OR_SYNTAX_MISMATCH)
+   619	            )
+   620	        elif self.type in COLLECTIVES:
+   621	            if self.type != other.type:
+   622	                return MatchInfo(
+   623	                    MatchState.COLLECTIVE_TYPE_MISMATCH,
+   624	                    f"Expected collective type: '{self.type}' does not match found collective type: '{other.type}'",
+   625	                )
+   626	            if (
+   627	                self.type not in _UNEVEN_COLLECTIVES | {"scatter"}
+   628	                and self.input_sizes != other.input_sizes
+   629	            ):
+   630	                return MatchInfo(
+   631	                    MatchState.SIZE_OR_SYNTAX_MISMATCH,
+   632	                    f"Expected input sizes: '{self.input_sizes}' does not match found input sizes: "
+   633	                    f"'{other.input_sizes}'",
+   634	                )
+   635	            if (
+   636	                self.type not in _UNEVEN_COLLECTIVES | {"gather"}
+   637	                and self.output_sizes != other.output_sizes
+   638	            ):
+   639	                return MatchInfo(
+   640	                    MatchState.SIZE_OR_SYNTAX_MISMATCH,
+   641	                    f"Expected output sizes: '{self.output_sizes}' does not match found output sizes: "
+   642	                    f"'{other.output_sizes}'",
+   643	                )
+   644	            if (
+   645	                self.type in ["all_reduce", "allreduce_coalesced"]
+   646	                and self.input_sizes != other.output_sizes
+   647	            ):
+   648	                return MatchInfo(
+   649	                    MatchState.SIZE_OR_SYNTAX_MISMATCH,
+   650	                    f"Expected input sizes: '{self.input_sizes}' does not match found output sizes: '{other.output_sizes}'",
+   651	                )
+   652	            # "_all_gather_base", not "all_gather_base": no producer has ever
+   653	            # written the latter, and it is not in COLLECTIVES either, so Op()
+   654	            # would have rejected the entry before reaching here. The typo made
+   655	            # this branch dead for every backend.
+   656	            if self.type in [
+   657	                "all_gather",
+   658	                "_all_gather_base",
+   659	                "all_gather_into_tensor_coalesced",
+   660	            ] and not self._gathered_numel_matches(
+   661	                other.output_sizes, self.input_sizes
+   662	            ):
+   663	                return MatchInfo(
+   664	                    MatchState.SIZE_OR_SYNTAX_MISMATCH,
+   665	                    f"Found input numel '{math.prod(other.input_sizes[0])} * pg size {self.pg_size}' "
+   666	                    f"does not match output numel '{math.prod(other.output_sizes[0])}'",
+   667	                )
+   668	            if self.type in [
+   669	                "reduce_scatter",
+   670	                "_reduce_scatter_base",
+   671	                "reduce_scatter_tensor_coalesced",
+   672	            ] and not self._gathered_numel_matches(
+   673	                other.input_sizes, self.output_sizes
+   674	            ):
+   675	                return MatchInfo(
+   676	                    MatchState.SIZE_OR_SYNTAX_MISMATCH,
+   677	                    f"Found input numel '{math.prod(other.input_sizes[0])}' does not match output numel "
+   678	                    f"'{math.prod(other.output_sizes[0])} * pg size {self.pg_size}'",
+   679	                )
+   680	            if self.dtype_mismatch(other):
+   681	                return MatchInfo(
+   682	                    MatchState.COLLECTIVE_DTYPE_MISMATCH,
+   683	                    f"Expected dtypes: '{set(self.input_dtypes)}' does not "
+   684	                    f"match found dtype: '{set(self.output_dtypes)}/"
+   685	                    f"{set(other.input_dtypes)}/{set(other.output_dtypes)}'",
+   686	                )
+   687	            if self.state != other.state:
+   688	                # MatchState()
+   689	                return MatchInfo(
+   690	                    MatchState.COLLECTIVE_STATE_MISMATCH,
+   691	                    f"Expected state: '{self.state}' does not match found state: '{other.state}'",
+   692	                )
+   693	            if self.type in _UNEVEN_COLLECTIVES:
+   694	                return MatchInfo(MatchState.UNDECIDED)
+   695	        elif self.type in [
+   696	            "coalesced",
+   697	            "ALLGATHER_coalesced",
+   698	            "REDUCE_SCATTER_coalesced",
+   699	        ]:
+   700	            return (
+   701	                MatchInfo(MatchState.FULLY_MATCHED)
+   702	                if (other.type == self.type)
+   703	                else MatchInfo(MatchState.SIZE_OR_SYNTAX_MISMATCH)
+   704	            )
+   705	        return MatchInfo(MatchState.FULLY_MATCHED)
+   706	
+   707	
+   708	class MatchStateRecord:
+   709	    def __init__(
+   710	        self,
+   711	        expected_ranks: set[int],
+   712	        other_ranks: list[int],
+   713	        entry_state: EntryState,
+   714	        candidate_ranks: set[int],
+   715	        candidate_idx: dict[int, int],
+   716	        found_ranks: set[int],
+   717	        found_idx: dict[int, int],
+   718	        errors: set[tuple[int, MatchInfo]],
+   719	    ) -> None:
+   720	        self.expected_ranks = expected_ranks
+   721	        self.other_ranks = other_ranks
+   722	        self.entry_state = entry_state
+   723	        self.candidate_ranks = candidate_ranks
+   724	        self.candidate_idx = candidate_idx
+   725	        self.found_ranks = found_ranks
+   726	        self.found_idx = found_idx
+   727	        self.errors = errors
+   728	        self.has_undecided_case = False
+   729	
+   730	    def reset_for_coalesced(
+   731	        self, entry_state: EntryState, candidate_ranks: set[int]
+   732	    ) -> None:
+   733	        self.entry_state = entry_state
+   734	        self.candidate_ranks = candidate_ranks
+   735	        self.candidate_idx = {}
+   736	        self.found_ranks = set()
+   737	        self.found_idx = {}
+   738	        self.errors = set()

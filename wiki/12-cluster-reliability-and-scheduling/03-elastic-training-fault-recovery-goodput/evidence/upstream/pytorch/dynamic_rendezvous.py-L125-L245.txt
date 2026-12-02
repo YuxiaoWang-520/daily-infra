@@ -1,0 +1,124 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/rendezvous/dynamic_rendezvous.py#L125-L245
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/rendezvous/dynamic_rendezvous.py (lines 125-245)
+
+   125	class RendezvousTimeout:
+   126	    """Hold the timeout configuration of a rendezvous.
+   127	
+   128	    Args:
+   129	        join:
+   130	            The time within which the rendezvous is expected to complete.
+   131	        last_call:
+   132	            An additional wait amount before completing the rendezvous once the
+   133	            rendezvous has the minimum number of required participants.
+   134	        close:
+   135	            The time within which the rendezvous is expected to close after a
+   136	            call to :py:meth:`RendezvousHandler.set_closed` or
+   137	            :py:meth:`RendezvousHandler.shutdown`.
+   138	        heartbeat:
+   139	            The time within which a keep-alive heartbeat is expected to
+   140	            complete.
+   141	    """
+   142	
+   143	    _ZERO = timedelta(0)
+   144	
+   145	    _DEFAULT_TIMEOUTS = {
+   146	        "join": timedelta(seconds=600),
+   147	        "last_call": timedelta(seconds=30),
+   148	        "close": timedelta(seconds=30),
+   149	        "heartbeat": timedelta(seconds=5),
+   150	    }
+   151	
+   152	    _join: timedelta
+   153	    _last_call: timedelta
+   154	    _close: timedelta
+   155	    _heartbeat: timedelta
+   156	
+   157	    def __init__(
+   158	        self,
+   159	        join: timedelta | None = None,
+   160	        last_call: timedelta | None = None,
+   161	        close: timedelta | None = None,
+   162	        heartbeat: timedelta | None = None,
+   163	    ) -> None:
+   164	        self._set_timeouts(
+   165	            join=join, last_call=last_call, close=close, heartbeat=heartbeat
+   166	        )
+   167	
+   168	    @property
+   169	    def join(self) -> timedelta:
+   170	        """Get the join timeout."""
+   171	        return self._join
+   172	
+   173	    @property
+   174	    def last_call(self) -> timedelta:
+   175	        """Get the last call timeout."""
+   176	        return self._last_call
+   177	
+   178	    @property
+   179	    def close(self) -> timedelta:
+   180	        """Get the close timeout."""
+   181	        return self._close
+   182	
+   183	    @property
+   184	    def heartbeat(self) -> timedelta:
+   185	        """Get the keep-alive heartbeat timeout."""
+   186	        return self._heartbeat
+   187	
+   188	    def _set_timeouts(self, **timeouts: timedelta | None):
+   189	        for name, timeout in timeouts.items():
+   190	            if timeout is None:
+   191	                timeout = self._DEFAULT_TIMEOUTS[name]
+   192	            if timeout <= self._ZERO:
+   193	                raise ValueError(f"The {name} timeout ({timeout}) must be positive.")
+   194	            setattr(self, "_" + name, timeout)
+   195	
+   196	
+   197	@dataclass(repr=False, eq=False, frozen=True)
+   198	class RendezvousSettings:
+   199	    """Hold the settings of the rendezvous.
+   200	
+   201	    Attributes:
+   202	        run_id:
+   203	            The run id of the rendezvous.
+   204	        min_nodes:
+   205	            The minimum number of nodes to admit to the rendezvous.
+   206	        max_nodes:
+   207	            The maximum number of nodes to admit to the rendezvous.
+   208	        timeout:
+   209	            The timeout configuration of the rendezvous.
+   210	        keep_alive_interval:
+   211	            The amount of time a node waits before sending a heartbeat to keep
+   212	            it alive in the rendezvous.
+   213	        keep_alive_max_attempt:
+   214	            The maximum number of failed heartbeat attempts after which a node
+   215	            is considered dead.
+   216	        cas_backoff_max_seconds:
+   217	            The maximum random delay in seconds after a failed state write.
+   218	    """
+   219	
+   220	    run_id: str
+   221	    min_nodes: int
+   222	    max_nodes: int
+   223	    timeout: RendezvousTimeout
+   224	    keep_alive_interval: timedelta
+   225	    keep_alive_max_attempt: int
+   226	    cas_backoff_max_seconds: float = 0.0
+   227	
+   228	
+   229	@dataclass(eq=True, order=True, frozen=True)
+   230	class _NodeDesc:
+   231	    """Describe a node in the rendezvous.
+   232	
+   233	    Attributes:
+   234	        addr:
+   235	            The FQDN of the node or user specified local node address.
+   236	        pid:
+   237	            The id of the process in which the rendezvous handler runs.
+   238	        local_id:
+   239	            A process-wide unique id.
+   240	    """
+   241	
+   242	    addr: str
+   243	    pid: int
+   244	    local_id: int
+   245	

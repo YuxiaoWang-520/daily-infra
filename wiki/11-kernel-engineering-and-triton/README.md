@@ -8,7 +8,7 @@ planned_sections: 0
 
 # 第 11 章：自定义 Kernel、Triton 与底层性能调优
 
-> 上一章：[第 10 章：后训练与强化学习系统（RLHF／GRPO Infra）](../10-post-training-and-rl-infra/README.md) ｜ [返回全书总目录](../index.md)
+> 上一章：[第 10 章：后训练与强化学习系统（RLHF／GRPO Infra）](../10-post-training-and-rl-infra/README.md) ｜ [返回全书总目录](../index.md) ｜ 下一章：[第 12 章：大规模集群调度、故障自愈与可靠性](../12-cluster-reliability-and-scheduling/README.md)
 
 ## 本章核心问题
 
@@ -52,4 +52,4 @@ flowchart LR
 ## 跨章衔接
 
 - **上承**：将 [第 2 章](../02-gpu-and-kernels/README.md) 的 Roofline／分块／FlashAttention 原理、[第 3 章](../03-compiler-runtime-and-memory/README.md) 的 `torch.compile` 后端机制，以及 [第 8 章 `08.05` 量化 GEMM 算子](../08-quantization/05-quantized-gemm-kernels-and-layout/README.md) 延伸到可落地的 Triton 自定义 Kernel 开发与剖析。
-- **下启**：算子验证中的静默精度回退与确定性边界将在后续第 12 章（集群筛卡与静默计算错误 SDC、慢卡与集群可靠性调度，见 [选题路线](../../ROADMAP.md)）中扩展到万卡集群尺度。
+- **下启**：算子验证中的静默精度回退与确定性边界将在 [第 12 章：大规模集群调度、故障自愈与可靠性](../12-cluster-reliability-and-scheduling/README.md)（特别是 `12.01` 集群筛卡与静默计算错误 SDC）中扩展到万卡集群尺度。

@@ -1,0 +1,175 @@
+# Source: torch/csrc/distributed/c10d/FlightRecorderDetail.hpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 73-246)
+    73	template <typename EventType>
+    74	typename FlightRecorder<EventType>::TraceIdentifier FlightRecorder<EventType>::
+    75	    recordWithResetEnabled(
+    76	        size_t pg_id,
+    77	        const std::tuple<std::string, std::string>& pg_name,
+    78	        size_t collective_seq_id,
+    79	        size_t p2p_seq_id,
+    80	        size_t op_id,
+    81	        std::string profiling_name,
+    82	        const std::vector<at::Tensor>& inputs,
+    83	        const std::vector<at::Tensor>& outputs,
+    84	        EventType* start,
+    85	        EventType* end,
+    86	        std::chrono::milliseconds timeout_ms,
+    87	        std::shared_ptr<ProcessGroupStatus> pg_status,
+    88	        bool isP2P) {
+    89	  if (!enabled_) {
+    90	    return TraceIdentifier{std::nullopt, std::nullopt};
+    91	  }
+    92	  auto traceback =
+    93	      torch::CapturedTraceback::gather(true, true, capture_cpp_stack_);
+    94	  std::lock_guard<std::mutex> guard(mutex_);
+    95	  if (all_pg_status_.find(pg_id) == all_pg_status_.end()) {
+    96	    // Current pg_status is not in FR.
+    97	    all_pg_status_[pg_id] = std::move(pg_status);
+    98	  }
+    99	
+   100	  TORCH_CHECK(
+   101	      reset_epoch_start_idx_.find(reset_epoch_) !=
+   102	      reset_epoch_start_idx_.end());
+   103	
+   104	  auto te = Entry{
+   105	      id_,
+   106	      reset_epoch_,
+   107	      pg_id,
+   108	      pg_name,
+   109	      collective_seq_id,
+   110	      p2p_seq_id,
+   111	      op_id,
+   112	      std::move(profiling_name),
+   113	      std::move(traceback),
+   114	      start,
+   115	      end,
+   116	      c10::getTime(),
+   117	      timeout_ms.count(),
+   118	      isP2P,
+   119	      std::nullopt,
+   120	      std::nullopt,
+   121	      std::nullopt,
+   122	      {},
+   123	      {},
+   124	      {},
+   125	      {},
+   126	      {},
+   127	      std::this_thread::get_id(),
+   128	      c10::getThreadName(),
+   129	      false};
+   130	
+   131	  for (const auto& input : inputs) {
+   132	    c10::IntArrayRef sizes = input.sizes();
+   133	    te.input_dtypes_.push_back(input.dtype().toScalarType());
+   134	    te.input_dims_.push_back(static_cast<int64_t>(sizes.size()));
+   135	    te.sizes_.insert(te.sizes_.end(), sizes.begin(), sizes.end());
+   136	  }
+   137	
+   138	  for (const auto& output : outputs) {
+   139	    c10::IntArrayRef sizes = output.sizes();
+   140	    te.output_dtypes_.push_back(output.dtype().toScalarType());
+   141	    te.output_dims_.push_back(static_cast<int64_t>(sizes.size()));
+   142	    te.sizes_.insert(te.sizes_.end(), sizes.begin(), sizes.end());
+   143	  }
+   144	
+   145	  const auto next = next_++;
+   146	
+   147	  if (entries_.size() < max_entries_) {
+   148	    entries_.emplace_back(std::move(te));
+   149	  } else {
+   150	    entries_[next] = std::move(te);
+   151	  }
+   152	
+   153	  if (next_ == max_entries_) {
+   154	    next_ = 0;
+   155	  }
+   156	
+   157	  const auto id = id_++;
+   158	  return TraceIdentifier{id, reset_epoch_};
+   159	}
+   160	
+   161	template <typename EventType>
+   162	void FlightRecorder<EventType>::record_pg_ranks(
+   163	    const std::tuple<std::string, std::string>& pg_name,
+   164	    std::vector<uint64_t> ranks) {
+   165	  if (!enabled_) {
+   166	    return;
+   167	  }
+   168	  std::lock_guard<std::mutex> guard(mutex_);
+   169	  pg_name_to_ranks_[pg_name] = std::move(ranks);
+   170	}
+   171	
+   172	template <typename EventType>
+   173	void FlightRecorder<EventType>::record_accelerator_version(
+   174	    const std::string comm_lib_version) {
+   175	  if (!enabled_) {
+   176	    return;
+   177	  }
+   178	  std::lock_guard<std::mutex> guard(mutex_);
+   179	  comm_lib_version_ = std::move(comm_lib_version);
+   180	}
+   181	
+   182	template <typename EventType>
+   183	void FlightRecorder<EventType>::update_state(Entry& r) {
+   184	  try {
+   185	    if (r.start_ != nullptr) {
+   186	      bool started = r.start_->query();
+   187	      if (started && !r.time_discovered_started_) {
+   188	        r.time_discovered_started_ = c10::getTime();
+   189	      }
+   190	    }
+   191	    if (r.end_ != nullptr) {
+   192	      bool completed = r.end_->query();
+   193	      if (completed && !r.time_discovered_completed_) {
+   194	        r.time_discovered_completed_ = c10::getTime();
+   195	      }
+   196	    }
+   197	  } catch (std::exception& e) {
+   198	    LOG(ERROR) << "Failed to update state for entry " << r.id_ << ": "
+   199	               << r.profiling_name_ << " with error: " << e.what();
+   200	  }
+   201	}
+   202	
+   203	template <typename EventType>
+   204	std::vector<typename FlightRecorder<EventType>::Entry> FlightRecorder<
+   205	    EventType>::dump_entries() {
+   206	  std::vector<Entry> result;
+   207	  {
+   208	    std::lock_guard<std::mutex> guard(mutex_);
+   209	    result.reserve(entries_.size());
+   210	    // Filter entries during insertion - only keep entries from current epoch
+   211	    auto filter = [this](const Entry& e) {
+   212	      return e.reset_epoch_ == reset_epoch_;
+   213	    };
+   214	    std::copy_if(
+   215	        entries_.begin() + static_cast<std::ptrdiff_t>(next_),
+   216	        entries_.end(),
+   217	        std::back_inserter(result),
+   218	        filter);
+   219	    std::copy_if(
+   220	        entries_.begin(),
+   221	        entries_.begin() + static_cast<std::ptrdiff_t>(next_),
+   222	        std::back_inserter(result),
+   223	        filter);
+   224	    // query any remaining events. The copies borrow the same event pointers
+   225	    // as the entries, so this must stay under mutex_: retire_id() clears
+   226	    // those pointers before their owner frees the events, and it also holds
+   227	    // mutex_.
+   228	    for (auto& r : result) {
+   229	      update_state(r);
+   230	      r.start_ = r.end_ = nullptr;
+   231	    }
+   232	  }
+   233	  return result;
+   234	}
+   235	
+   236	template <typename EventType>
+   237	// Returns the index in entries_ for the given id and reset_epoch.
+   238	// Caller must hold mutex_lock before calling this method.
+   239	size_t FlightRecorder<EventType>::getIdxFromId(size_t id, size_t reset_epoch)
+   240	    const {
+   241	  // Look up the starting idx for the given reset epoch
+   242	  auto it = reset_epoch_start_idx_.find(reset_epoch);
+   243	  TORCH_CHECK(it != reset_epoch_start_idx_.end());
+   244	  // Calculate idx based on where the epoch started
+   245	  return (it->second + id) % max_entries_;
+   246	}

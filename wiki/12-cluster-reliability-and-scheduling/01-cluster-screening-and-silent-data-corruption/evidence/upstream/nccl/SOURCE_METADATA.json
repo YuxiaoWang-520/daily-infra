@@ -1,0 +1,19 @@
+{
+  "repository": "NVIDIA/nccl",
+  "remote_url": "https://github.com/NVIDIA/nccl.git",
+  "branch": "origin/master",
+  "commit_sha": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+  "tag": "v2.32.7-1",
+  "commit_date": "2026-11-23T16:38:49-08:00",
+  "verified_at": "2026-12-02T17:40:00+08:00",
+  "license": "Apache-2.0 (with BSD-3-Clause portions, see LICENSE.txt)",
+  "cache_path": ".cache/upstream/nccl (read-only shallow blobless clone)",
+  "notes": "Verified directly from release tag v2.32.7-1 merged into master. Covers NCCL RAS diagnostics check dispatch table (src/ras/diagnostics.cc), NVML volatile ECC and NVLink state/speed consistency checks (src/ras/diagnostics_gpu.cc), kernel-log Xid/SXid classification and recovery guidance (src/ras/diagnostics_xid.cc), and PCIe/IOMMU/ATS/RDMA topology checks (src/ras/diagnostics_pci.cc).",
+  "extracted_snippets": [
+    "diagnostics.cc-dispatch-table.txt",
+    "diagnostics_gpu.cc-ecc-check.txt",
+    "diagnostics_gpu.cc-nvlink-check.txt",
+    "diagnostics_xid.cc-classify-and-scan.txt",
+    "diagnostics_pci.cc-iommu-ats-rdma.txt"
+  ]
+}

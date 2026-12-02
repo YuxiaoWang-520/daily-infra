@@ -1,0 +1,94 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/agent/server/local_elastic_agent.py#L407-L497
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/agent/server/local_elastic_agent.py (lines 407-497)
+
+   407	    @prof
+   408	    def _stop_workers(self, worker_group: WorkerGroup) -> None:
+   409	        self._shutdown(timeout=self._shutdown_timeout)
+   410	
+   411	    # pyre-fixme[56]: Pyre was not able to infer the type of the decorator
+   412	    #  `torch.distributed.elastic.metrics.prof`.
+   413	    @prof
+   414	    def _start_workers(self, worker_group: WorkerGroup) -> dict[int, Any]:
+   415	        spec = worker_group.spec
+   416	        store = worker_group.store
+   417	        if store is None:
+   418	            raise AssertionError
+   419	        restart_count = spec.max_restarts - self._remaining_restarts
+   420	
+   421	        use_agent_store: bool = spec.rdzv_handler.use_agent_store
+   422	        logger.info("use_agent_store: %s", use_agent_store)
+   423	
+   424	        args: dict[int, tuple] = {}
+   425	        envs: dict[int, dict[str, str]] = {}
+   426	        log_line_prefixes: dict[int, str] | None = (
+   427	            {} if self._log_line_prefix_template else None
+   428	        )
+   429	        # Short name (e.g. "r12i0n8") rather than _get_fq_hostname(): the fq name
+   430	        # eats horizontal space in every log line, and degrades to an unhelpful
+   431	        # reverse-DNS record (e.g. "...ip6.arpa") when the node has no PTR entry.
+   432	        hostname = socket.gethostname() if self._log_line_prefix_template else ""
+   433	        for worker in worker_group.workers:
+   434	            local_rank = worker.local_rank
+   435	            worker_env = {
+   436	                "RANK": str(worker.global_rank),
+   437	                "GROUP_RANK": str(worker_group.group_rank),
+   438	                "ROLE_RANK": str(worker.role_rank),
+   439	                "ROLE_NAME": spec.role,
+   440	                "LOCAL_WORLD_SIZE": str(spec.local_world_size),
+   441	                "WORLD_SIZE": str(worker.world_size),
+   442	                "GROUP_WORLD_SIZE": str(worker_group.group_world_size),
+   443	                "ROLE_WORLD_SIZE": str(worker.role_world_size),
+   444	                "MASTER_ADDR": worker_group.master_addr,
+   445	                "MASTER_PORT": str(worker_group.master_port),
+   446	                "TORCHELASTIC_RESTART_COUNT": str(restart_count),
+   447	                "TORCHELASTIC_MAX_RESTARTS": str(spec.max_restarts),
+   448	                "TORCHELASTIC_RUN_ID": spec.rdzv_handler.get_run_id(),
+   449	                "TORCHELASTIC_USE_AGENT_STORE": str(use_agent_store),
+   450	                "TORCH_NCCL_ASYNC_ERROR_HANDLING": os.getenv(
+   451	                    "TORCH_NCCL_ASYNC_ERROR_HANDLING", str(1)
+   452	                ),
+   453	            }
+   454	            self._set_local_rank_env(worker_env, local_rank, spec)
+   455	            if "OMP_NUM_THREADS" in os.environ:
+   456	                worker_env["OMP_NUM_THREADS"] = os.environ["OMP_NUM_THREADS"]
+   457	
+   458	            if self._log_line_prefix_template:
+   459	                log_line_prefix = Template(
+   460	                    self._log_line_prefix_template
+   461	                ).safe_substitute(
+   462	                    role_name=spec.role,
+   463	                    rank=worker.global_rank,
+   464	                    local_rank=local_rank,
+   465	                    hostname=hostname,
+   466	                )
+   467	                # pyrefly: ignore [unsupported-operation]
+   468	                log_line_prefixes[local_rank] = log_line_prefix
+   469	
+   470	            # pyrefly: ignore [unsupported-operation]
+   471	            envs[local_rank] = worker_env
+   472	            worker_args = list(spec.args)
+   473	            worker_args = macros.substitute(worker_args, str(local_rank))
+   474	            args[local_rank] = tuple(worker_args)
+   475	
+   476	        self._setup_local_watchdog(envs=envs)
+   477	        self._setup_healthcheck()
+   478	
+   479	        if spec.entrypoint is None:
+   480	            raise AssertionError
+   481	        if self._logs_specs is None:
+   482	            raise AssertionError
+   483	        self._pcontext = start_processes(
+   484	            name=spec.role,
+   485	            entrypoint=spec.entrypoint,
+   486	            args=args,
+   487	            envs=envs,
+   488	            logs_specs=self._logs_specs,
+   489	            log_line_prefixes=log_line_prefixes,
+   490	            start_method=self._start_method,
+   491	            numa_options=spec.numa_options,
+   492	            duplicate_stdout_filters=spec.duplicate_stdout_filters,
+   493	            duplicate_stderr_filters=spec.duplicate_stderr_filters,
+   494	        )
+   495	
+   496	        return self._pcontext.pids()
+   497	

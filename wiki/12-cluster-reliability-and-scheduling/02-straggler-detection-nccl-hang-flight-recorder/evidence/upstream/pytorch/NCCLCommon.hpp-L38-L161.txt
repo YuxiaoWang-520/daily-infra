@@ -1,0 +1,125 @@
+# Source: torch/csrc/distributed/c10d/NCCLCommon.hpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 38-161)
+    38	// Control whether or not wait() is blocking or non-blocking.
+    39	static std::vector<std::string> TORCH_NCCL_BLOCKING_WAIT = {
+    40	    "TORCH_NCCL_BLOCKING_WAIT",
+    41	    "NCCL_BLOCKING_WAIT"};
+    42	
+    43	// TODO: We want to eventually remove this variable and make users to use
+    44	// the default value (3 - SkipCleanUp).
+    45	// Control whether or not we perform Async Error Handling with NCCL.
+    46	static std::vector<std::string> TORCH_NCCL_ASYNC_ERROR_HANDLING = {
+    47	    "TORCH_NCCL_ASYNC_ERROR_HANDLING",
+    48	    "NCCL_ASYNC_ERROR_HANDLING"};
+    49	
+    50	// Control whether dumping debug info on watchdog
+    51	// timeout is enabled. This variable must be set together with
+    52	// TORCH_NCCL_ENABLE_MONITORING=1 and TORCH_NCCL_TRACE_BUFFER_SIZE > 0.
+    53	static std::vector<std::string> TORCH_NCCL_DUMP_ON_TIMEOUT = {
+    54	    "TORCH_NCCL_DUMP_ON_TIMEOUT"};
+    55	
+    56	// Control whether to propagate NCCL errors to all ranks through TCPStore.
+    57	static std::vector<std::string> TORCH_NCCL_PROPAGATE_ERROR = {
+    58	    "TORCH_NCCL_PROPAGATE_ERROR"};
+    59	
+    60	// Control whether Desync Debug is enabled. This variable must be set
+    61	// together with TORCH_NCCL_ASYNC_ERROR_HANDLING.
+    62	static std::vector<std::string> TORCH_NCCL_DESYNC_DEBUG = {
+    63	    "TORCH_NCCL_DESYNC_DEBUG",
+    64	    "NCCL_DESYNC_DEBUG"};
+    65	
+    66	// Enable recording start-events for all ProcessGroupNCCL collectives, and
+    67	// compute accurate collective timing per-collective. (Note: end-events are
+    68	// recorded by default. Turn on this flag can increase chances of a watchdog
+    69	// hang due to performing a CUDA event query which eventually calls
+    70	// cudaEventElapsedTime() API.
+    71	static std::vector<std::string> TORCH_NCCL_ENABLE_TIMING = {
+    72	    "TORCH_NCCL_ENABLE_TIMING",
+    73	    "NCCL_ENABLE_TIMING"};
+    74	
+    75	// Enable monitoring thread which aborts the process when the ProcessGroupNCCL
+    76	// Watchdog thread gets stuck and no heartbeat is detected after
+    77	// TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC. This can happen due to calling CUDA/NCCL
+    78	// APIs that may hang. It is Useful to prevent jobs being stuck for a prolonged
+    79	// time than necessary tying up cluster resources.
+    80	static std::vector<std::string> TORCH_NCCL_ENABLE_MONITORING = {
+    81	    "TORCH_NCCL_ENABLE_MONITORING"};
+    82	
+    83	// Control the watchdog heartbeat timeout period after which the monitoring
+    84	// thread will abort the process.
+    85	static std::vector<std::string> TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC = {
+    86	    "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC"};
+    87	
+    88	// Whether to rethrow CUDA Errors in the watchdog (default true)
+    89	static std::vector<std::string> TORCH_NCCL_RETHROW_CUDA_ERRORS = {
+    90	    "TORCH_NCCL_RETHROW_CUDA_ERRORS"};
+    91	
+    92	// Whether a NCCL timeout tears the process down even when
+    93	// TORCH_NCCL_RETHROW_CUDA_ERRORS is off (default false)
+    94	static std::vector<std::string> TORCH_NCCL_TEARDOWN_ON_TIMEOUT = {
+    95	    "TORCH_NCCL_TEARDOWN_ON_TIMEOUT"};
+    96	
+    97	// The maximum number of events we store in the flight recorder's ring buffer.
+    98	// (One event could be the start or end of a collective, for example).
+    99	static std::vector<std::string> TORCH_NCCL_TRACE_BUFFER_SIZE = {
+   100	    "TORCH_NCCL_TRACE_BUFFER_SIZE"};
+   101	
+   102	// Control how much extra time we will wait for dumping the debugging info
+   103	// before we exit and throws timeout exception.
+   104	static std::vector<std::string> TORCH_NCCL_WAIT_TIMEOUT_DUMP_MILSEC = {
+   105	    "TORCH_NCCL_WAIT_TIMEOUT_DUMP_MILSEC"};
+   106	
+   107	// Control the interval inside the monitoring thread to check the coordinated
+   108	// signal from other ranks, e.g. to dump the debugging information.
+   109	static std::vector<std::string> TORCH_NCCL_COORD_CHECK_MILSEC = {
+   110	    "TORCH_NCCL_COORD_CHECK_MILSEC"};
+   111	
+   112	// Whether to log C++ stack traces on unclean shutdown (default true)
+   113	static std::vector<std::string> TORCH_NCCL_LOG_CPP_STACK_ON_UNCLEAN_SHUTDOWN = {
+   114	    "TORCH_NCCL_LOG_CPP_STACK_ON_UNCLEAN_SHUTDOWN"};
+   115	
+   116	// Whether to include only active collectives in the Flight Recorder trace
+   117	// (default false)
+   118	static std::vector<std::string> TORCH_NCCL_EXTRA_DUMP_ON_EXEC = {
+   119	    "TORCH_NCCL_EXTRA_DUMP_ON_EXEC"};
+   120	
+   121	// Control whether to use CudaEventCache for the collective in watchdog thread.
+   122	// We noticed in the past when cuda global lock is held, destroying CudaEvent
+   123	// can cause a hang.
+   124	static std::vector<std::string> TORCH_NCCL_CUDA_EVENT_CACHE = {
+   125	    "TORCH_NCCL_CUDA_EVENT_CACHE"};
+   126	
+   127	// Control the number of ranks each root can cover during NCCL comm init.
+   128	static std::vector<std::string> TORCH_NCCL_RANKS_PER_ROOT = {
+   129	    "TORCH_NCCL_RANKS_PER_ROOT"};
+   130	
+   131	static std::vector<std::string> TORCH_NCCL_NAN_CHECK = {"TORCH_NCCL_NAN_CHECK"};
+   132	
+   133	constexpr const char* NCCL_BACKEND_NAME = "nccl";
+   134	
+   135	constexpr const char* kStoreDumpKey = "exception_dump";
+   136	
+   137	constexpr const char* kStoreErrorSignalKey = "remote_error";
+   138	
+   139	constexpr const int kWorkStatusUpdatePeriodMs = 30 * 1000; // 30 seconds
+   140	
+   141	constexpr auto kProcessGroupNCCLDefaultTimeout =
+   142	    std::chrono::milliseconds(10 * 60 * 1000);
+   143	
+   144	// NoHandling: do not handle asynchronous NCCL errors
+   145	// TearDown: tear down process upon error, see `WorkNCCL::handleException`
+   146	// CleanUpOnly: just clean up collectives and abort communicators without
+   147	// tearing down process SkipCleanUp: (this is a temporary option and can be
+   148	// removed in future) tear down process without cleaning up NCCL communicators.
+   149	// This should be used as a last resort in case `ncclCommAbort` itself is
+   150	// hanging
+   151	enum ErrorHandlingMode {
+   152	  NoHandling = 0,
+   153	  TearDown = 1,
+   154	  CleanUpOnly = 2,
+   155	  SkipCleanUp = 3
+   156	};
+   157	
+   158	#define SHOULD_CLEAN_UP(a) (a != NoHandling && a != SkipCleanUp)
+   159	
+   160	#define SHOULD_TEAR_DOWN(a) (a != NoHandling && a != CleanUpOnly)
+   161	

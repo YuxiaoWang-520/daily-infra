@@ -1,0 +1,11 @@
+[lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "C90", "PLR"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.isort]
+known-first-party = ["answers", "exercises", "run_answers"]
+
+[lint.per-file-ignores]
+"test_answers.py" = ["PLR2004"]

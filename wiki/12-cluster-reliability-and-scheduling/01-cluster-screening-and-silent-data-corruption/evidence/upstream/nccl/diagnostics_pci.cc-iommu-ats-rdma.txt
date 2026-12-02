@@ -1,0 +1,78 @@
+
+enum rasDiagnosticsRdmaTopoSource : uint8_t {
+  RAS_DIAG_RDMA_TOPO_SOURCE_TOOL = 0,
+  RAS_DIAG_RDMA_TOPO_SOURCE_FALLBACK = 1,
+};
+
+enum rasDiagnosticsRdmaTopoState : uint8_t {
+  RAS_DIAG_RDMA_TOPO_NOT_TRIED = 0,
+  RAS_DIAG_RDMA_TOPO_RAN = 1,
+  // rdma_topo is present, but reports this host has no ConnectX DMA Direct functions.
+  RAS_DIAG_RDMA_TOPO_NOT_APPLICABLE = 2,
+  // rdma_topo could not inspect privileged PCI VPD data, so fallback checks are used.
+  RAS_DIAG_RDMA_TOPO_NEEDS_ROOT = 3,
+  RAS_DIAG_RDMA_TOPO_INCONCLUSIVE = 4,
+  RAS_DIAG_RDMA_TOPO_UNAVAILABLE = 5,
+};
+
+enum rasDiagnosticsIommuMode : uint8_t {
+  RAS_DIAG_IOMMU_MODE_OFF = 0,
+  RAS_DIAG_IOMMU_MODE_PASSTHROUGH = 1,
+  RAS_DIAG_IOMMU_MODE_ON = 2,
+  RAS_DIAG_IOMMU_MODE_UNAVAILABLE = 3,
+};
+
+enum rasDiagnosticsIommuGroupState : uint8_t {
+  RAS_DIAG_IOMMU_GROUP_NONE = 0,
+  RAS_DIAG_IOMMU_GROUP_AVAILABLE = 1,
+  RAS_DIAG_IOMMU_GROUP_UNAVAILABLE = 2,
+};
+
+enum rasDiagnosticsAtsState : uint8_t {
+  RAS_DIAG_ATS_UNAVAILABLE = 0,
+  RAS_DIAG_ATS_NEEDS_ROOT = 1,
+  RAS_DIAG_ATS_OFF = 2,
+  RAS_DIAG_ATS_ON = 3,
+};
+
+enum rasDiagnosticsPciNetState : uint8_t {
+  RAS_DIAG_PCI_NET_UNAVAILABLE = 0,
+  RAS_DIAG_PCI_NET_NO_NICS = 1,
+  RAS_DIAG_PCI_NET_AVAILABLE = 2,
+  RAS_DIAG_PCI_NET_TOPOLOGY_NOT_READY = 3,
+};
+
+enum rasDiagnosticsPciFallbackState : uint8_t {
+  RAS_DIAG_PCI_FALLBACK_SKIPPED = 0,
+  RAS_DIAG_PCI_FALLBACK_COLLECTED = 1,
+  RAS_DIAG_PCI_FALLBACK_NO_NICS = 2,
+  RAS_DIAG_PCI_FALLBACK_UNAVAILABLE = 3,
+  RAS_DIAG_PCI_FALLBACK_TOPOLOGY_NOT_READY = 4,
+};
+
+// Gathered per-rank payload.
+struct rasDiagnosticsRdmaTopoToolData {
+  int16_t exitCode;
+  uint8_t reportedIssue;
+  char sample[RAS_DIAG_RDMA_TOPO_SAMPLE_BYTES];
+};
+
+struct rasDiagnosticsRdmaTopoData {
+  rasDiagnosticsRdmaTopoSource source;
+  rasDiagnosticsRdmaTopoState rdmaTopoState;
+  struct rasDiagnosticsRdmaTopoToolData rdmaTopo;
+};
+
+struct rasDiagnosticsIommuGroup {
+  rasDiagnosticsIommuGroupState state;
+  int32_t id;
+};
+
+struct rasDiagnosticsIommuDeviceData {
+  char bdf[RAS_DIAG_PCI_BDF_BYTES];
+  rasDiagnosticsIommuMode mode;
+  struct rasDiagnosticsIommuGroup group;
+};
+
+struct rasDiagnosticsIommuPairData {
+  struct rasDiagnosticsIommuDeviceData gpu;

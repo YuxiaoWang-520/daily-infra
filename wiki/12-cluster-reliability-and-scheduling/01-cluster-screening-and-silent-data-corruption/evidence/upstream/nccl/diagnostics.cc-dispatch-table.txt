@@ -1,0 +1,86 @@
+
+// Dispatcher table for diagnostics checks. Each entry binds the stable request id
+// to the local collection and summary callbacks for that check.
+static const struct rasDiagnosticsCheck rasDiagnosticsChecks[RAS_DIAG_CHECK_COUNT] = {
+  {RAS_DIAG_CHECK_GPU_MODEL, rasDiagnosticsGpuModelCollectLocal, rasDiagnosticsGpuModelSummarize},
+  {RAS_DIAG_CHECK_CUDA_DRIVER_VERSION, rasDiagnosticsCudaDriverVersionCollectLocal,
+   rasDiagnosticsCudaDriverVersionSummarize},
+  {RAS_DIAG_CHECK_ECC, rasDiagnosticsEccCollectLocal, rasDiagnosticsEccSummarize},
+  {RAS_DIAG_CHECK_NVLINK, rasDiagnosticsNvLinkCollectLocal, rasDiagnosticsNvLinkSummarize},
+  {RAS_DIAG_CHECK_NCCL_ENV, rasDiagnosticsNcclEnvCollectLocal, rasDiagnosticsNcclEnvSummarize},
+  {RAS_DIAG_CHECK_RDMA_TOPO, rasDiagnosticsRdmaTopoCollectLocal, rasDiagnosticsRdmaTopoSummarize},
+  {RAS_DIAG_CHECK_IOMMU_MODE, rasDiagnosticsIommuCollectLocal, rasDiagnosticsIommuSummarize},
+  {RAS_DIAG_CHECK_ATS, rasDiagnosticsAtsCollectLocal, rasDiagnosticsAtsSummarize},
+  {RAS_DIAG_CHECK_XID_SXID, rasDiagnosticsXidCollectLocal, rasDiagnosticsXidSummarize},
+  {RAS_DIAG_CHECK_NVIDIA_DRIVER_VERSION, rasDiagnosticsNvidiaDriverVersionCollectLocal,
+   rasDiagnosticsNvidiaDriverVersionSummarize},
+  {RAS_DIAG_CHECK_PATHS, rasDiagnosticsPathsCollectLocal, rasDiagnosticsPathsSummarize},
+  {RAS_DIAG_CHECK_NET_DEVICE, rasDiagnosticsNetDeviceCollectLocal, rasDiagnosticsNetDeviceSummarize},
+};
+
+static ncclResult_t rasDiagnosticsSummarizePeerPayloads(
+  const struct rasDiagnosticsContext* ctx, const struct rasDiagnosticsReporter* reporter, const char* data, int nData);
+
+ncclResult_t rasDiagnosticsContextInit(struct rasDiagnosticsContext* ctx, const struct ncclComm* comm) {
+  if (ctx == nullptr) {
+    WARN("RAS diagnostics context init received null context");
+    return ncclInternalError;
+  }
+
+  memset(ctx, 0, sizeof(*ctx));
+
+  if (comm == nullptr) return ncclSuccess;
+  if (!COMPILER_ATOMIC_LOAD(&comm->peerInfoValid, std::memory_order_acquire)) {
+    WARN("RAS diagnostics requested before communicator peerInfo is available");
+    return ncclInternalError;
+  }
+
+  ctx->hasCommFilter = true;
+  ctx->commFilter.commHash = comm->commHash;
+  ctx->commFilter.hostHash = comm->peerInfo[0].hostHash;
+  ctx->commFilter.pidHash = comm->peerInfo[0].pidHash;
+  ctx->commNRanks = comm->nRanks;
+  return ncclSuccess;
+}
+
+static ncclResult_t rasDiagnosticsGetCheck(rasDiagnosticsCheckId checkId, const struct rasDiagnosticsCheck** check) {
+  int id = (int)checkId;
+
+  if (check == nullptr) {
+    WARN("RAS diagnostics check lookup received null output pointer");
+    return ncclInternalError;
+  }
+  if (id < 0 || id >= RAS_DIAG_CHECK_COUNT) {
+    WARN("RAS diagnostics check id %d is out of range", id);
+    return ncclInternalError;
+  }
+
+  *check = &rasDiagnosticsChecks[id];
+  if ((*check)->id != checkId) {
+    WARN("RAS diagnostics check id %d does not match dispatch table entry %d", id, (int)(*check)->id);
+    return ncclInternalError;
+  }
+
+  if ((*check)->collectLocal == nullptr || (*check)->summarize == nullptr) {
+    WARN("RAS diagnostics check id %d has incomplete dispatch table entry", id);
+    return ncclInternalError;
+  }
+
+  return ncclSuccess;
+}
+
+static ncclResult_t rasDiagnosticsSummarizeCheck(rasDiagnosticsCheckId checkId, const struct rasDiagnosticsContext* ctx,
+                                                 const struct rasDiagnosticsReporter* reporter, const char* data,
+                                                 int nData) {
+  const struct rasDiagnosticsCheck* check = nullptr;
+
+  NCCLCHECK(rasDiagnosticsGetCheck(checkId, &check));
+  NCCLCHECK(check->summarize(ctx, reporter, data, nData));
+  return ncclSuccess;
+}
+
+static ncclResult_t rasDiagnosticsAppendData(char** data, int* nData, const void* extra, int nExtra) {
+  if (data == nullptr || nData == nullptr || *nData < 0 || nExtra < 0 || *nData > INT_MAX - nExtra) {
+    WARN("RAS diagnostics payload size is invalid");
+    return ncclInternalError;
+  }

@@ -1,0 +1,46 @@
+flowchart TD
+    IN["新交付或返修 GPU 节点池（例：2,048 节点 / 16,384 卡）"] --> S0
+
+    subgraph S0["Stage 0：静态清点与基线准入（秒级，100% 节点覆盖）"]
+        S0A["PCIe 速率与位宽核验（Gen5 x16 vs 降速 x8）、BIOS / ACS / IOMMU"]
+        S0B["驱动 / CUDA / 固件版本一致性 + NVML ECC / Row Remap / 历史 XID 审计"]
+    end
+
+    S0 -->|"缺卡 / XID 48·64·79·95 / Row Remap 失败"| Q_HARD["硬故障隔离池（Drain / 复位 / RMA）"]
+    S0 -->|"PCIe 降宽 / Row Remap Pending / SBE 飙升"| Q_DEG["降级观察池（排期复位或复核，不入万卡主作业）"]
+    S0 -->|"通过（记录实测分母：节点数 / 卡数）"| S1
+
+    subgraph S1["Stage 1：单机算力热烤机与确定性 SDC 筛查（15–60 分钟）"]
+        S1A["满载 BF16 / FP16 / FP8 GEMM 烤机 + 功耗阶跃与降频（Clock Droop）监测"]
+        S1B["同输入多卡 SHA-256 比特级多数表决 + 多轮重复执行捕获 1-in-N 间歇性 SDC"]
+    end
+
+    S1 -->|"出现比特指纹分歧或校验违例"| Q_SDC["SDC 嫌疑隔离池（定向烤机复现 / 换卡 RMA）"]
+    S1 -->|"持续降频或散热异常"| Q_DEG
+    S1 -->|"通过"| S2
+
+    subgraph S2["Stage 2：机内 NVLink / NVSwitch 全互联筛查（5–10 分钟）"]
+        S2A["全链路 Active 与速率一致性（参考 NCCL RAS NVLink 检查）"]
+        S2B["机内 P2P / AllReduce 带宽基准 + NVLink 错误计数器增量清零验收"]
+    end
+
+    S2 -->|"链路失活 / XID 74 / 错误计数增长"| Q_HARD
+    S2 -->|"单链路降速或带宽低于基线 90%"| Q_DEG
+    S2 -->|"通过"| S3
+
+    subgraph S3["Stage 3：跨机 Rail / Supernode 集合通信压测（10–30 分钟）"]
+        S3A["按 Rail / 机柜 / Supernode 分层跑 nccl-tests（全分母覆盖，禁止局部抽样外推整柜）"]
+        S3B["校验 RDMA 端口 Active / 速率一致与跨机 AllReduce 尾部带宽"]
+    end
+
+    S3 -->|"链路断连 / Watchdog 挂起"| Q_HARD
+    S3 -->|"机间带宽拖尾或端口降速"| Q_DEG
+    S3 -->|"准入放行：进入万卡生产训练"| S4
+
+    subgraph S4["Stage 4：线上训练期 SDC 纵深防线（持续运行）"]
+        S4A["抽样 ABFT 矩阵校验和（e^T C vs (e^T A)B，捕获有限值指数翻转与 Lane 卡死）"]
+        S4B["梯度范数 / Loss 尖峰异常定位 + 确定性重放金丝雀（Canary）二分排障"]
+    end
+
+    S4 -->|"ABFT 违例或金丝雀比特分歧"| Q_SDC
+    S4 -->|"运行期硬故障 XID / ECC"| Q_HARD

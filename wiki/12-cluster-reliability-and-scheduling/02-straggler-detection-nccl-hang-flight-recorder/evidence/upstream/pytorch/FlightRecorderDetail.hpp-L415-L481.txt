@@ -1,0 +1,68 @@
+# Source: torch/csrc/distributed/c10d/FlightRecorderDetail.hpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 415-481)
+   415	    dict.insert(record_id_key, int64_t(e.id_));
+   416	    dict.insert(pg_id_key, int64_t(e.pg_id_));
+   417	    dict.insert(pg_name_key, e.pg_name_);
+   418	    dict.insert(thread_name_key, e.thread_name_);
+   419	    dict.insert(thread_id_key, c10::str(e.thread_id_));
+   420	    dict.insert(collective_seq_id_key, int64_t(e.collective_seq_id_));
+   421	    dict.insert(p2p_seq_id_key, int64_t(e.p2p_seq_id_));
+   422	    dict.insert(op_id_key, int64_t(e.op_id_));
+   423	    dict.insert(profiling_name_key, e.profiling_name_);
+   424	    dict.insert(time_created_key, int64_t(e.time_created_));
+   425	    if (e.duration_) {
+   426	      dict.insert(duration_key, *e.duration_);
+   427	    }
+   428	
+   429	    auto it = e.sizes_.begin();
+   430	    auto read_sizes = [&](const c10::SmallVector<int64_t, 4>& dims) {
+   431	      auto sizes = new_list();
+   432	      for (auto dim : dims) {
+   433	        auto arg_sizes = new_list();
+   434	        for ([[maybe_unused]] auto i : c10::irange(dim)) {
+   435	          arg_sizes.push_back(*it++);
+   436	        }
+   437	        sizes.push_back(arg_sizes);
+   438	      }
+   439	      return sizes;
+   440	    };
+   441	
+   442	    dict.insert(input_sizes_key, read_sizes(e.input_dims_));
+   443	    std::vector<std::string> input_dtypes_strs;
+   444	    input_dtypes_strs.reserve(e.input_dtypes_.size());
+   445	    for (const auto& input_dtype : e.input_dtypes_) {
+   446	      input_dtypes_strs.emplace_back(c10::toString(input_dtype));
+   447	    }
+   448	    dict.insert(input_dtypes_key, input_dtypes_strs);
+   449	    dict.insert(output_sizes_key, read_sizes(e.output_dims_));
+   450	    std::vector<std::string> output_dtypes_strs;
+   451	    output_dtypes_strs.reserve(e.output_dtypes_.size());
+   452	    for (const auto& output_dtype : e.output_dtypes_) {
+   453	      output_dtypes_strs.emplace_back(c10::toString(output_dtype));
+   454	    }
+   455	    dict.insert(output_dtypes_key, output_dtypes_strs);
+   456	    if (e.time_discovered_completed_.has_value()) {
+   457	      dict.insert(state_key, completed_state);
+   458	    } else if (e.time_discovered_started_.has_value()) {
+   459	      dict.insert(state_key, started_state);
+   460	    } else {
+   461	      dict.insert(state_key, scheduled_state);
+   462	    }
+   463	
+   464	    dict.insert(
+   465	        time_discovered_started_key,
+   466	        e.time_discovered_started_.has_value()
+   467	            ? int64_t(*e.time_discovered_started_)
+   468	            : c10::IValue());
+   469	    dict.insert(
+   470	        time_discovered_completed_key,
+   471	        e.time_discovered_completed_.has_value()
+   472	            ? int64_t(*e.time_discovered_completed_)
+   473	            : c10::IValue());
+   474	    dict.insert(retired_key, e.retired_);
+   475	    dict.insert(timeout_key, e.timeout_ms_);
+   476	    dict.insert(is_p2p_key, e.isP2P_);
+   477	
+   478	    entries.push_back(dict);
+   479	  }
+   480	  return entries;
+   481	}

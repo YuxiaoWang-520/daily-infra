@@ -1,0 +1,23 @@
+test_all_exports_and_function_signature_parity (test_answers.TestApiParityAndStubs.test_all_exports_and_function_signature_parity) ... ok
+test_exercise_stubs_raise_not_implemented (test_answers.TestApiParityAndStubs.test_exercise_stubs_raise_not_implemented) ... ok
+test_types_typeddicts_and_constants_identity (test_answers.TestApiParityAndStubs.test_types_typeddicts_and_constants_identity) ... ok
+test_architecture_blast_radius_and_scale_up_penalty (test_answers.TestHotSpareAndArchitectureComparison.test_architecture_blast_radius_and_scale_up_penalty) ... ok
+test_architecture_comparison_ordering_and_single_node (test_answers.TestHotSpareAndArchitectureComparison.test_architecture_comparison_ordering_and_single_node) ... ok
+test_exercise2_invalid_inputs_rejected (test_answers.TestHotSpareAndArchitectureComparison.test_exercise2_invalid_inputs_rejected) ... ok
+test_hot_spare_edge_cases (test_answers.TestHotSpareAndArchitectureComparison.test_hot_spare_edge_cases) ... ok
+test_hot_spare_optimizer_inverted_u_curve (test_answers.TestHotSpareAndArchitectureComparison.test_hot_spare_optimizer_inverted_u_curve) ... ok
+test_monte_carlo_matches_analytical_both_modes (test_answers.TestMonteCarloLifecycle.test_monte_carlo_matches_analytical_both_modes) ... ok
+test_single_trial_determinism_and_validation (test_answers.TestMonteCarloLifecycle.test_single_trial_determinism_and_validation) ... ok
+test_atomic_security_guards (test_answers.TestSuitesAndAtomicPublisher.test_atomic_security_guards) ... ok
+test_atomic_write_and_cli_main (test_answers.TestSuitesAndAtomicPublisher.test_atomic_write_and_cli_main) ... ok
+test_suites_are_json_serializable_without_nan (test_answers.TestSuitesAndAtomicPublisher.test_suites_are_json_serializable_without_nan) ... ok
+test_exact_ettr_closed_form_first_order_and_wall_partition (test_answers.TestYoungDalyAndAnalyticalEttr.test_exact_ettr_closed_form_first_order_and_wall_partition) ... ok
+test_extreme_eps_and_scale_stability (test_answers.TestYoungDalyAndAnalyticalEttr.test_extreme_eps_and_scale_stability) ... ok
+test_invalid_inputs_rejected (test_answers.TestYoungDalyAndAnalyticalEttr.test_invalid_inputs_rejected) ... ok
+test_tiny_zero_and_overflow_ettr_regimes (test_answers.TestYoungDalyAndAnalyticalEttr.test_tiny_zero_and_overflow_ettr_regimes) ... ok
+test_young_daly_and_exact_optimality (test_answers.TestYoungDalyAndAnalyticalEttr.test_young_daly_and_exact_optimality) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 1.202s
+
+OK

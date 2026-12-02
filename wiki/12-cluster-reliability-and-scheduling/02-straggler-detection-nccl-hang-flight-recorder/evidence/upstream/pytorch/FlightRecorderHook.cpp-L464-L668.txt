@@ -1,0 +1,206 @@
+# Source: torch/csrc/distributed/c10d/hooks/FlightRecorderHook.cpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 464-668)
+   464	void FlightRecorderHook::onPre(const PreHookArgs& args) {
+   465	  if (isLifecycleOp(args.name)) {
+   466	    return;
+   467	  }
+   468	  auto device = opDevice(args);
+   469	  const auto& target = targetFor(device);
+   470	  auto* recorder = target.recorder;
+   471	  if (recorder == nullptr) {
+   472	    // The backend serving this op already records it natively.
+   473	    return;
+   474	  }
+   475	  if (!recorder->enabled_) {
+   476	    return;
+   477	  }
+   478	  // Not recorded under an active graph capture, nor when the hook cannot
+   479	  // establish that there is none. The collective does not run here, it runs at
+   480	  // replay, and its Work cannot be polled: querying a CUDA event recorded on a
+   481	  // capturing stream does not merely fail, it invalidates the capture, which
+   482	  // then surfaces from cudaStreamEndCapture nowhere near this code. An entry we
+   483	  // could never observe would also read as a collective that never finished,
+   484	  // i.e. as a hang. Stock ProcessGroupNCCL skips recording under capture too
+   485	  // (initWork's record flag follows whether the work can be enqueued for the
+   486	  // watchdog).
+   487	  //
+   488	  // So "unknown" defaults to "capturing": recording costs the user's graph,
+   489	  // while not recording costs one entry in the trace. That default only bites a
+   490	  // group that reports no device types at all, which cannot serve a collective
+   491	  // through the c10d ops in the first place.
+   492	  if (captureActive(device).value_or(true)) {
+   493	    return;
+   494	  }
+   495	  InflightOp op;
+   496	  op.recorder = recorder;
+   497	  op.name = args.name;
+   498	  op.timed = target.backend && target.backend->collectivesTimingEnabled();
+   499	
+   500	  const bool is_p2p = isP2POp(args.name);
+   501	  size_t collective_seq = 0;
+   502	  size_t p2p_seq = 0;
+   503	  std::tuple<std::string, std::string> pg_name;
+   504	  int rank = 0;
+   505	  {
+   506	    std::lock_guard<std::mutex> lock(mutex_);
+   507	    if (!pg_) {
+   508	      // remove() ran while this hook call was blocked on mutex_.
+   509	      return;
+   510	    }
+   511	    collective_seq = is_p2p ? collective_seq_ : ++collective_seq_;
+   512	    p2p_seq = is_p2p ? ++p2p_seq_ : p2p_seq_;
+   513	    pg_status_->lastEnqueuedSeq = static_cast<int64_t>(args.op_id);
+   514	    pg_status_->lastEnqueuedWorkName = std::string(hookOpName(args.name));
+   515	    pg_name = std::make_tuple(pg_->getGroupName(), pg_->getGroupDesc());
+   516	    rank = pg_->getRank();
+   517	  }
+   518	
+   519	  // Recording happens outside mutex_ because recordWithResetEnabled() gathers
+   520	  // a traceback, which takes the GIL, and remove() blocks on mutex_ with the
+   521	  // GIL held -- see the lock-order note on mutex_. The price is that two
+   522	  // threads issuing collectives on one group can reach the recorder in a
+   523	  // different order than their sequence numbers; the analyzer keys off
+   524	  // collective_seq_id, not record order.
+   525	  //
+   526	  // No events are published. The hook owns none: completion comes from the op's
+   527	  // Work in the post-hook, and an event the hook recorded on the caller's
+   528	  // stream would say nothing about a collective the backend runs on a stream of
+   529	  // its own.
+   530	  const bool mirror_inputs =
+   531	      args.output_tensors.empty() && recordsInPlace(args.name);
+   532	  op.trace_id = recorder->recordWithResetEnabled(
+   533	      pg_id_,
+   534	      pg_name,
+   535	      collective_seq,
+   536	      p2p_seq,
+   537	      static_cast<size_t>(args.op_id),
+   538	      profilingName(args, target.name, rank),
+   539	      args.input_tensors,
+   540	      mirror_inputs ? args.input_tensors : args.output_tensors,
+   541	      /*start=*/nullptr,
+   542	      /*end=*/nullptr,
+   543	      target.timeout,
+   544	      pg_status_,
+   545	      is_p2p);
+   546	
+   547	  // Destroyed after the lock is released, with the Works they hold.
+   548	  std::vector<InflightOp> evicted;
+   549	  std::lock_guard<std::mutex> lock(mutex_);
+   550	  if (!pg_) {
+   551	    // remove() ran while this entry was being recorded. Nothing to wait on any
+   552	    // more; the entry stays un-retired.
+   553	    return;
+   554	  }
+   555	  inflight_[args.op_id] = std::move(op);
+   556	  // An op whose work never completes -- a real hang -- must not grow this
+   557	  // without bound, and there is nothing to gain from waiting on an op whose
+   558	  // entry the ring buffer has already overwritten (retire_completed would no-op
+   559	  // on it), so the buffer's own capacity is the bound.
+   560	  while (inflight_.size() > max_inflight_) {
+   561	    auto oldest = inflight_.begin();
+   562	    evicted.push_back(std::move(oldest->second));
+   563	    inflight_.erase(oldest);
+   564	  }
+   565	}
+   566	
+   567	void FlightRecorderHook::onAbort() {
+   568	  static const bool dump_on_timeout =
+   569	      getCvarBool(TORCH_FR_DUMP_ON_TIMEOUT, true);
+   570	  if (!dump_on_timeout) {
+   571	    return;
+   572	  }
+   573	  // Only the default backend's instance reaches disk: ProcessGroup routes
+   574	  // registerAbortHook to the default backend, so that is the one whose failure
+   575	  // we are reacting to. Stock is the same shape -- the only DebugInfoWriter
+   576	  // caller is ProcessGroupNCCL::dumpDebuggingInfo -- and it keeps a trace from
+   577	  // one backend out of another backend's dump file.
+   578	  if (default_target_.recorder == nullptr) {
+   579	    return;
+   580	  }
+   581	  // At most one dump per process. A failure is observed by every process group
+   582	  // sharing the fabric, by the backend's watchdog and by the next synchronous
+   583	  // collective, and every dump targets the same file, so the later ones would
+   584	  // only overwrite the snapshot closest to the failure.
+   585	  //
+   586	  // The loser of the race waits on the mutex instead of returning right away:
+   587	  // the thread that detects the failure is usually a watchdog, while the thread
+   588	  // that runs ::abort() is the next synchronous collective on the main thread.
+   589	  // Letting that one run ahead would terminate the process with the trace half
+   590	  // written, which is exactly the post-mortem this exists to produce. The wait
+   591	  // is bounded -- the dump only queries events, it never synchronizes on the
+   592	  // device. Both statics live in libtorch_cpu, the single library that holds
+   593	  // the recorder, so there is one instance of them per process.
+   594	  static std::mutex dump_mutex;
+   595	  static bool dumped = false;
+   596	  std::lock_guard<std::mutex> lock(dump_mutex);
+   597	  if (dumped) {
+   598	    return;
+   599	  }
+   600	  // One shot whatever the outcome: retrying a dump that already failed once
+   601	  // would just repeat itself on every watchdog tick.
+   602	  dumped = true;
+   603	  // No mutex_ here. The abort hook fires from inside the backend, on a thread
+   604	  // that may hold backend locks, whereas onPre/onPost take mutex_ and then the
+   605	  // recorder's; keeping this path off mutex_ leaves that order intact.
+   606	  LOG(ERROR) << "FlightRecorderHook: dumping trace on collective failure";
+   607	
+   608	  // Stack traces are most of a post-mortem's value -- without them every
+   609	  // culprit torchfrtrace reports has no code location -- but symbolizing one
+   610	  // may need the GIL, and this runs on a watchdog thread or on a rank about to
+   611	  // ::abort(), where blocking on the GIL would lose the very dump we are here
+   612	  // to write. So attempt it with traces under a bounded wait and retry without
+   613	  // them if that does not land in time. Stock ProcessGroupNCCL's heartbeat
+   614	  // monitor does exactly this, and reads the same two env vars.
+   615	  bool include_stack_traces = getCvarBool(TORCH_INCLUDE_STACK_TRACE, true);
+   616	  const auto only_active = getCvarBool(TORCH_INCLUDE_ONLY_ACTIVE, false);
+   617	  const std::chrono::milliseconds wait{
+   618	      getCvarInt(TORCH_FR_WAIT_TIMEOUT_DUMP_MILSEC, 15 * 1000)};
+   619	  // ~future joins, so an attempt that ran out of time may not be destroyed
+   620	  // here: that would restore the unbounded wait this exists to avoid. Park it
+   621	  // in a leaked list instead. At most two per process, since onAbort is
+   622	  // one-shot.
+   623	  static auto* abandoned = new std::vector<std::future<void>>();
+   624	  while (true) {
+   625	    std::future<void> dump;
+   626	    try {
+   627	      dump = std::async(
+   628	          std::launch::async,
+   629	          [include_stack_traces,
+   630	           only_active,
+   631	           backend = default_target_.name]() {
+   632	            try {
+   633	              if (!try_dump_fr_trace_file(
+   634	                      /*includeCollectives=*/true,
+   635	                      include_stack_traces,
+   636	                      only_active,
+   637	                      backend)) {
+   638	                // Recorder off, or no rank was ever set, which means nothing
+   639	                // was recorded either.
+   640	                LOG(ERROR) << "FlightRecorderHook: no trace to dump.";
+   641	              }
+   642	            } catch (const std::exception& e) {
+   643	              LOG(ERROR) << "FlightRecorderHook: trace dump failed: "
+   644	                         << e.what();
+   645	            } catch (...) {
+   646	              LOG(ERROR) << "FlightRecorderHook: trace dump failed.";
+   647	            }
+   648	          });
+   649	    } catch (const std::exception& e) {
+   650	      LOG(ERROR) << "FlightRecorderHook: cannot start trace dump: " << e.what();
+   651	      return;
+   652	    }
+   653	    if (dump.wait_for(wait) == std::future_status::ready) {
+   654	      return;
+   655	    }
+   656	    abandoned->push_back(std::move(dump));
+   657	    if (!include_stack_traces) {
+   658	      LOG(ERROR) << "FlightRecorderHook: trace dump did not finish within "
+   659	                 << wait.count() << " ms, giving up.";
+   660	      return;
+   661	    }
+   662	    LOG(ERROR) << "FlightRecorderHook: trace dump did not finish within "
+   663	               << wait.count()
+   664	               << " ms, retrying without stack traces. Set "
+   665	                  "TORCH_INCLUDE_STACK_TRACE=0 to skip the first attempt.";
+   666	    include_stack_traces = false;
+   667	  }
+   668	}

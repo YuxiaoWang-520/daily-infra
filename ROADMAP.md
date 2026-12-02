@@ -8,20 +8,9 @@
 
 ---
 
-## 当前活跃推进方向
+## 全书主干完成总览（第 1—12 章，共 63 篇全部已发布）
 
-### 收官第 12 章：大规模集群调度、故障自愈与可靠性（`12-cluster-reliability-and-scheduling`，4 节审查修复中）
-
-| 顺序 | 节号 | 拟定主问题 | 绑定的工程场景 | 状态 |
-| --- | --- | --- | --- | --- |
-| 1 | `12.01` | 万卡集群投产前如何做节点筛选，静默计算错误（SDC）为何比硬件宕机更危险？ | ABFT 校验和、跨卡投票、DCGM／XID 与四级筛卡漏斗 | **审查修复中** |
-| 2 | `12.02` | 训练慢卡（Straggler）与集体通信 Hang 怎样用 NCCL Watchdog、Flight Recorder 与时间轴精准定位？ | 首报者幻觉、`fr_trace` 四类 Hang、NCCL RAS 与 MAD 慢卡检测 | **审查修复中** |
-| 3 | `12.03` | 大规模训练故障频发时，弹性容错、热备节点与快速重启怎样决定有效训练时间（ETTR／Goodput）？ | Young-Daly 周期、Poisson 更新过程 ETTR、Erlang-B 热备池与弹性缩容 | **审查修复中** |
-| 4 | `12.04` | 多机推理集群怎样结合 KV 感知路由、冷启动与 SLO 指标做自动扩缩容和单百万 Token 成本建模？ | vLLM `kv_events` 路由、冷启动／优雅排空扩缩容与 `$/1M tokens` 经济模型 | **审查修复中** |
-
----
-
-## 已成形的基础与核心章节（第 1—11 章，共 59 篇）
+截至 `2026-12-02`，AI Infra 教科书全书 12 章（共 63 篇完整小节）已全部通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -36,14 +25,20 @@
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](wiki/09-networking-and-rdma/README.md) | 4／4 | 机内 PCIe／NVLink／NVSwitch → RDMA Verbs 与 GPUDirect → RoCEv2 无损拥塞控制 → NCCL 算法选型与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](wiki/10-post-training-and-rl-infra/README.md) | 4／4 | SFT／DPO／PPO／GRPO 多角色架构 → Colocate／分离与 VMM 卸载 → 跨引擎权重同步 → 长尾 Rollout 与异步流水线 |
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 4／4 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU |
+| 第 12 章 | [大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) | 4／4 | 集群筛卡与静默计算错误 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 路由、自动扩缩容与成本建模 |
 
 ---
 
-## 后续专题章计划（第 12 章收官）
+## 后续工作日日更扩展方向（第 13 章及既有章节进阶）
 
-| 方向 | 规划章目录 | 核心问题链（4 节） | 所需基础 |
+日常工作日定时任务将继续严格遵循每工作日最多一篇，在以下前沿方向立纲推进或向既有章节追加进阶小节：
+
+| 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 大规模集群调度、故障自愈与可靠性 | `12-cluster-reliability-and-scheduling` | 节点筛选与静默计算错误（SDC）→ 慢卡检测与 NCCL hang（Flight Recorder）→ 弹性容错与低开销重启 → 推理路由、自动扩缩容与算力成本建模 | 第 4、5、6、9、10 章 |
+| Blackwell／FP4（NVFP4／MXFP4）与微缩放量化 | 第 8 章进阶（`08.07`） | 块大小 16／32 微缩放格式与 `tcgen05` 张量核指令怎样改变训练与推理边界？ | `08.04`、`08.05`、`11.03` |
+| 多模态与长视频 VLM 推理与训练系统 | 新开第 13 章或第 4／7 章进阶 | 视觉 Encoder 与 LLM 异构流水、动态分辨率 Token 打包与多模态 KV Cache 管理 | 第 4、7、10 章 |
+| MoE 大规模 EP 通信计算重叠（DeepEP／DualPipe） | 第 5／9 章进阶 | 低延迟 Decode Dispatch／Combine 与 Prefill 双向流水怎样隐藏跨机 AllToAll？ | `05.07`、`09.02`—`09.04` |
+| 存储系统与分级 KV Offload（NVMe／CXL／分布式缓存） | 新开第 13 章 | 多层 KV Cache 卸载（LMCache／Mooncake）与大规模训练数据集分布式缓存设计 | `04.06`、`04.08`、`07.01`、`12.04` |
 
 ---
 

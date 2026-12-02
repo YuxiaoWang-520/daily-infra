@@ -1,0 +1,177 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/agent/server/api.py#L523-L696
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/agent/server/api.py (lines 523-696)
+
+   523	    @prof
+   524	    def _rendezvous(self, worker_group: WorkerGroup) -> None:
+   525	        r"""Run rendezvous for the workers specified by the worker spec.
+   526	
+   527	        Assigns workers a new global rank and world size.
+   528	        Updates the rendezvous store for the worker group.
+   529	        """
+   530	        spec = worker_group.spec
+   531	
+   532	        with self.record_duration("RENDEZVOUS"):
+   533	            rdzv_info = spec.rdzv_handler.next_rendezvous()
+   534	        store = rdzv_info.store
+   535	        group_rank = rdzv_info.rank
+   536	        group_world_size = rdzv_info.world_size
+   537	
+   538	        # master_addr/master_port could be explicitly overridden
+   539	        # TODO: BC - specific to static rdzv and can be simplified further
+   540	        master_addr = spec.master_addr or rdzv_info.bootstrap_store_info.master_addr
+   541	        master_port = spec.master_port or rdzv_info.bootstrap_store_info.master_port
+   542	
+   543	        self._store = store
+   544	
+   545	        with self.record_duration("ASSIGN_WORKER_RANKS"):
+   546	            workers = self._assign_worker_ranks(
+   547	                store, group_rank, group_world_size, spec
+   548	            )
+   549	        worker_group.workers = workers
+   550	        worker_group.store = store
+   551	        worker_group.group_rank = group_rank
+   552	        worker_group.group_world_size = group_world_size
+   553	        worker_group.master_addr = master_addr
+   554	        worker_group.master_port = master_port
+   555	
+   556	        restart_count = spec.max_restarts - self._remaining_restarts
+   557	
+   558	        logger.info(
+   559	            "[%(role)s] Rendezvous complete for workers. Result:\n"
+   560	            "  restart_count=%(restart_count)s\n"
+   561	            "  master_addr=%(master_addr)s\n"
+   562	            "  master_port=%(master_port)s\n"
+   563	            "  group_rank=%(group_rank)s\n"
+   564	            "  group_world_size=%(group_world_size)s\n"
+   565	            "  local_ranks=%(local_ranks)s\n"
+   566	            "  role_ranks=%(role_ranks)s\n"
+   567	            "  global_ranks=%(global_ranks)s\n"
+   568	            "  role_world_sizes=%(role_world_sizes)s\n"
+   569	            "  global_world_sizes=%(global_world_sizes)s\n"
+   570	            "  event_log_handler=%(event_log_handler)s\n",
+   571	            {
+   572	                "role": spec.role,
+   573	                "restart_count": restart_count,
+   574	                "master_addr": master_addr,
+   575	                "master_port": master_port,
+   576	                "group_rank": group_rank,
+   577	                "group_world_size": group_world_size,
+   578	                "local_ranks": [worker.local_rank for worker in workers],
+   579	                "role_ranks": [worker.role_rank for worker in workers],
+   580	                "global_ranks": [worker.global_rank for worker in workers],
+   581	                "role_world_sizes": [worker.role_world_size for worker in workers],
+   582	                "global_world_sizes": [worker.world_size for worker in workers],
+   583	                "event_log_handler": spec.event_log_handler,
+   584	            },
+   585	        )
+   586	
+   587	    # pyre-fixme[56]: Pyre was not able to infer the type of the decorator
+   588	    #  `torch.distributed.elastic.metrics.prof`.
+   589	    @prof
+   590	    def _assign_worker_ranks(
+   591	        self, store, group_rank: int, group_world_size: int, spec: WorkerSpec
+   592	    ) -> list[Worker]:
+   593	        """Determine proper ranks for worker processes.
+   594	
+   595	        Fast Path: when all workers have the same role and world size. We calculate
+   596	        the global rank to be group_rank * group_world_size + local_rank. And the
+   597	        `role_world_size` is the same as `global_world_size`. No TCP store is used in
+   598	        this case. This is only enabled when users set the environment variable
+   599	        `TORCH_ELASTIC_WORKER_IDENTICAL` to 1.
+   600	
+   601	        Time complexity: each worker O(1), overall O(1)
+   602	
+   603	        Slow Path: when workers have different roles and world sizes. We use the
+   604	        following algorithm:
+   605	
+   606	        1. Each agent writes its configuration(group_rank, group_world_size
+   607	           , num_workers) to the common store.
+   608	        2. The rank 0 agent reads all the role_info from the store and
+   609	           determines each agent's worker ranks.
+   610	        3. Determine the global rank: the global rank of the workers is computed
+   611	           by cumulative sum of the local_world_size for all workers in front of it.
+   612	           For efficiency reasons each worker is assigned a base global rank
+   613	           such that its workers are in the range [base_global_rank,
+   614	           base_global_rank + local_world_size).
+   615	        4. Determine the role rank: The role rank is determined using the algorithms
+   616	           in the point 3 with the exception that the ranks are calculated with
+   617	           respect to the role name.
+   618	        5. The rank 0 agent writes the assigned ranks to the store.
+   619	        6. Each agent reads the assigned ranks from the store.
+   620	
+   621	        Time complexity: each worker O(1), rank0 O(n), overall O(n)
+   622	        """
+   623	
+   624	        if os.environ.get("TORCH_ELASTIC_WORKER_IDENTICAL", "0") == "1":
+   625	            global_world_size = group_world_size * spec.local_world_size
+   626	            base_global_rank = group_rank * spec.local_world_size
+   627	            base_role_rank = base_global_rank
+   628	            role_world_size = global_world_size
+   629	        else:
+   630	            ROLE_INFO_PREFIX = "torchelastic/role_info/"
+   631	            ASSIGNED_RANKS_PREFIX = "torchelastic/assigned_ranks/"
+   632	
+   633	            agent_role_info = _RoleInstanceInfo(
+   634	                spec.role, group_rank, spec.local_world_size
+   635	            )
+   636	            store.set(f"{ROLE_INFO_PREFIX}{group_rank}", agent_role_info.serialize())
+   637	
+   638	            # tcp store is collocated with rank 0 so we can use it to do extra compute to reduce overall # of operations.
+   639	            if group_rank == 0:
+   640	                role_infos_bytes = store.multi_get(
+   641	                    [f"torchelastic/role_info/{i}" for i in range(group_world_size)]
+   642	                )
+   643	                role_infos = [
+   644	                    _RoleInstanceInfo.deserialize(info_bytes)
+   645	                    for info_bytes in role_infos_bytes
+   646	                ]
+   647	
+   648	                role_sizes = defaultdict(lambda: 0)
+   649	                global_size = 0
+   650	                for role_info in role_infos:
+   651	                    role_sizes[role_info.role] += role_info.local_world_size
+   652	                    global_size += role_info.local_world_size
+   653	
+   654	                base_global_rank = 0
+   655	                role_ranks = defaultdict(lambda: 0)
+   656	
+   657	                keys = []
+   658	                values = []
+   659	                for i, role_info in enumerate(role_infos):
+   660	                    keys.append(f"{ASSIGNED_RANKS_PREFIX}{i}")
+   661	                    values.append(
+   662	                        json.dumps(
+   663	                            [
+   664	                                base_global_rank,
+   665	                                global_size,
+   666	                                role_ranks[role_info.role],
+   667	                                role_sizes[role_info.role],
+   668	                            ]
+   669	                        )
+   670	                    )
+   671	
+   672	                    base_global_rank += role_info.local_world_size
+   673	                    role_ranks[role_info.role] += role_info.local_world_size
+   674	
+   675	                store.multi_set(keys, values)
+   676	
+   677	            # get will block until the data is available in the store.
+   678	            (
+   679	                base_global_rank,
+   680	                global_world_size,
+   681	                base_role_rank,
+   682	                role_world_size,
+   683	            ) = json.loads(store.get(f"{ASSIGNED_RANKS_PREFIX}{group_rank}"))
+   684	
+   685	        workers = []
+   686	        for local_rank in range(spec.local_world_size):
+   687	            worker = Worker(
+   688	                local_rank=local_rank,
+   689	                global_rank=base_global_rank + local_rank,
+   690	                role_rank=base_role_rank + local_rank,
+   691	                world_size=global_world_size,
+   692	                role_world_size=role_world_size,
+   693	            )
+   694	            workers.append(worker)
+   695	        return workers
+   696	

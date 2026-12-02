@@ -1,0 +1,72 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/agent/server/api.py#L699-L767
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/agent/server/api.py (lines 699-767)
+
+   699	    @prof
+   700	    def _initialize_workers(self, worker_group: WorkerGroup) -> None:
+   701	        r"""Start a fresh set of workers for the worker_group.
+   702	
+   703	        Essentially, a rendezvous followed by a ``start_workers``.
+   704	        The caller should first call ``_stop_workers()`` to stop running workers
+   705	        prior to calling this method.
+   706	
+   707	        Optimistically sets the state of the worker group that
+   708	        just started as ``HEALTHY`` and delegates the actual monitoring
+   709	        of state to ``_monitor_workers()`` method
+   710	        """
+   711	        role = worker_group.spec.role
+   712	        logger.info("[%s] Rendezvous'ing worker group", role)
+   713	
+   714	        # TODO after stopping workers, wait at least monitor_interval*2 for
+   715	        # workers on different nodes to fail on a collective op before waiting
+   716	        # on the rdzv barrier, this way we ensure that nodes enter rdzv
+   717	        # at around the same time and reduce false positive rdzv timeout errors
+   718	        self._rendezvous(worker_group)
+   719	
+   720	        logger.info("[%s] Starting worker group", role)
+   721	        worker_ids = self._start_workers(worker_group)
+   722	        for local_rank, w_id in worker_ids.items():
+   723	            worker = worker_group.workers[local_rank]
+   724	            worker.id = w_id
+   725	            record(
+   726	                self._construct_event("START", EventSource.WORKER, worker),
+   727	                worker_group.spec.event_log_handler,
+   728	            )
+   729	
+   730	        worker_group.state = WorkerState.HEALTHY
+   731	
+   732	    # pyre-fixme[56]: Pyre was not able to infer the type of the decorator
+   733	    #  `torch.distributed.elastic.metrics.prof`.
+   734	    @prof
+   735	    def _restart_workers(self, worker_group: WorkerGroup) -> None:
+   736	        """Restart (stops, rendezvous, starts) all local workers in the group."""
+   737	        role = worker_group.spec.role
+   738	        logger.info("[%s] Stopping worker group", role)
+   739	        self._stop_workers(worker_group)
+   740	        worker_group.state = WorkerState.STOPPED
+   741	        self._initialize_workers(worker_group)
+   742	
+   743	    # pyre-fixme[56]: Pyre was not able to infer the type of the decorator
+   744	    #  `torch.distributed.elastic.metrics.prof`.
+   745	    @prof
+   746	    def run(self, role: str = DEFAULT_ROLE) -> RunResult:
+   747	        start_time = time.monotonic()
+   748	        shutdown_called: bool = False
+   749	        try:
+   750	            result = self._invoke_run(role)
+   751	            self._total_execution_time = int(time.monotonic() - start_time)
+   752	            self._record_metrics(result)
+   753	            self._record_worker_events(result)
+   754	            return result
+   755	        except RendezvousGracefulExitError as e:
+   756	            logger.info("Rendezvous gracefully exited: %s", e)
+   757	        except SignalException as e:
+   758	            logger.warning("Received %s death signal, shutting down workers", e.sigval)
+   759	            self._shutdown(e.sigval, timeout=self._shutdown_timeout)
+   760	            shutdown_called = True
+   761	            raise
+   762	        finally:
+   763	            if not shutdown_called:
+   764	                self._shutdown(timeout=self._shutdown_timeout)
+   765	            # record the execution time in case there were any exceptions during run.
+   766	            self._total_execution_time = int(time.monotonic() - start_time)
+   767	

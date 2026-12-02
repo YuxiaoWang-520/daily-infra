@@ -1,0 +1,135 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/rendezvous/dynamic_rendezvous.py#L434-L565
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/rendezvous/dynamic_rendezvous.py (lines 434-565)
+
+   434	    def sync(self) -> bool | None:
+   435	        """See base class."""
+   436	        state_bits: bytes | None = None
+   437	
+   438	        token = None
+   439	
+   440	        has_set: bool | None
+   441	
+   442	        if self._dirty:
+   443	            has_set = False
+   444	
+   445	            state_bits = pickle.dumps(self._state)
+   446	
+   447	            set_response = self._backend.set_state(state_bits, self._token)
+   448	            if set_response is not None:
+   449	                state_bits, token, has_set = set_response
+   450	        else:
+   451	            has_set = None
+   452	
+   453	            if self._cache_duration > 0:
+   454	                # Avoid overloading the backend if we are asked to retrieve the
+   455	                # state repeatedly. Try to serve the cached state.
+   456	                if self._last_sync_time >= max(
+   457	                    time.monotonic() - self._cache_duration, 0
+   458	                ):
+   459	                    return None
+   460	
+   461	            get_response = self._backend.get_state()
+   462	            if get_response is not None:
+   463	                state_bits, token = get_response
+   464	
+   465	        if state_bits is not None:
+   466	            try:
+   467	                self._state = pickle.loads(state_bits)
+   468	            except pickle.PickleError as exc:
+   469	                raise RendezvousStateError(
+   470	                    "The rendezvous state is corrupt. See inner exception for details."
+   471	                ) from exc
+   472	        else:
+   473	            self._state = _RendezvousState()
+   474	
+   475	        if has_set and self._dead_nodes and logger.isEnabledFor(logging.DEBUG):
+   476	            node_list = ", ".join(f"'{dead_node}'" for dead_node in self._dead_nodes)
+   477	
+   478	            msg = (
+   479	                f"As part of the sync operation the node(s) {node_list} have been removed from the "
+   480	                f"rendezvous '{self._settings.run_id}' since they had no heartbeat."
+   481	            )
+   482	            self._record(message=msg)
+   483	            logger.debug(msg)
+   484	
+   485	        self._token = token
+   486	
+   487	        self._dirty = False
+   488	
+   489	        self._last_sync_time = time.monotonic()
+   490	
+   491	        self._sanitize()
+   492	
+   493	        return has_set
+   494	
+   495	    def _sanitize(self) -> None:
+   496	        state = self._state
+   497	
+   498	        expire_time = datetime.now(UTC) - (
+   499	            self._settings.keep_alive_interval * self._settings.keep_alive_max_attempt
+   500	        )
+   501	
+   502	        # Filter out the dead nodes.
+   503	        self._dead_nodes = [
+   504	            node
+   505	            for node, last_heartbeat in state.last_heartbeats.items()
+   506	            if last_heartbeat < expire_time
+   507	        ]
+   508	
+   509	        participant_removed = False
+   510	
+   511	        for dead_node in self._dead_nodes:
+   512	            msg = f"Detected dead node '{dead_node}', removing it from the rendezvous"
+   513	            logger.debug(msg)
+   514	            del state.last_heartbeats[dead_node]
+   515	
+   516	            try:
+   517	                del state.participants[dead_node]
+   518	
+   519	                participant_removed = True
+   520	            except KeyError:
+   521	                pass
+   522	
+   523	            try:
+   524	                state.wait_list.remove(dead_node)
+   525	            except KeyError:
+   526	                pass
+   527	
+   528	            try:
+   529	                state.redundancy_list.remove(dead_node)
+   530	            except KeyError:
+   531	                pass
+   532	
+   533	        if participant_removed:
+   534	            # Common epilogue shared with the _remove_from_participants()
+   535	            # function of _DistributedRendezvousOpExecutor.
+   536	            _remove_participant_epilogue(state, self._settings)
+   537	
+   538	    def mark_dirty(self) -> None:
+   539	        """See base class.
+   540	
+   541	        If the local rendezvous state is dirty, the next sync call will try to
+   542	        write the changes back to the backend. However this attempt might fail
+   543	        if another node, which had the same state, also made changes and wrote
+   544	        them before us.
+   545	        """
+   546	        self._dirty = True
+   547	
+   548	
+   549	class _Action(Enum):
+   550	    """Specifies the possible actions based on the state of the rendezvous."""
+   551	
+   552	    KEEP_ALIVE = 1
+   553	    ADD_TO_PARTICIPANTS = 2
+   554	    ADD_TO_WAIT_LIST = 3
+   555	    ADD_TO_REDUNDANCY_LIST = 4
+   556	    REMOVE_FROM_PARTICIPANTS = 5
+   557	    REMOVE_FROM_WAIT_LIST = 6
+   558	    REMOVE_FROM_REDUNDANCY_LIST = 7
+   559	    MARK_RENDEZVOUS_COMPLETE = 8
+   560	    MARK_RENDEZVOUS_CLOSED = 9
+   561	    SYNC = 10
+   562	    ERROR_CLOSED = 11
+   563	    ERROR_TIMEOUT = 12
+   564	    FINISH = 13
+   565	

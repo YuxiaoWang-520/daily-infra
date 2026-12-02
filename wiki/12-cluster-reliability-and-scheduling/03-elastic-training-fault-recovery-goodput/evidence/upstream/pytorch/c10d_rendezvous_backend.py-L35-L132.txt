@@ -1,0 +1,101 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/rendezvous/c10d_rendezvous_backend.py#L35-L132
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/rendezvous/c10d_rendezvous_backend.py (lines 35-132)
+
+    35	class C10dRendezvousBackend(RendezvousBackend):
+    36	    """Represents a C10d-backed rendezvous backend.
+    37	
+    38	    Args:
+    39	        store:
+    40	            The :py:class:`torch.distributed.Store` instance to use to
+    41	            communicate with the C10d store.
+    42	        run_id:
+    43	            The run id of the rendezvous.
+    44	    """
+    45	
+    46	    # See the explanation in the __init__ method.
+    47	    _NULL_SENTINEL = "Y2FuaW1hZGFt"
+    48	
+    49	    _store: Store
+    50	    _key: str
+    51	
+    52	    def __init__(self, store: Store, run_id: str) -> None:
+    53	        if not run_id:
+    54	            raise ValueError("The run id must be a non-empty string.")
+    55	
+    56	        self._store = store
+    57	
+    58	        self._key = "torch.rendezvous." + run_id
+    59	
+    60	        # The read operation of a store blocks the caller until the specified
+    61	        # key becomes available. This behavior makes it tricky to use a store
+    62	        # as a regular key-value dictionary.
+    63	        #
+    64	        # As a workaround we initially set a sentinel value as the rendezvous
+    65	        # state. Whenever this value gets returned we treat it as a None.
+    66	        self._call_store("compare_set", self._key, "", self._NULL_SENTINEL)
+    67	
+    68	    @property
+    69	    def name(self) -> str:
+    70	        """See base class."""
+    71	        return "c10d"
+    72	
+    73	    def get_state(self) -> tuple[bytes, Token] | None:
+    74	        """See base class."""
+    75	        base64_state: bytes = self._call_store("get", self._key)
+    76	
+    77	        return self._decode_state(base64_state)
+    78	
+    79	    def set_state(
+    80	        self, state: bytes, token: Token | None = None
+    81	    ) -> tuple[bytes, Token, bool] | None:
+    82	        """See base class."""
+    83	        base64_state_str: str = b64encode(state).decode()
+    84	
+    85	        if token:
+    86	            # Shortcut if we know for sure that the token is not valid.
+    87	            if not isinstance(token, bytes):
+    88	                result = self.get_state()
+    89	                if result is not None:
+    90	                    return *result, False
+    91	                return None
+    92	
+    93	            token = token.decode()
+    94	        else:
+    95	            token = self._NULL_SENTINEL
+    96	
+    97	        base64_state: bytes = self._call_store(
+    98	            "compare_set", self._key, token, base64_state_str
+    99	        )
+   100	
+   101	        state_token_pair = self._decode_state(base64_state)
+   102	        if state_token_pair is None:
+   103	            return None
+   104	
+   105	        new_state, new_token = state_token_pair
+   106	
+   107	        # C10d Store's compare_set method does not offer an easy way to find out
+   108	        # whether our write attempt was successful. As a brute-force solution we
+   109	        # perform a bitwise comparison of our local state and the remote state.
+   110	        return new_state, new_token, new_state == state
+   111	
+   112	    def _call_store(self, store_op: str, *args, **kwargs) -> Any:
+   113	        try:
+   114	            return getattr(self._store, store_op)(*args, **kwargs)
+   115	        except (ValueError, RuntimeError, TimeoutError) as exc:
+   116	            raise RendezvousConnectionError(
+   117	                "The connection to the C10d store has failed. See inner exception for details."
+   118	            ) from exc
+   119	
+   120	    def _decode_state(self, base64_state: bytes) -> tuple[bytes, Token] | None:
+   121	        if base64_state == self._NULL_SENTINEL.encode():
+   122	            return None
+   123	
+   124	        try:
+   125	            state = b64decode(base64_state)
+   126	        except binascii.Error as exc:
+   127	            raise RendezvousStateError(
+   128	                "The state object is corrupt. See inner exception for details."
+   129	            ) from exc
+   130	
+   131	        return state, base64_state
+   132	

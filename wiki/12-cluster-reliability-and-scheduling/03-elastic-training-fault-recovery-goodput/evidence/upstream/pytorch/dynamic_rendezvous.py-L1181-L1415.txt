@@ -1,0 +1,238 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/rendezvous/dynamic_rendezvous.py#L1181-L1415
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/rendezvous/dynamic_rendezvous.py (lines 1181-1415)
+
+  1181	    def next_rendezvous(self) -> RendezvousInfo:
+  1182	        """See base class."""
+  1183	        msg = (
+  1184	            f"The node '{self._this_node}' attempts to join the next round of the rendezvous "
+  1185	            f"'{self._settings.run_id}'."
+  1186	        )
+  1187	        self._record(message=msg)
+  1188	        logger.info(msg)
+  1189	
+  1190	        try:
+  1191	            self._stop_heartbeats()
+  1192	
+  1193	            # Delay the execution for a small random amount of time if this is our
+  1194	            # first run. This will slightly skew the rendezvous attempts across the
+  1195	            # nodes and reduce the load on the backend.
+  1196	            if self._state_holder.state.round == 0:
+  1197	                _delay(seconds=(0, 0.3))
+  1198	
+  1199	            exit_op = _RendezvousExitOp()
+  1200	            join_op = _RendezvousJoinOp()
+  1201	
+  1202	            deadline = self._get_deadline(self._settings.timeout.join)
+  1203	            self._op_executor.run(exit_op, deadline)
+  1204	            self._op_executor.run(join_op, deadline, self._get_deadline)
+  1205	
+  1206	            self._start_heartbeats()
+  1207	
+  1208	            rank, world_size = self._get_world()
+  1209	            store = self._get_store()
+  1210	
+  1211	        except Exception as e:
+  1212	            self._record(
+  1213	                message=f"{type(e).__name__}: {str(e)}",
+  1214	                node_state=NodeState.FAILED,
+  1215	            )
+  1216	            raise
+  1217	
+  1218	        msg = (
+  1219	            f"The node '{self._this_node}' has joined round {self._state_holder.state.round} of "
+  1220	            f"the rendezvous '{self._settings.run_id}' as rank {rank} in a world of size "
+  1221	            f"{world_size}."
+  1222	        )
+  1223	        self._record(message=msg, rank=rank)
+  1224	        logger.info(msg)
+  1225	
+  1226	        # opt-out option of TCPStore sharing
+  1227	        if os.getenv("TORCH_DISABLE_SHARE_RDZV_TCP_STORE", "0") == "1":
+  1228	            bootstrap_store_info = RendezvousStoreInfo.build(
+  1229	                rank, store, local_addr=self._this_node.addr
+  1230	            )
+  1231	            return RendezvousInfo(
+  1232	                store,
+  1233	                rank,
+  1234	                world_size,
+  1235	                bootstrap_store_info,
+  1236	            )
+  1237	
+  1238	        # This will only be hit when TCPStore sharing is enabled.
+  1239	        # Rebuild bootstrap store info when this is the first rendezvous or
+  1240	        # when the node became rank 0 but hasn't created a TCP store server
+  1241	        # yet (rank changed between rounds due to elastic membership changes).
+  1242	        if self._bootstrap_store_info is None or (
+  1243	            rank == 0 and self._shared_tcp_store_server is None
+  1244	        ):
+  1245	            server_port = 0
+  1246	            if rank == 0:
+  1247	                self._shared_tcp_store_server = self._create_tcp_store_server(
+  1248	                    self._this_node.addr, server_port
+  1249	                )
+  1250	                server_port = self._shared_tcp_store_server.port
+  1251	            self._bootstrap_store_info = RendezvousStoreInfo.build(
+  1252	                rank,
+  1253	                store,
+  1254	                local_addr=self._this_node.addr,
+  1255	                server_port=server_port,  # For non-0 rank, this is a no-op
+  1256	            )
+  1257	
+  1258	        if self._bootstrap_store_info is None:
+  1259	            raise AssertionError
+  1260	        if rank == 0:
+  1261	            if self._shared_tcp_store_server is None:
+  1262	                raise AssertionError
+  1263	
+  1264	        return RendezvousInfo(
+  1265	            store,
+  1266	            rank,
+  1267	            world_size,
+  1268	            self._bootstrap_store_info,  # type: ignore[assignment]
+  1269	        )
+  1270	
+  1271	    def is_closed(self) -> bool:
+  1272	        """See base class."""
+  1273	        try:
+  1274	            with self._heartbeat_lock:
+  1275	                self._state_holder.sync()
+  1276	
+  1277	                return self._state_holder.state.closed
+  1278	
+  1279	        except Exception as e:
+  1280	            self._record(
+  1281	                message=f"{type(e).__name__}: {str(e)}",
+  1282	                node_state=NodeState.FAILED,
+  1283	            )
+  1284	            raise
+  1285	
+  1286	    def set_closed(self) -> None:
+  1287	        """See base class."""
+  1288	        try:
+  1289	            with self._heartbeat_lock:
+  1290	                self._close()
+  1291	        except Exception as e:
+  1292	            self._record(
+  1293	                message=f"{type(e).__name__}: {str(e)}",
+  1294	                node_state=NodeState.FAILED,
+  1295	            )
+  1296	            raise
+  1297	
+  1298	    def num_nodes_waiting(self) -> int:
+  1299	        """See base class."""
+  1300	        try:
+  1301	            with self._heartbeat_lock:
+  1302	                self._state_holder.sync()
+  1303	
+  1304	                return len(self._state_holder.state.wait_list)
+  1305	
+  1306	        except Exception as e:
+  1307	            self._record(
+  1308	                message=f"{type(e).__name__}: {str(e)}",
+  1309	                node_state=NodeState.FAILED,
+  1310	            )
+  1311	            raise
+  1312	
+  1313	    def get_run_id(self) -> str:
+  1314	        """See base class."""
+  1315	        return self._settings.run_id
+  1316	
+  1317	    def shutdown(self) -> bool:
+  1318	        """See base class."""
+  1319	        self._stop_heartbeats()
+  1320	
+  1321	        try:
+  1322	            self._close()
+  1323	
+  1324	            return True
+  1325	        except RendezvousError as ex:
+  1326	            msg = (
+  1327	                f"The node '{self._this_node}' has failed to shutdown the rendezvous "
+  1328	                f"'{self._settings.run_id}' due to an error of type {type(ex).__name__}."
+  1329	            )
+  1330	            self._record(message=msg, node_state=NodeState.FAILED)
+  1331	            logger.warning(msg)
+  1332	
+  1333	            return False
+  1334	        except Exception as e:
+  1335	            self._record(
+  1336	                message=f"{type(e).__name__}: {str(e)}",
+  1337	                node_state=NodeState.FAILED,
+  1338	            )
+  1339	            raise
+  1340	
+  1341	    def _close(self) -> None:
+  1342	        op = _RendezvousCloseOp()
+  1343	
+  1344	        deadline = self._get_deadline(self._settings.timeout.close)
+  1345	
+  1346	        self._op_executor.run(op, deadline)
+  1347	
+  1348	        msg = f"The node '{self._this_node}' has closed the rendezvous '{self._settings.run_id}'."
+  1349	        self._record(message=msg, node_state=NodeState.SUCCEEDED)
+  1350	        logger.info(msg)
+  1351	
+  1352	    @staticmethod
+  1353	    def _keep_alive_weak(weak_self) -> None:
+  1354	        self = weak_self()
+  1355	        if self is not None:
+  1356	            self._keep_alive()
+  1357	
+  1358	    def _keep_alive(self) -> None:
+  1359	        with self._heartbeat_lock:
+  1360	            op = _RendezvousKeepAliveOp()
+  1361	
+  1362	            deadline = self._get_deadline(self._settings.timeout.heartbeat)
+  1363	
+  1364	            try:
+  1365	                self._op_executor.run(op, deadline)
+  1366	
+  1367	                msg = (
+  1368	                    f"The node '{self._this_node}' has sent a keep-alive heartbeat to the rendezvous "
+  1369	                    f"'{self._settings.run_id}'."
+  1370	                )
+  1371	                self._record(message=msg)
+  1372	                logger.debug(msg)
+  1373	            except RendezvousError as ex:
+  1374	                msg = (
+  1375	                    f"The node '{self._this_node}' has failed to send a keep-alive heartbeat to the "
+  1376	                    f"rendezvous '{self._settings.run_id}' due to an error of type {type(ex).__name__}."
+  1377	                )
+  1378	                self._record(message=msg, node_state=NodeState.FAILED)
+  1379	                logger.warning(msg)
+  1380	
+  1381	    def _start_heartbeats(self) -> None:
+  1382	        self._keep_alive_timer = _PeriodicTimer(
+  1383	            self._settings.keep_alive_interval, self._keep_alive_weak, weakref.ref(self)
+  1384	        )
+  1385	
+  1386	        self._keep_alive_timer.set_name(
+  1387	            f"RendezvousKeepAliveTimer_{self._this_node.local_id}"
+  1388	        )
+  1389	
+  1390	        self._keep_alive_timer.start()
+  1391	
+  1392	    def _stop_heartbeats(self) -> None:
+  1393	        if self._keep_alive_timer is None:
+  1394	            return
+  1395	
+  1396	        self._keep_alive_timer.cancel()
+  1397	
+  1398	    def _get_world(self) -> tuple[int, int]:
+  1399	        state = self._state_holder.state
+  1400	
+  1401	        return state.participants[self._this_node], len(state.participants)
+  1402	
+  1403	    def _wrap_store(self, store: Store) -> Store:
+  1404	        key_prefix = (
+  1405	            f"torch.rendezvous.{self._settings.run_id}.{self._state_holder.state.round}"
+  1406	        )
+  1407	
+  1408	        return dist.PrefixStore(key_prefix, store)
+  1409	
+  1410	    def _get_store(self) -> Store:
+  1411	        return self._wrap_store(self._store)
+  1412	
+  1413	    def _get_deadline(self, timeout: timedelta) -> float:
+  1414	        return time.monotonic() + timeout.total_seconds()
+  1415	

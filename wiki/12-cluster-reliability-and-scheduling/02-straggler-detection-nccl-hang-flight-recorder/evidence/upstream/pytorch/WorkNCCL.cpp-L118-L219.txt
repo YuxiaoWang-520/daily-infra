@@ -1,0 +1,103 @@
+# Source: torch/csrc/distributed/c10d/nccl2/WorkNCCL.cpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 118-219)
+   118	WorkNCCL::State::State(
+   119	    ProcessGroupNCCL* comm,
+   120	    cudaStream_t stream,
+   121	    std::chrono::milliseconds timeout)
+   122	    : comm(comm),
+   123	      reconfigureUuid(comm->reconfigure_uuid_),
+   124	      blockingWait(comm->blocking_wait_),
+   125	      stream(
+   126	          at::cuda::getStreamFromExternal(stream, comm->getDevice().index())),
+   127	      workStartTime(std::chrono::steady_clock::now()),
+   128	      timeout(timeout),
+   129	      timingEnabled(comm->collectivesTimingEnabled()),
+   130	      events(std::make_shared<Events>(comm->getEventPool(), timingEnabled)),
+   131	      durationStartEvents(events),
+   132	      futureWorkResult(
+   133	          c10::make_intrusive<c10::ivalue::Future>(c10::AnyEnumType::get())) {}
+   134	
+   135	WorkNCCL::WorkNCCL(
+   136	    ProcessGroupNCCL* comm,
+   137	    cudaStream_t stream,
+   138	    std::chrono::milliseconds timeout_ms,
+   139	    const std::vector<at::Tensor>& inputTensors)
+   140	    : state_(std::make_shared<State>(comm, stream, timeout_ms)),
+   141	      inputTensors_(std::make_shared<InputTensorShelf>(inputTensors)) {}
+   142	
+   143	WorkNCCL::WorkNCCL(
+   144	    ProcessGroupNCCL* comm,
+   145	    cudaStream_t stream,
+   146	    std::chrono::milliseconds timeout_ms,
+   147	    at::Tensor inputTensor)
+   148	    : state_(std::make_shared<State>(comm, stream, timeout_ms)),
+   149	      inputTensors_(std::make_shared<InputTensorShelf>(
+   150	          std::vector<at::Tensor>{std::move(inputTensor)})) {}
+   151	
+   152	WorkNCCL::~WorkNCCL() = default;
+   153	
+   154	void WorkNCCL::recordFunctionStart(
+   155	    std::string_view coll_name,
+   156	    at::ArrayRef<at::Tensor> inputs) {
+   157	  recordFunction_.emplace(at::RecordScope::USER_SCOPE);
+   158	  if (!recordFunction_->isActive()) {
+   159	    return;
+   160	  }
+   161	  // Matches the legacy ProcessGroupNCCL / c10d::Work events: "nccl:<op>"
+   162	  // names, async flag and input shapes. The event spans enqueue only.
+   163	  recordFunction_->_setAsync();
+   164	  const std::string name = c10::str("nccl:", coll_name);
+   165	
+   166	  std::vector<c10::IValue> ivalues;
+   167	  if (!inputs.empty()) {
+   168	    ivalues.assign(inputs.begin(), inputs.end());
+   169	  } else {
+   170	    std::lock_guard<std::mutex> lock(inputTensors_->mutex);
+   171	    ivalues.assign(
+   172	        inputTensors_->tensors.begin(), inputTensors_->tensors.end());
+   173	  }
+   174	  recordFunction_->before(
+   175	      name, c10::ArrayRef<const c10::IValue>(ivalues.data(), ivalues.size()));
+   176	}
+   177	
+   178	void WorkNCCL::recordStart(
+   179	    std::string_view coll_name,
+   180	    at::ArrayRef<at::Tensor> inputs) {
+   181	  recordFunctionStart(coll_name, inputs);
+   182	  state_->events->start->record(state_->stream);
+   183	}
+   184	
+   185	void WorkNCCL::recordEnd() {
+   186	  state_->events->end->record(state_->stream);
+   187	
+   188	  if (recordFunction_ && recordFunction_->isActive()) {
+   189	    recordFunction_->end();
+   190	  }
+   191	}
+   192	
+   193	bool WorkNCCL::State::setTerminalStatus(
+   194	    WorkStatus terminal_status,
+   195	    const std::optional<std::string>& message) {
+   196	  TORCH_INTERNAL_ASSERT(
+   197	      terminal_status == WorkStatus::COMPLETED ||
+   198	      terminal_status == WorkStatus::TIMEDOUT ||
+   199	      terminal_status == WorkStatus::ERROR);
+   200	
+   201	  std::lock_guard<std::mutex> lock(terminalStatusMutex);
+   202	  WorkStatus current = status();
+   203	  if (current == WorkStatus::COMPLETED || current == WorkStatus::TIMEDOUT ||
+   204	      current == WorkStatus::ERROR) {
+   205	    return false;
+   206	  }
+   207	
+   208	  if (terminal_status == WorkStatus::TIMEDOUT) {
+   209	    workException = std::make_exception_ptr(C10_BUILD_ERROR(
+   210	        DistBackendError,
+   211	        "Watchdog caught collective operation timeout: NCCL operation "
+   212	        "timed out"));
+   213	  } else if (terminal_status == WorkStatus::ERROR) {
+   214	    workException = std::make_exception_ptr(C10_BUILD_ERROR(
+   215	        DistBackendError, message.value_or("NCCL operation failed")));
+   216	  }
+   217	  workStatus.store(terminal_status, std::memory_order_release);
+   218	  return true;
+   219	}

@@ -1,0 +1,237 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/distributed/kv_events.py (L319-L551)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_events.py#L319-L551
+
+  319: class ZmqEventPublisher(EventPublisher):
+  320:     """Reliable PUB/ROUTER publisher with an in-memory replay buffer.
+  321: 
+  322:     Spawns a separate thread to handle publishing from a queue.
+  323: 
+  324:     Args:
+  325:         endpoint: PUB address. Use `tcp://*:5557` to bind or `tcp://host:5557` to
+  326:             connect.
+  327:         replay_endpoint: Optional ROUTER address for replay requests. When given,
+  328:             subscribers can request missed batches by sending the starting sequence
+  329:             number as an 8-byte big-endian integer.
+  330:         buffer_steps: Number of past batches to keep for replay.
+  331:         hwm: ZeroMQ high-water-mark for PUB socket.
+  332:         max_queue_size: Maximum number of events to buffer in memory.
+  333:         topic: Topic to publish events to.
+  334: 
+  335:     """
+  336: 
+  337:     SHUTDOWN_TIMEOUT: float = 1.0
+  338:     END_SEQ = (-1).to_bytes(8, "big", signed=True)
+  339: 
+  340:     def __init__(
+  341:         self,
+  342:         data_parallel_rank: int,
+  343:         endpoint: str = "tcp://*:5557",
+  344:         replay_endpoint: str | None = None,
+  345:         buffer_steps: int = 10_000,
+  346:         hwm: int = 100_000,
+  347:         max_queue_size: int = 100_000,
+  348:         topic: str = "",
+  349:         config: PublisherConfig | None = None,
+  350:     ) -> None:
+  351:         # Storage
+  352:         super().__init__(data_parallel_rank, config)
+  353:         self._event_queue = Queue[EventBatch | None](maxsize=max_queue_size)
+  354:         self._buffer = deque[tuple[int, bytes]](maxlen=buffer_steps)
+  355: 
+  356:         # ZMQ sockets
+  357:         self._ctx = zmq.Context.instance()
+  358:         self._pub: zmq.Socket | None = None
+  359:         self._replay: zmq.Socket | None = None
+  360:         self._dp_rank = data_parallel_rank
+  361: 
+  362:         self._endpoint = self.offset_endpoint_port(endpoint, self._dp_rank)
+  363:         self._replay_endpoint = self.offset_endpoint_port(
+  364:             replay_endpoint, self._dp_rank
+  365:         )
+  366:         assert self._endpoint is not None
+  367:         self._hwm = hwm
+  368:         # ZMQ acks reads only every HWM/2 messages, so the sender can see up to
+  369:         # HWM/2 stale messages; 2x lets a full replay plus marker always fit.
+  370:         self._replay_hwm = 2 * (buffer_steps + 1)
+  371:         self._socket_setup()
+  372:         # Keep the caller's config type (KVEventsConfig / ECEventsConfig) but
+  373:         # report the DP-offset endpoints consumers actually need to connect to.
+  374:         self._publisher_config = (
+  375:             replace(
+  376:                 config,
+  377:                 endpoint=self._endpoint,
+  378:                 replay_endpoint=self._replay_endpoint,
+  379:             )
+  380:             if config is not None
+  381:             else KVEventsConfig(
+  382:                 enable_kv_cache_events=True,
+  383:                 publisher="zmq",
+  384:                 endpoint=self._endpoint,
+  385:                 replay_endpoint=self._replay_endpoint,
+  386:                 buffer_steps=buffer_steps,
+  387:                 hwm=hwm,
+  388:                 max_queue_size=max_queue_size,
+  389:                 topic=topic,
+  390:             )
+  391:         )
+  392: 
+  393:         # Payload
+  394:         self._seq_gen = count()
+  395:         self._topic_bytes = topic.encode("utf-8")
+  396: 
+  397:         # Thread
+  398:         self._running = True
+  399:         logger.info("Starting ZMQ publisher thread")
+  400: 
+  401:         self._thread = threading.Thread(
+  402:             target=self._publisher_thread, daemon=True, name="zmq-publisher"
+  403:         )
+  404:         self._thread.start()
+  405: 
+  406:     def get_publisher_config(self) -> PublisherConfig:
+  407:         assert self._publisher_config is not None
+  408:         return self._publisher_config
+  409: 
+  410:     def publish(self, events: EventBatch) -> None:
+  411:         if not self._running:
+  412:             raise RuntimeError("Publisher is closed")
+  413:         if events.data_parallel_rank is None:
+  414:             events.data_parallel_rank = self._data_parallel_rank
+  415:         self._event_queue.put(events)
+  416: 
+  417:     def shutdown(self) -> None:
+  418:         """Stop the publisher thread and clean up resources."""
+  419:         self._running = False
+  420:         self._event_queue.put_nowait(None)
+  421: 
+  422:         start = time.time()
+  423:         pending_items = True
+  424:         while pending_items and (time.time() - start < self.SHUTDOWN_TIMEOUT):
+  425:             pending_items = not self._event_queue.empty()
+  426:             if pending_items:
+  427:                 time.sleep(0.1)
+  428: 
+  429:         if pending_items:
+  430:             logger.warning(
+  431:                 "Warning: Queue still has %s items after %s seconds timeout",
+  432:                 self._event_queue.qsize(),
+  433:                 self.SHUTDOWN_TIMEOUT,
+  434:             )
+  435: 
+  436:         if self._thread.is_alive():
+  437:             self._thread.join(timeout=self.SHUTDOWN_TIMEOUT)
+  438: 
+  439:         # Clean up ZMQ resources
+  440:         try:
+  441:             if self._pub is not None:
+  442:                 self._pub.close(linger=0)
+  443:             if self._replay is not None:
+  444:                 self._replay.close(linger=0)
+  445:         finally:
+  446:             pass  # Do not terminate context; other sockets may use it
+  447: 
+  448:     def _socket_setup(self) -> None:
+  449:         """Initialize sockets
+  450:         https://pyzmq.readthedocs.io/en/v19.0.0/morethanbindings.html#thread-safety
+  451:         """
+  452:         if self._pub is None:
+  453:             self._pub = self._ctx.socket(zmq.PUB)
+  454:             self._pub.set_hwm(self._hwm)
+  455:             assert self._endpoint is not None
+  456:             if self._is_bind_endpoint(self._endpoint):
+  457:                 self._endpoint = self._bind(self._pub, self._endpoint)
+  458:             else:
+  459:                 self._pub.connect(self._endpoint)
+  460: 
+  461:         # Set up replay socket: use ROUTER
+  462:         # 1) handles multiple REQ clients (identities)
+  463:         # 2) lets us send back one request → many replies (streamed events)
+  464:         # 3) works in our non‑blocking poll loop alongside PUB
+  465:         if self._replay_endpoint is not None:
+  466:             self._replay = self._ctx.socket(zmq.ROUTER)
+  467:             # Queue a full replay plus its end marker for slow subscribers.
+  468:             self._replay.setsockopt(zmq.SNDHWM, self._replay_hwm)
+  469:             self._replay_endpoint = self._bind(self._replay, self._replay_endpoint)
+  470: 
+  471:     @staticmethod
+  472:     def _is_bind_endpoint(endpoint: str) -> bool:
+  473:         """Bind wildcard and ipc/inproc endpoints; connect to the rest."""
+  474:         return (
+  475:             "*" in endpoint
+  476:             or "::" in endpoint
+  477:             or endpoint.startswith(("ipc://", "inproc://"))
+  478:         )
+  479: 
+  480:     @staticmethod
+  481:     def _bind(sock: zmq.Socket, endpoint: str) -> str:
+  482:         """Bind; tcp://*:0 binds this node's IP and returns the bound endpoint."""
+  483:         if endpoint != "tcp://*:0":
+  484:             sock.bind(endpoint)
+  485:             return endpoint
+  486:         ip = get_ip()
+  487:         if ip in ("0.0.0.0", "::"):
+  488:             raise ValueError("tcp://*:0 needs a node IP; set VLLM_HOST_IP")
+  489:         if is_valid_ipv6_address(ip):
+  490:             sock.setsockopt(zmq.IPV6, 1)
+  491:         sock.bind(get_tcp_uri(ip, 0))
+  492:         _, _, port = split_zmq_path(sock.getsockopt_string(zmq.LAST_ENDPOINT))
+  493:         return get_tcp_uri(ip, int(port))
+  494: 
+  495:     def _publisher_thread(self) -> None:
+  496:         """Background thread that processes the event queue."""
+  497:         self._pack = msgspec.msgpack.Encoder()
+  498: 
+  499:         assert self._pub is not None  # narrows type for mypy
+  500: 
+  501:         while self._running or self._event_queue.qsize() > 0:
+  502:             # --- replay (non-critical) ---------------------------------
+  503:             if self._replay is not None and self._replay.poll(0):
+  504:                 try:
+  505:                     self._service_replay()
+  506:                 except Exception as e:
+  507:                     logger.exception("Error in replay: %s", e)
+  508: 
+  509:             # --- main queue (critical) ---------------------------------
+  510:             try:
+  511:                 event = self._event_queue.get(timeout=0.1)
+  512:                 if event is None:
+  513:                     break  # Sentinel received, exit thread
+  514:             except queue.Empty:
+  515:                 continue
+  516: 
+  517:             try:
+  518:                 seq = next(self._seq_gen)
+  519: 
+  520:                 payload = self._pack.encode(event)
+  521:                 seq_bytes = seq.to_bytes(8, "big")
+  522:                 self._pub.send_multipart((self._topic_bytes, seq_bytes, payload))
+  523: 
+  524:                 self._buffer.append((seq, payload))
+  525:                 self._event_queue.task_done()
+  526: 
+  527:             except Exception as e:
+  528:                 # Publishing failed;  back-off a bit to avoid a tight error loop
+  529:                 logger.exception("Error in publisher thread: %s", e)
+  530:                 time.sleep(0.1)
+  531: 
+  532:     def _service_replay(self) -> None:
+  533:         """If a replay request is waiting, send buffered batches."""
+  534:         assert self._replay is not None  # narrows type for mypy
+  535: 
+  536:         frame = self._replay.recv_multipart()
+  537:         if len(frame) != 3:
+  538:             logger.warning("Invalid replay request: %s", frame)
+  539:             return
+  540:         client_id, _, start_seq_bytes = frame
+  541:         start_seq = int.from_bytes(start_seq_bytes, "big")
+  542: 
+  543:         for seq, buf in self._buffer:
+  544:             if seq >= start_seq:
+  545:                 # Subscriber receives (topic, seq_bytes, payload)
+  546:                 self._replay.send_multipart(
+  547:                     (client_id, b"", self._topic_bytes, seq.to_bytes(8, "big"), buf)
+  548:                 )
+  549:         # Send end of sequence marker
+  550:         self._replay.send_multipart((client_id, b"", b"", self.END_SEQ, b""))
+  551: 

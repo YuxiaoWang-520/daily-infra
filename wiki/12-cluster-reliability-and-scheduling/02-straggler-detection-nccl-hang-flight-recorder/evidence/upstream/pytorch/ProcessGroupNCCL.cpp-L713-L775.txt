@@ -1,0 +1,64 @@
+# Source: torch/csrc/distributed/c10d/nccl2/ProcessGroupNCCL.cpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 713-775)
+   713	void ProcessGroupNCCL::abortProcess(const std::string& reason) {
+   714	  // Never terminate the process in reconfigurable mode: callers fall back to
+   715	  // revoke + throw so the failure can be handled by reconfiguring.
+   716	  if (!SHOULD_TEAR_DOWN(async_error_handling_) ||
+   717	      options_c10d_->enable_reconfigure) {
+   718	    return;
+   719	  }
+   720	  TC_LOG(ERROR, this) << "Aborting process on rank " << rank_ << " due to "
+   721	                      << reason;
+   722	  runAbortHooks();
+   723	  const auto waitMs =
+   724	      getCvarInt(::c10d::TORCH_NCCL_WAIT_TIMEOUT_DUMP_MILSEC, 15 * 1000);
+   725	  TC_LOG(ERROR, this)
+   726	      << "Waiting " << waitMs
+   727	      << "ms for health check and flight recorder dump before aborting";
+   728	  // NOLINTNEXTLINE(facebook-hte-BadCall-sleep_for)
+   729	  std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+   730	  ::abort();
+   731	}
+   732	
+   733	void ProcessGroupNCCL::handleWatchdogFailure(const std::string& reason) {
+   734	  if (options_c10d_->enable_reconfigure) {
+   735	    revokeNcclComm();
+   736	    return;
+   737	  }
+   738	
+   739	  if (SHOULD_CLEAN_UP(async_error_handling_)) {
+   740	    if (timeout_thread_.joinable() &&
+   741	        std::this_thread::get_id() == timeout_thread_.get_id()) {
+   742	      shutdown_ = true;
+   743	      timeout_cv_.notify_all();
+   744	    } else {
+   745	      stopWatchdog();
+   746	    }
+   747	    try {
+   748	      abortNcclComm();
+   749	    } catch (const std::exception& e) {
+   750	      TC_LOG(ERROR, this) << "Failed to clean up NCCL communicator after "
+   751	                          << reason << ": " << e.what();
+   752	      abortProcess(reason);
+   753	      return;
+   754	    }
+   755	  }
+   756	  abortProcess(reason);
+   757	}
+   758	
+   759	void ProcessGroupNCCL::handleBlockingWaitFailure(
+   760	    WorkNCCL::WorkStatus status,
+   761	    int64_t reconfigure_uuid) {
+   762	  std::lock_guard reconfigureLock(reconfigure_mutex_);
+   763	  if (reconfigure_uuid_ != reconfigure_uuid) {
+   764	    return;
+   765	  }
+   766	  comm_state_ = status == WorkNCCL::WorkStatus::TIMEDOUT ? CommState::TIMEOUT
+   767	                                                         : CommState::ERROR;
+   768	  if (options_c10d_->enable_reconfigure) {
+   769	    revokeNcclComm();
+   770	  } else {
+   771	    runAbortHooks();
+   772	    abortNcclComm();
+   773	  }
+   774	}
+   775	

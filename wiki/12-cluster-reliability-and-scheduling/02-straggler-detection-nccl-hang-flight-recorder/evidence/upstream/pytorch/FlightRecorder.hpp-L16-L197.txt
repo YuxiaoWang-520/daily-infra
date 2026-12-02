@@ -1,0 +1,183 @@
+# Source: torch/csrc/distributed/c10d/FlightRecorder.hpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 16-197)
+    16	#define DEFINE_CONSTANT(name, value) \
+    17	  static c10::IValue name = value;   \
+    18	  static std::string name##_str = value;
+    19	// Update whenever changing contents or formatting of the dump
+    20	// (minor when adding fields, major when changing existing fields)
+    21	// Also update both JSON and Pickle dumps to make use of the newly defined
+    22	// field(s).
+    23	DEFINE_CONSTANT(version_val, "2.10")
+    24	DEFINE_CONSTANT(entries_key, "entries")
+    25	DEFINE_CONSTANT(nccl_comm_key, "nccl_comm_state")
+    26	DEFINE_CONSTANT(comm_lib_version_key, "comm_lib_version")
+    27	DEFINE_CONSTANT(version_key, "version")
+    28	DEFINE_CONSTANT(pg_config_key, "pg_config")
+    29	DEFINE_CONSTANT(pg_status_key, "pg_status")
+    30	DEFINE_CONSTANT(record_id_key, "record_id")
+    31	DEFINE_CONSTANT(pg_id_key, "pg_id")
+    32	DEFINE_CONSTANT(pg_name_key, "process_group")
+    33	DEFINE_CONSTANT(collective_seq_id_key, "collective_seq_id")
+    34	DEFINE_CONSTANT(p2p_seq_id_key, "p2p_seq_id")
+    35	DEFINE_CONSTANT(is_p2p_key, "is_p2p")
+    36	DEFINE_CONSTANT(op_id_key, "op_id")
+    37	DEFINE_CONSTANT(profiling_name_key, "profiling_name")
+    38	DEFINE_CONSTANT(input_sizes_key, "input_sizes")
+    39	DEFINE_CONSTANT(input_dtypes_key, "input_dtypes")
+    40	DEFINE_CONSTANT(output_sizes_key, "output_sizes")
+    41	DEFINE_CONSTANT(output_dtypes_key, "output_dtypes")
+    42	DEFINE_CONSTANT(time_created_key, "time_created_ns")
+    43	DEFINE_CONSTANT(duration_key, "duration_ms")
+    44	DEFINE_CONSTANT(timeout_key, "timeout_ms")
+    45	DEFINE_CONSTANT(frames_key, "frames")
+    46	DEFINE_CONSTANT(state_key, "state")
+    47	DEFINE_CONSTANT(line_key, "line")
+    48	DEFINE_CONSTANT(name_key, "name")
+    49	DEFINE_CONSTANT(filename_key, "filename")
+    50	DEFINE_CONSTANT(retired_key, "retired")
+    51	DEFINE_CONSTANT(time_discovered_started_key, "time_discovered_started_ns")
+    52	DEFINE_CONSTANT(time_discovered_completed_key, "time_discovered_completed_ns")
+    53	DEFINE_CONSTANT(completed_state, "completed")
+    54	DEFINE_CONSTANT(scheduled_state, "scheduled")
+    55	DEFINE_CONSTANT(started_state, "started")
+    56	DEFINE_CONSTANT(thread_id_key, "thread_id")
+    57	DEFINE_CONSTANT(thread_name_key, "thread_name")
+    58	#undef DEFINE_CONSTANT
+    59	
+    60	// Write NCCL debug info to local disk or any storage users define.
+    61	// There are some constraints we set for the debug info writer:
+    62	// 1. The writer should only be registered once.
+    63	// 2. Once registered, users cannot change it including un-register.
+    64	// 3. It is recommended to register the customized writer in the trainer setup,
+    65	//    If users don't register before calling launchAsyncDebugDump, then users
+    66	//    lose the chance to register (and the default writer will be
+    67	//    auto-registered).
+    68	class TORCH_API DebugInfoWriter {
+    69	 public:
+    70	  virtual ~DebugInfoWriter() = default;
+    71	  virtual void write(const std::string& trace);
+    72	  static DebugInfoWriter& getWriter(int rank);
+    73	  static void registerWriter(std::unique_ptr<DebugInfoWriter> writer);
+    74	  virtual std::string getWriterTarget() {
+    75	    return filename_;
+    76	  }
+    77	
+    78	 protected:
+    79	  DebugInfoWriter(
+    80	      const std::string& namePrefix,
+    81	      int rank,
+    82	      bool enableDynamicFilename = false) {
+    83	    filename_ = c10::str(namePrefix, rank);
+    84	    enable_dynamic_filename_ = enableDynamicFilename;
+    85	    rank_ = rank;
+    86	  }
+    87	  std::string filename_;
+    88	  int rank_;
+    89	  bool enable_dynamic_filename_;
+    90	
+    91	 private:
+    92	  static std::unique_ptr<DebugInfoWriter> writer_;
+    93	  static std::atomic<bool> hasWriterRegistered_;
+    94	};
+    95	
+    96	template <typename EventType>
+    97	struct FlightRecorder {
+    98	  static FlightRecorder<EventType>* get() {
+    99	    // intentionally leak on exit
+   100	    // because this will hold python state that may get destructed
+   101	    static FlightRecorder<EventType>* instance =
+   102	        new FlightRecorder<EventType>();
+   103	    return instance;
+   104	  }
+   105	  FlightRecorder() {
+   106	    // NOTE: This default value (2000) is duplicated in ProcessGroupNCCL.cpp
+   107	    // and ProcessGroupNCCL.hpp because they cannot directly query max_entries_
+   108	    // (no public accessor). Keep these values in sync.
+   109	    max_entries_ = getCvarInt(
+   110	        {"TORCH_FR_BUFFER_SIZE", "TORCH_NCCL_TRACE_BUFFER_SIZE"}, 2000);
+   111	    capture_cpp_stack_ = getCvarBool(
+   112	        {"TORCH_FR_CPP_STACK", "TORCH_NCCL_TRACE_CPP_STACK"}, false);
+   113	    enabled_ = max_entries_ > 0;
+   114	    reset_epoch_start_idx_[0] = 0;
+   115	  }
+   116	  struct Entry {
+   117	    size_t id_; // incremented id in the trace buffer
+   118	                // used to figure out where in the circular entries
+   119	                // buffer this entry will be located to
+   120	                // update state information
+   121	    size_t reset_epoch_; // epoch when this entry was created
+   122	    size_t pg_id_;
+   123	    std::tuple<std::string, std::string> pg_name_; // <group_name, group_desc>
+   124	
+   125	    // collective_seq_id and p2p_seq_id refer to actual kernel launches (e.g. 1
+   126	    // per coalesced group).
+   127	    // collective_seq_id only increments for true collective operations (over
+   128	    // all ranks in the group). p2p_seq_id only increments over non-collective
+   129	    // operations in the group. op_id refers to logical operations (e.g. one per
+   130	    // op inside coalesced group)
+   131	    size_t collective_seq_id_;
+   132	    size_t p2p_seq_id_;
+   133	    size_t op_id_;
+   134	    std::string profiling_name_;
+   135	
+   136	    std::shared_ptr<torch::CapturedTraceback> traceback_;
+   137	    // we borrow pointers to start_ and end_ so we can query the state
+   138	    // on reporting. However, once the event is completed, the call
+   139	    // to `complete` will clear these.
+   140	    EventType *start_, *end_;
+   141	
+   142	    // timestamp when the entry was created, likely close to the time the work
+   143	    // was 'enqueued'- not necessarily started
+   144	    c10::time_t time_created_;
+   145	
+   146	    // configured timeout for this entry
+   147	    c10::time_t timeout_ms_;
+   148	
+   149	    // Is this a P2P event?
+   150	    bool isP2P_;
+   151	
+   152	    std::optional<float> duration_;
+   153	
+   154	    // timestamp when our CPU threads discovered that the kernel started.
+   155	    // will always be _after_ it actually started, and can be very late
+   156	    // if the watchdog thread got stuck on CUDA APIs.
+   157	    std::optional<c10::time_t> time_discovered_started_;
+   158	
+   159	    // timestamp when our CPU threads discovered that the kernel completed.
+   160	    // will always be _after_ it actually completed, and can be the same time
+   161	    // as the discovery of the start if the watchdog thread is stuck on CUDA
+   162	    // APIs
+   163	    std::optional<c10::time_t> time_discovered_completed_;
+   164	
+   165	    // size information for input/output tensors
+   166	    c10::SmallVector<int64_t, 4> input_dims_;
+   167	    std::vector<c10::ScalarType> input_dtypes_;
+   168	    c10::SmallVector<int64_t, 4> output_dims_;
+   169	    std::vector<c10::ScalarType> output_dtypes_;
+   170	    c10::SmallVector<int64_t, 8> sizes_; // flattened from inputs, outputs
+   171	    std::thread::id thread_id_;
+   172	    std::string thread_name_;
+   173	    bool retired_ = false; // is this work entry no longer in the workMetaList_?
+   174	                           // a retired but not completed event has timed out
+   175	
+   176	    // Returns the traceback of current entry, in string form.
+   177	    // Note: `getTraceback` invokes `torch::symbolize`, which may need to
+   178	    // acquire the GIL. If you don't want to block the current thread or take
+   179	    // the risk of a GIL deadlock, you can use an asynchronous calling mechanism
+   180	    // like std::async.
+   181	    TORCH_API std::string getTraceback();
+   182	  };
+   183	
+   184	  bool enabled_ = false;
+   185	  bool capture_cpp_stack_ = false;
+   186	  std::mutex mutex_;
+   187	  std::vector<Entry> entries_;
+   188	  size_t max_entries_ = 0;
+   189	  size_t next_ = 0;
+   190	  size_t id_ = 0;
+   191	  size_t reset_epoch_ = 0;
+   192	  std::unordered_map<size_t, size_t>
+   193	      reset_epoch_start_idx_; // maps reset_epoch to the idx where it starts
+   194	  std::map<size_t, std::shared_ptr<ProcessGroupStatus>> all_pg_status_;
+   195	  std::map<std::tuple<std::string, std::string>, std::vector<uint64_t>>
+   196	      pg_name_to_ranks_;
+   197	  std::string comm_lib_version_;

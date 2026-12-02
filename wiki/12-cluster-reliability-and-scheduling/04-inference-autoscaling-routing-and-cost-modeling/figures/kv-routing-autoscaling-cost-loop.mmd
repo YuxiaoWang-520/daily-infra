@@ -1,0 +1,42 @@
+flowchart TB
+  CLIENT["多租户客户端请求 (RAG / 多轮对话 / Agent)"] --> GATEWAY["KV 感知网关 (llm-d / AIBrix / SGLang Router)"]
+
+  subgraph ROUTING["1. 数据面：KV 感知 + 负载均衡路由 (Preble E2 / 代价打分)"]
+    INDEX["全局前缀块哈希索引 (BlockHash → Replica Set)"]
+    SCORER["综合代价打分: alpha*重算Prefill + beta*排队等待 + gamma*KV压力与溢出"]
+    INDEX --> SCORER
+  end
+
+  GATEWAY --> SCORER
+  SCORER -->|"命中且未过载: 复用前缀 KV"| R0["vLLM 副本 0 (Paged KV Pool + Prefix Cache)"]
+  SCORER -->|"热点溢出: 复制第 2 份热前缀"| R1["vLLM 副本 1 (Paged KV Pool + Prefix Cache)"]
+  SCORER -->|"冷前缀均衡分发"| RN["vLLM 副本 R-1 (Paged KV Pool + Prefix Cache)"]
+
+  R0 -. "ZMQ PUB/ROUTER: BlockStored / BlockRemoved / AllBlocksCleared" .-> INDEX
+  R1 -. "ZMQ KVEventBatch (无张量载荷, 仅元数据)" .-> INDEX
+  RN -. "/kv_event_sources 发现端点" .-> INDEX
+
+  subgraph CONTROL["2. 控制面：SLO 可观测指标与弹性扩缩容闭环"]
+    PROM["Prometheus 指标采集: kv_cache_usage_perc / num_requests_waiting / TTFT / ITL / num_preemptions_total"]
+    HPA["LLM 专属扩缩容控制器 (前瞻水位 70% + 快速扩容 + 300s 缩容冷却)"]
+    WARM["本地 NVMe / Host DRAM 权重缓存 + 预热容器 (冷启动 110s → 18s)"]
+    DRAIN["优雅缩容摘流 (/health_generate 503 + 30s Drain 等待 Decode 完成)"]
+    PROM --> HPA
+    HPA -->|"扩容: 避开慢冷启动雪崩"| WARM
+    HPA -->|"缩容: 零断流回收闲置 GPU"| DRAIN
+  end
+
+  R0 --> PROM
+  R1 --> PROM
+  RN --> PROM
+  WARM -->|"新副本就绪加入路由池"| GATEWAY
+  DRAIN -->|"先摘流后终止 Pod"| GATEWAY
+
+  subgraph COST["3. 单位经济模型 ($/1M Tokens 成本账本)"]
+    ECON["单百万 Token 成本 = (GPU单价 * GPU小时) / (有效 Goodput * 集群利用率)"]
+    LEVERS["四大降本杠杆: 路由保命中 + 快扩容提利用率 + FP8 降卡数 + PD 分离提 Goodput"]
+    ECON --> LEVERS
+  end
+
+  PROM --> ECON
+  HPA --> ECON

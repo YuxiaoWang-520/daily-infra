@@ -1,0 +1,94 @@
+# Source: torch/csrc/distributed/c10d/FlightRecorder.hpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 338-430)
+   338	// Whether to include stack trace in the Flight Recorder trace (default true)
+   339	static std::vector<std::string> TORCH_INCLUDE_STACK_TRACE = {
+   340	    "TORCH_INCLUDE_STACK_TRACE"};
+   341	
+   342	// Whether to include only active collectives in the Flight Recorder trace
+   343	// (default false)
+   344	static std::vector<std::string> TORCH_INCLUDE_ONLY_ACTIVE = {
+   345	    "TORCH_INCLUDE_ONLY_ACTIVE"};
+   346	
+   347	// Whether to dump the trace to disk when a collective times out or fails
+   348	// (default true). The TORCH_NCCL_ alias is what stock ProcessGroupNCCL reads
+   349	// and what existing users set, so it must keep working.
+   350	static std::vector<std::string> TORCH_FR_DUMP_ON_TIMEOUT = {
+   351	    "TORCH_FR_DUMP_ON_TIMEOUT",
+   352	    "TORCH_NCCL_DUMP_ON_TIMEOUT"};
+   353	
+   354	// How long a single dump attempt on the failure path may take before it is
+   355	// abandoned (default 15s), same knob and same default as stock
+   356	// ProcessGroupNCCL's heartbeat monitor, which bounds its own dump with it.
+   357	static std::vector<std::string> TORCH_FR_WAIT_TIMEOUT_DUMP_MILSEC = {
+   358	    "TORCH_FR_WAIT_TIMEOUT_DUMP_MILSEC",
+   359	    "TORCH_NCCL_WAIT_TIMEOUT_DUMP_MILSEC"};
+   360	
+   361	// Backend name of the default FlightRecorder<c10::Event> instance, i.e. the
+   362	// process-wide singleton FlightRecorder<c10::Event>::get() returns. That is
+   363	// the instance gloo's ops are recorded into, so leaving the backend unnamed
+   364	// keeps every dump API reading gloo's ops.
+   365	constexpr const char* kDefaultFRBackend = "gloo";
+   366	
+   367	// Per-backend FlightRecorder<c10::Event> instances, created on first use.
+   368	// Every hooked backend records into its own ring buffer, so a chatty backend
+   369	// cannot evict another's entries and their pg_ids cannot collide.
+   370	// ProcessGroupNCCL already has that property through the CUDAEvent instance;
+   371	// this gives it to hooked backends.
+   372	//
+   373	// The registry lives in libtorch_cpu and is only reachable through this
+   374	// exported function. FlightRecorder<EventType>::get()'s function-local static
+   375	// is not an exported symbol, so any other shared library that instantiates the
+   376	// template gets a private, empty instance of its own; going through
+   377	// getFlightRecorder keeps every caller on the one that holds the trace.
+   378	TORCH_API FlightRecorder<c10::Event>* getFlightRecorder(
+   379	    const std::string& backend);
+   380	
+   381	// Whether a backend writes to a FlightRecorder of its own, in which case the
+   382	// c10d hooks must not record its ops on top. Narrower than
+   383	// _FR_SELF_RECORDING_BACKENDS in distributed_c10d.py, which also lists
+   384	// backends that never communicate.
+   385	TORCH_API bool recordsFlightRecorderNatively(const std::string& backend);
+   386	
+   387	// Dumps the fr traces and additional information about the Process
+   388	// Group.
+   389	TORCH_API std::string dump_fr_trace(
+   390	    bool includeCollectives,
+   391	    bool includeStackTraces,
+   392	    bool onlyActive,
+   393	    const std::string& backend = kDefaultFRBackend);
+   394	
+   395	// Dumps the fr traces and additional information about the Process
+   396	// Group in JSON formatted string.
+   397	// We don't include stack traces in JSON format as it is far too much data.
+   398	TORCH_API std::string dump_fr_trace_json(
+   399	    bool includeCollectives,
+   400	    bool onlyActive,
+   401	    const std::string& backend = kDefaultFRBackend);
+   402	
+   403	// Dumps the fr traces to the file the registered DebugInfoWriter points at
+   404	// (<TORCH_FR_DUMP_TEMP_FILE><rank> by default), in the same pickled format as
+   405	// dump_fr_trace. This is the backend-agnostic counterpart of
+   406	// ProcessGroupNCCL::dumpDebuggingInfo.
+   407	TORCH_API void dump_fr_trace_file(
+   408	    int rank,
+   409	    bool includeCollectives,
+   410	    bool includeStackTraces,
+   411	    bool onlyActive,
+   412	    const std::string& backend = kDefaultFRBackend);
+   413	
+   414	// dump_fr_trace_file for the rank the recorder was told about at hook attach.
+   415	// Returns false without writing anything if the recorder is off or no rank was
+   416	// ever set, which also means nothing was recorded. Used by
+   417	// FlightRecorderHook's abort hook, whose whole job is a best-effort dump on a
+   418	// failure that may have happened before any group was attached.
+   419	//
+   420	// Callers outside libtorch_cpu must also use this instead of reaching into
+   421	// FlightRecorder<c10::Event>::get() themselves: get()'s function-local static
+   422	// is not an exported symbol, so every shared library that instantiates the
+   423	// template ends up with a private, empty recorder of its own. Only code linked
+   424	// into libtorch_cpu -- where the hooks record -- sees the instance that
+   425	// actually holds the trace.
+   426	TORCH_API bool try_dump_fr_trace_file(
+   427	    bool includeCollectives,
+   428	    bool includeStackTraces,
+   429	    bool onlyActive,
+   430	    const std::string& backend = kDefaultFRBackend);

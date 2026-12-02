@@ -1,0 +1,165 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/metrics/stats.py (L500-L660)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/metrics/stats.py#L500-L660
+
+  500: class IterationStats:
+  501:     """Stats associated with a single set of EngineCoreOutputs."""
+  502: 
+  503:     def __init__(self):
+  504:         self.iteration_timestamp = time.time()
+  505:         # Read once per iteration: update_from_output runs per request per
+  506:         # step, and each envs attribute access re-reads the environment
+  507:         # in processes that never enable the envs cache (the API server).
+  508:         self.compute_nans_in_logits = envs.VLLM_COMPUTE_NANS_IN_LOGITS
+  509:         self.num_generation_tokens = 0
+  510:         self.prompt_token_stats = PromptTokenStats()
+  511:         self.finished_requests: list[FinishedRequestStats] = []
+  512:         self.max_num_generation_tokens_iter: list[int] = []
+  513:         self.n_params_iter: list[int] = []
+  514:         self.time_to_first_tokens_iter: list[float] = []
+  515:         self.inter_token_latencies_iter: list[float] = []
+  516:         self.num_corrupted_reqs: int = 0
+  517:         self.num_watermarked_reqs: int = 0
+  518:         self.num_watermark_skipped_reqs: int = 0
+  519:         self.num_not_watermarked_reqs: int = 0
+  520: 
+  521:     def __repr__(self) -> str:
+  522:         field_to_value_str = ", ".join(f"{k}={v}" for k, v in vars(self).items())
+  523:         return f"{self.__class__.__name__}({field_to_value_str})"
+  524: 
+  525:     @property
+  526:     def num_prompt_tokens(self) -> int:
+  527:         """Total prompt tokens (for backward compatibility)."""
+  528:         return self.prompt_token_stats.total
+  529: 
+  530:     def _time_since(self, start: float) -> float:
+  531:         """Calculate an interval relative to this iteration's timestamp."""
+  532:         return self.iteration_timestamp - start
+  533: 
+  534:     def update_from_output(
+  535:         self,
+  536:         output: "EngineCoreOutput",
+  537:         engine_core_timestamp: float,
+  538:         is_prefilling: bool,
+  539:         req_stats: RequestStateStats,
+  540:         lora_states: "LoRARequestStates",
+  541:         lora_name: str | None,
+  542:     ):
+  543:         num_new_generation_tokens = len(output.new_token_ids)
+  544: 
+  545:         self.num_generation_tokens += num_new_generation_tokens
+  546:         if is_prefilling:
+  547:             if output.prefill_stats is not None:
+  548:                 self.prompt_token_stats.update_from_output(output.prefill_stats)
+  549: 
+  550:             first_token_latency = self._time_since(req_stats.arrival_time)
+  551:             self.time_to_first_tokens_iter.append(first_token_latency)
+  552:             req_stats.first_token_latency = first_token_latency
+  553: 
+  554:         req_stats.num_generation_tokens += num_new_generation_tokens
+  555: 
+  556:         # Track if this request is corrupted (only check once per request)
+  557:         # Early exit if already marked as corrupted to avoid redundant checks
+  558:         if (
+  559:             self.compute_nans_in_logits
+  560:             and not req_stats.is_corrupted
+  561:             and output.num_nans_in_logits > 0
+  562:         ):
+  563:             req_stats.is_corrupted = True
+  564: 
+  565:         # EngineCore reports what it applied, including enforced opt-outs.
+  566:         if output.watermarking is not None:
+  567:             req_stats.is_watermarked = output.watermarking
+  568: 
+  569:         # Process request-level engine core events
+  570:         if output.events is not None:
+  571:             self.update_from_events(
+  572:                 output.request_id,
+  573:                 output.events,
+  574:                 is_prefilling,
+  575:                 req_stats,
+  576:                 lora_states,
+  577:                 lora_name,
+  578:             )
+  579: 
+  580:         # Process the batch-level "new tokens" engine core event
+  581:         if is_prefilling:
+  582:             req_stats.first_token_ts = engine_core_timestamp
+  583:         else:
+  584:             itl = engine_core_timestamp - req_stats.last_token_ts
+  585:             self.inter_token_latencies_iter.append(itl)
+  586: 
+  587:         req_stats.last_token_ts = engine_core_timestamp
+  588: 
+  589:     def update_from_events(
+  590:         self,
+  591:         req_id: str,
+  592:         events: list["EngineCoreEvent"],
+  593:         is_prefilling: bool,
+  594:         req_stats: RequestStateStats,
+  595:         lora_states: "LoRARequestStates",
+  596:         lora_name: str | None,
+  597:     ):
+  598:         # Avoid circular dependency
+  599:         from vllm.v1.engine import EngineCoreEventType
+  600: 
+  601:         for event in events:
+  602:             if event.type == EngineCoreEventType.QUEUED:
+  603:                 req_stats.queued_ts = event.timestamp
+  604:                 lora_states.request_waiting(req_id, lora_name)
+  605:             elif event.type == EngineCoreEventType.SCHEDULED:
+  606:                 if req_stats.scheduled_ts == 0.0:  # ignore preemptions
+  607:                     req_stats.scheduled_ts = event.timestamp
+  608:                 lora_states.request_running(req_id, lora_name)
+  609:             elif event.type == EngineCoreEventType.PREEMPTED:
+  610:                 req_stats.num_preemptions += 1
+  611:                 lora_states.request_waiting(req_id, lora_name)
+  612: 
+  613:     def update_from_finished_request(
+  614:         self,
+  615:         finish_reason: "FinishReason",
+  616:         request_id: str,
+  617:         num_prompt_tokens: int,
+  618:         max_tokens_param: int | None,
+  619:         req_stats: RequestStateStats,
+  620:         num_cached_tokens: int = 0,
+  621:     ):
+  622:         e2e_latency = self._time_since(req_stats.arrival_time)
+  623: 
+  624:         # Queued interval is from first QUEUED event to first SCHEDULED
+  625:         queued_time = req_stats.scheduled_ts - req_stats.queued_ts
+  626: 
+  627:         # Prefill interval is from first SCHEDULED to first NEW_TOKEN
+  628:         # Any preemptions during prefill is included in the interval
+  629:         prefill_time = req_stats.first_token_ts - req_stats.scheduled_ts
+  630: 
+  631:         # Decode interval is from first NEW_TOKEN to last NEW_TOKEN
+  632:         # Any preemptions during decode are included
+  633:         decode_time = req_stats.last_token_ts - req_stats.first_token_ts
+  634: 
+  635:         # Inference interval is from first SCHEDULED to last NEW_TOKEN
+  636:         # Any preemptions during prefill or decode are included
+  637:         inference_time = req_stats.last_token_ts - req_stats.scheduled_ts
+  638: 
+  639:         # Do not count the token generated by the prefill phase
+  640:         mean_time_per_output_token = (
+  641:             decode_time / (req_stats.num_generation_tokens - 1)
+  642:             if req_stats.num_generation_tokens - 1 > 0
+  643:             else 0
+  644:         )
+  645: 
+  646:         finished_req = FinishedRequestStats(
+  647:             finish_reason=finish_reason,
+  648:             request_id=request_id,
+  649:             e2e_latency=e2e_latency,
+  650:             num_prompt_tokens=num_prompt_tokens,
+  651:             num_preemptions=req_stats.num_preemptions,
+  652:             num_generation_tokens=req_stats.num_generation_tokens,
+  653:             max_tokens_param=max_tokens_param,
+  654:             queued_time=queued_time,
+  655:             prefill_time=prefill_time,
+  656:             inference_time=inference_time,
+  657:             decode_time=decode_time,
+  658:             mean_time_per_output_token=mean_time_per_output_token,
+  659:             is_corrupted=req_stats.is_corrupted,
+  660:             num_cached_tokens=num_cached_tokens,

@@ -1,0 +1,20 @@
+test_autograd_no_grad_hygiene_saves_zero_tensors (test_answers.TestExercise1SdcAndAbft.test_autograd_no_grad_hygiene_saves_zero_tensors) ... ok
+test_bf16_64x64_and_fp32_suite_fault_classifications (test_answers.TestExercise1SdcAndAbft.test_bf16_64x64_and_fp32_suite_fault_classifications) ... ok
+test_bf16_bit_flip_physics_blast_radius (test_answers.TestExercise1SdcAndAbft.test_bf16_bit_flip_physics_blast_radius) ... ok
+test_hand_worked_4x4_abft_exact_localization_and_repair (test_answers.TestExercise1SdcAndAbft.test_hand_worked_4x4_abft_exact_localization_and_repair) ... ok
+test_healthy_zero_false_alarms_including_cancelling_rectangular_fp32 (test_answers.TestExercise1SdcAndAbft.test_healthy_zero_false_alarms_including_cancelling_rectangular_fp32) ... ok
+test_intermittent_cadence_and_localization_edge_cases (test_answers.TestExercise1SdcAndAbft.test_intermittent_cadence_and_localization_edge_cases) ... ok
+test_majority_screen_success_and_consensus_failure_modes (test_answers.TestExercise1SdcAndAbft.test_majority_screen_success_and_consensus_failure_modes) ... ok
+test_fleet_contamination_probability_precision_and_boundaries (test_answers.TestExercise2ScreeningFunnelAndTriage.test_fleet_contamination_probability_precision_and_boundaries) ... ok
+test_node_triage_suite_and_single_trigger_isolation (test_answers.TestExercise2ScreeningFunnelAndTriage.test_node_triage_suite_and_single_trigger_isolation) ... ok
+test_screening_funnel_denominators_coverage_pitfall_and_edge_rates (test_answers.TestExercise2ScreeningFunnelAndTriage.test_screening_funnel_denominators_coverage_pitfall_and_edge_rates) ... ok
+test_cli_atomic_write_empty_traversal_and_symlink_rejections (test_answers.TestInputValidationAndCliSecurity.test_cli_atomic_write_empty_traversal_and_symlink_rejections) ... ok
+test_exercise1_validation_guards (test_answers.TestInputValidationAndCliSecurity.test_exercise1_validation_guards) ... ok
+test_exercise2_validation_guards (test_answers.TestInputValidationAndCliSecurity.test_exercise2_validation_guards) ... ok
+test_public_signatures_and_shared_symbol_identity_match (test_answers.TestSection1201ParityAndStubs.test_public_signatures_and_shared_symbol_identity_match) ... ok
+test_starter_stubs_raise_not_implemented (test_answers.TestSection1201ParityAndStubs.test_starter_stubs_raise_not_implemented) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 5.502s
+
+OK

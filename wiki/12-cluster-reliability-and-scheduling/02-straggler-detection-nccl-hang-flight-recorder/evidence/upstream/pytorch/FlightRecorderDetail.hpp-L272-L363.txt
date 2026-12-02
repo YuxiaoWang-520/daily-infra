@@ -1,0 +1,93 @@
+# Source: torch/csrc/distributed/c10d/FlightRecorderDetail.hpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 272-363)
+   272	template <typename EventType>
+   273	void FlightRecorder<EventType>::retire_id(
+   274	    std::optional<size_t> id,
+   275	    std::optional<size_t> reset_epoch,
+   276	    bool compute_duration) {
+   277	  if (!enabled_ || !id || !reset_epoch) {
+   278	    return;
+   279	  }
+   280	
+   281	  bool can_compute_duration = false;
+   282	  EventType* startEvent = nullptr;
+   283	  EventType* endEvent = nullptr;
+   284	  std::optional<float> duration = std::nullopt;
+   285	
+   286	  std::unique_lock<std::mutex> guard(mutex_);
+   287	
+   288	  Entry* entry = &entries_.at(getIdxFromId(*id, *reset_epoch));
+   289	  if (entry->id_ == *id && entry->reset_epoch_ == *reset_epoch) {
+   290	    update_state(*entry);
+   291	
+   292	    if (compute_duration) {
+   293	      can_compute_duration = entry->time_discovered_completed_.has_value() &&
+   294	          entry->start_ && entry->end_;
+   295	      startEvent = entry->start_;
+   296	      endEvent = entry->end_;
+   297	    }
+   298	    entry->retired_ = true;
+   299	    entry->start_ = entry->end_ = nullptr;
+   300	  }
+   301	
+   302	  if (can_compute_duration) {
+   303	    // Compute duration without holding the lock, because
+   304	    // cudaEventDuration() can hang, and we need to acquire the lock before we
+   305	    // can dump(), which we never want to block.
+   306	    guard.unlock();
+   307	    try {
+   308	      duration = getDurationFromEvent<EventType>(*startEvent, *endEvent);
+   309	    } catch (const std::exception& e) {
+   310	      LOG(ERROR) << "Failed to compute duration for id " << *id << ": "
+   311	                 << e.what();
+   312	    }
+   313	    guard.lock();
+   314	
+   315	    // Refresh the entry pointer, see if the entry has been overwritten
+   316	    entry = &entries_.at(getIdxFromId(*id, *reset_epoch));
+   317	    if (!(entry->id_ == *id && entry->reset_epoch_ == *reset_epoch)) {
+   318	      LOG(INFO) << "retire_id abandoned for id " << *id
+   319	                << ", event was overwritten while waiting to compute duration.";
+   320	      return;
+   321	    }
+   322	    if (duration.has_value()) {
+   323	      entry->duration_ = duration;
+   324	    }
+   325	  }
+   326	}
+   327	
+   328	template <typename EventType>
+   329	void FlightRecorder<EventType>::retire_id(
+   330	    std::optional<size_t> id,
+   331	    bool compute_duration) {
+   332	  retire_id(id, 0, compute_duration);
+   333	}
+   334	
+   335	template <typename EventType>
+   336	void FlightRecorder<EventType>::retire_completed(
+   337	    std::optional<size_t> id,
+   338	    std::optional<size_t> reset_epoch,
+   339	    std::optional<float> duration) {
+   340	  if (!enabled_ || !id || !reset_epoch) {
+   341	    return;
+   342	  }
+   343	  std::lock_guard<std::mutex> guard(mutex_);
+   344	  Entry* entry = &entries_.at(getIdxFromId(*id, *reset_epoch));
+   345	  if (entry->id_ != *id || entry->reset_epoch_ != *reset_epoch) {
+   346	    // Overwritten while its collective was still in flight; there is nothing
+   347	    // left to say about it.
+   348	    return;
+   349	  }
+   350	  auto now = c10::getTime();
+   351	  if (!entry->time_discovered_started_.has_value()) {
+   352	    entry->time_discovered_started_ = now;
+   353	  }
+   354	  if (!entry->time_discovered_completed_.has_value()) {
+   355	    entry->time_discovered_completed_ = now;
+   356	  }
+   357	  if (duration.has_value()) {
+   358	    entry->duration_ = duration;
+   359	  }
+   360	  entry->retired_ = true;
+   361	  entry->start_ = entry->end_ = nullptr;
+   362	}
+   363	

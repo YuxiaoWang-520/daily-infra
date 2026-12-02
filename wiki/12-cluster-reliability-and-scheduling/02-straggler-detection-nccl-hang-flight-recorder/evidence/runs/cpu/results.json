@@ -1,0 +1,213 @@
+{
+  "at": "2026-12-02T18:28:00.103440+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "dependencies": "Python standard library only"
+  },
+  "exercise1": {
+    "scenarios": [
+      {
+        "scenario": "healthy_completed",
+        "classification": "HEALTHY_COMPLETED",
+        "match_state": "FULLY_MATCHED",
+        "culprit_ranks": [],
+        "first_reporter_rank": null,
+        "first_reporter_timeout_us": null,
+        "first_reporter_is_culprit": false,
+        "missing_dump_ranks": [],
+        "total_collectives_checked": 2,
+        "detail": "All expected ranks completed collective cleanly."
+      },
+      {
+        "scenario": "rank5_never_enqueued_first_reporter_rank0",
+        "classification": "RANK_NEVER_ENQUEUED",
+        "match_state": "COLLECTIVE_STATE_MISMATCH",
+        "culprit_ranks": [
+          5
+        ],
+        "first_reporter_rank": 0,
+        "first_reporter_timeout_us": 600100000.0,
+        "first_reporter_is_culprit": false,
+        "missing_dump_ranks": [],
+        "total_collectives_checked": 2,
+        "detail": "Ranks [5] produced dump files but never enqueued (dp_group, seq_id=42)."
+      },
+      {
+        "scenario": "rank5_collective_and_size_mismatch",
+        "classification": "COLLECTIVE_OR_SIZE_MISMATCH",
+        "match_state": "COLLECTIVE_TYPE_MISMATCH",
+        "culprit_ranks": [
+          5
+        ],
+        "first_reporter_rank": 0,
+        "first_reporter_timeout_us": 600100000.0,
+        "first_reporter_is_culprit": false,
+        "missing_dump_ranks": [],
+        "total_collectives_checked": 2,
+        "detail": "Expected 'all_reduce', divergent ranks=[5]"
+      },
+      {
+        "scenario": "rank5_prior_kernel_stuck_scheduled",
+        "classification": "PRIOR_KERNEL_STUCK_BEFORE_COMM",
+        "match_state": "COLLECTIVE_STATE_MISMATCH",
+        "culprit_ranks": [
+          5
+        ],
+        "first_reporter_rank": 0,
+        "first_reporter_timeout_us": 600100000.0,
+        "first_reporter_is_culprit": false,
+        "missing_dump_ranks": [],
+        "total_collectives_checked": 2,
+        "detail": "Ranks [5] enqueued collective on stream but never reached CUDA start event (prior compute kernel stalled)."
+      },
+      {
+        "scenario": "all_ranks_started_fabric_hang",
+        "classification": "ALL_STARTED_FABRIC_HANG",
+        "match_state": "FULLY_MATCHED",
+        "culprit_ranks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "first_reporter_rank": 0,
+        "first_reporter_timeout_us": 600100000.0,
+        "first_reporter_is_culprit": true,
+        "missing_dump_ranks": [],
+        "total_collectives_checked": 2,
+        "detail": "Ranks [0, 1, 2, 3, 4, 5, 6, 7] entered NCCL kernel (started) without completion (NVLink/RDMA transport stall or silent link drop)."
+      },
+      {
+        "scenario": "rank5_missing_dump_process_dead",
+        "classification": "MISSING_RANK_DUMP",
+        "match_state": "UNDECIDED",
+        "culprit_ranks": [
+          5
+        ],
+        "first_reporter_rank": 0,
+        "first_reporter_timeout_us": 600100000.0,
+        "first_reporter_is_culprit": false,
+        "missing_dump_ranks": [
+          5
+        ],
+        "total_collectives_checked": 2,
+        "detail": "Missing Flight Recorder dumps from ranks [5]."
+      }
+    ]
+  },
+  "exercise2": {
+    "scenarios": [
+      {
+        "scenario": "persistent_thermal_throttle_rank5",
+        "num_steps": 10,
+        "num_ranks": 8,
+        "persistent_stragglers": [
+          5
+        ],
+        "transient_stragglers": [],
+        "victim_ranks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7
+        ],
+        "compute_inflation_ratio": 1.788376,
+        "step_inflation_ratio": 1.686122,
+        "mean_step_wall_ms": 195.0,
+        "mean_victim_wait_ms": 79.5143
+      },
+      {
+        "scenario": "transient_gc_and_os_jitter",
+        "num_steps": 10,
+        "num_ranks": 8,
+        "persistent_stragglers": [],
+        "transient_stragglers": [
+          3,
+          6
+        ],
+        "victim_ranks": [
+          0,
+          1,
+          2,
+          4,
+          5,
+          7
+        ],
+        "compute_inflation_ratio": 1.166874,
+        "step_inflation_ratio": 1.145207,
+        "mean_step_wall_ms": 132.3,
+        "mean_victim_wait_ms": 82.0
+      },
+      {
+        "scenario": "healthy_balanced_cluster",
+        "num_steps": 10,
+        "num_ranks": 8,
+        "persistent_stragglers": [],
+        "transient_stragglers": [],
+        "victim_ranks": [],
+        "compute_inflation_ratio": 1.004975,
+        "step_inflation_ratio": 1.004329,
+        "mean_step_wall_ms": 116.0,
+        "mean_victim_wait_ms": 0.0
+      }
+    ],
+    "amplification_curve": [
+      {
+        "gpu_count": 8,
+        "per_gpu_slowdown_prob": 0.002,
+        "slowdown_factor": 2.0,
+        "step_hit_probability": 0.015888,
+        "expected_step_multiplier": 1.015888,
+        "effective_efficiency": 0.98436
+      },
+      {
+        "gpu_count": 64,
+        "per_gpu_slowdown_prob": 0.002,
+        "slowdown_factor": 2.0,
+        "step_hit_probability": 0.120259,
+        "expected_step_multiplier": 1.120259,
+        "effective_efficiency": 0.89265
+      },
+      {
+        "gpu_count": 256,
+        "per_gpu_slowdown_prob": 0.002,
+        "slowdown_factor": 2.0,
+        "step_hit_probability": 0.401011,
+        "expected_step_multiplier": 1.401011,
+        "effective_efficiency": 0.71377
+      },
+      {
+        "gpu_count": 1024,
+        "per_gpu_slowdown_prob": 0.002,
+        "slowdown_factor": 2.0,
+        "step_hit_probability": 0.871272,
+        "expected_step_multiplier": 1.871272,
+        "effective_efficiency": 0.534396
+      },
+      {
+        "gpu_count": 4096,
+        "per_gpu_slowdown_prob": 0.002,
+        "slowdown_factor": 2.0,
+        "step_hit_probability": 0.999725,
+        "expected_step_multiplier": 1.999725,
+        "effective_efficiency": 0.500069
+      },
+      {
+        "gpu_count": 16384,
+        "per_gpu_slowdown_prob": 0.002,
+        "slowdown_factor": 2.0,
+        "step_hit_probability": 1.0,
+        "expected_step_multiplier": 2.0,
+        "effective_efficiency": 0.5
+      }
+    ]
+  }
+}

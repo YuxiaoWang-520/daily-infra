@@ -1,0 +1,53 @@
+# Source: src/ras/client_support.cc @ 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 (lines 41-92)
+    41	// Communicator status, used in rasAuxComm below.  The values are bitmasks so that they can be combined.
+    42	typedef enum {
+    43	  RAS_ACS_NOCOMM = 1, // Set if the peer claims not to be a member of a given communicator.
+    44	  RAS_ACS_INIT = 2,
+    45	  RAS_ACS_RUNNING = 4,
+    46	  RAS_ACS_FINALIZE = 8,
+    47	  RAS_ACS_ABORT = 16
+    48	} rasACStatus;
+    49	
+    50	// Communicator errors, used in rasAuxComm below.  The values are bitmasks so that they can be combined (with the
+    51	// exception of RAS_ACE_OK).
+    52	typedef enum {
+    53	  RAS_ACE_OK = 0,
+    54	  RAS_ACE_MISMATCH = 1,
+    55	  RAS_ACE_ERROR = 2,
+    56	  RAS_ACE_INCOMPLETE = 4
+    57	} rasACError;
+    58	
+    59	// Auxiliary structure used when processing the results of the RAS_COLL_COMMS query.  For each communicator, caches
+    60	// statistics extracted from the results, such as the number of peers and nodes or the communicator status.  Includes
+    61	// a pointer to the communicator data in the results, making it easy to sort the communicators by a different key
+    62	// without altering the results buffer, or just to iterate over the communicators, given that the communicator data
+    63	// in the resuls is of variable length.
+    64	struct rasAuxComm {
+    65	  struct rasCollComms::comm* comm; // Points to the results buffer.
+    66	  int nPeers;
+    67	  int nNodes;
+    68	  int ranksPerNodeMin;
+    69	  int ranksPerNodeMax;
+    70	  unsigned int status; // Bitmask of rasACStatus values.
+    71	  unsigned int errors; // Bitmask of rasACError values.
+    72	  uint64_t firstCollOpCounts[NCCL_NUM_FUNCTIONS]; // collOpCounts of the first rank, to compare against.
+    73	  int nIncompleteRanks; // Number of ranks that we didn't get any response from.
+    74	};
+    75	
+    76	// Auxiliary structure used when processing the rasPeerInfo data stored in the global rasPeers array.  Makes it
+    77	// possible to extract a subset of peers (e.g., the dead ones), to sort by a different key without altering the
+    78	// original array,
+    79	// and also has room for extracted temporary data such as the number of peers per node or the number of GPUs per peer.
+    80	struct rasAuxPeerInfo {
+    81	  struct rasPeerInfo* peer; // Points to an element in rasPeers.
+    82	  int value;
+    83	};
+    84	
+    85	// Auxiliary structure used when processing the results of the RAS_COLL_COMMS query, specifically when iterating over
+    86	// each communicator's ranks.  Makes it possible to sort by a different key without altering the original array, and
+    87	// also has room for extracted temporary data such as the rank's status or a count of collective operations.
+    88	struct rasAuxCommRank {
+    89	  struct rasCollComms::comm::rank* rank; // Points to the results buffer.
+    90	  uint64_t value;
+    91	};
+    92	

@@ -1,0 +1,89 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/agent/server/api.py#L210-L295
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/agent/server/api.py (lines 210-295)
+
+   210	class WorkerState(str, Enum):
+   211	    """A state of the ``WorkerGroup``.
+   212	
+   213	    Workers in a worker group change state as a unit. If a single worker
+   214	    in a worker group fails the entire set is considered failed::
+   215	
+   216	      UNKNOWN - agent lost track of worker group state, unrecoverable
+   217	      INIT - worker group object created not yet started
+   218	      HEALTHY - workers running and healthy
+   219	      UNHEALTHY - workers running and unhealthy
+   220	      STOPPED - workers stopped (interrupted) by the agent
+   221	      SUCCEEDED - workers finished running (exit 0)
+   222	      FAILED - workers failed to successfully finish (exit !0)
+   223	
+   224	
+   225	    A worker group starts from an initial ``INIT`` state,
+   226	    then progresses to ``HEALTHY`` or ``UNHEALTHY`` states,
+   227	    and finally reaches a terminal ``SUCCEEDED`` or ``FAILED`` state.
+   228	
+   229	    Worker groups can be interrupted and temporarily put into ``STOPPED`` state
+   230	    by the agent. Workers in ``STOPPED`` state are scheduled to be restarted
+   231	    in the near future by the agent. Some examples of workers being put into
+   232	    ``STOPPED`` state are:
+   233	
+   234	    1. Worker group failure|unhealthy observed
+   235	    2. Membership change detected
+   236	
+   237	    When actions (start, stop, rdzv, retry, etc) on worker group fail
+   238	    and results in the action being partially applied to the worker group
+   239	    the state will be ``UNKNOWN``. Typically this happens on uncaught/unhandled
+   240	    exceptions during state change events on the agent. The agent is not
+   241	    expected to recover worker groups in ``UNKNOWN`` state and is better off
+   242	    self terminating and allowing the job manager to retry the node.
+   243	    """
+   244	
+   245	    UNKNOWN = "UNKNOWN"
+   246	    INIT = "INIT"
+   247	    HEALTHY = "HEALTHY"
+   248	    UNHEALTHY = "UNHEALTHY"
+   249	    STOPPED = "STOPPED"
+   250	    SUCCEEDED = "SUCCEEDED"
+   251	    FAILED = "FAILED"
+   252	
+   253	    @staticmethod
+   254	    def is_running(state: "WorkerState") -> bool:
+   255	        """Return the state of the Worker.
+   256	
+   257	        Returns:
+   258	             True if the worker state represents workers still running
+   259	             (e.g. that the process exists but not necessarily healthy).
+   260	        """
+   261	        return state in {WorkerState.HEALTHY, WorkerState.UNHEALTHY}
+   262	
+   263	
+   264	class WorkerGroup:
+   265	    """A set of ``Worker`` instances.
+   266	
+   267	    The class defines a set of ``Worker`` instances for the given ``WorkerSpec`` managed by ``ElasticAgent``. Whether the worker
+   268	    group contains cross instance workers or not depends on the implementation of the agent.
+   269	    """
+   270	
+   271	    __slots__ = [
+   272	        "spec",
+   273	        "workers",
+   274	        "store",
+   275	        "group_rank",
+   276	        "group_world_size",
+   277	        "state",
+   278	        "master_addr",
+   279	        "master_port",
+   280	    ]
+   281	
+   282	    def __init__(self, spec: WorkerSpec):
+   283	        self.spec = spec
+   284	        self.workers = [Worker(local_rank=i) for i in range(self.spec.local_world_size)]
+   285	
+   286	        # assigned after rdzv
+   287	        self.store = None
+   288	        self.group_rank = None
+   289	        self.group_world_size = None
+   290	        self.master_addr = None
+   291	        self.master_port = None
+   292	
+   293	        self.state = WorkerState.INIT
+   294	
+   295	

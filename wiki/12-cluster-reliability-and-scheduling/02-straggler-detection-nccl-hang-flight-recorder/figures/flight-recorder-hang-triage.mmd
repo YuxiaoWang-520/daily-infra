@@ -1,0 +1,22 @@
+flowchart TD
+    S0["训练卡死或步耗时异常\n(Watchdog 超时 / MFU 暴跌)"] --> S1["先避开首报者假象\n不直接把最先打印 timeout 的 Rank 当肇事者"]
+    S1 --> S2["在线无侵入探测：NCCL RAS (ncclras -v)\n或收集全量 Flight Recorder Dump (fr_trace.py)"]
+    S2 --> D1{"全员 Dump 文件齐备？\nRAS 无 INCOMPLETE / DEAD？"}
+
+    D1 -- "否：缺失 Rank k Dump\n或 RAS 报 INCOMPLETE / DEAD" --> R1["MISSING_RANK_DUMP\nRank k 进程崩溃 / OOM / 主机僵死\n排查 dmesg / Xid / 容器退出码"]
+
+    D1 -- "是：全员 Dump 齐全" --> D2{"按 (pg_name, seq_id) 对齐：\n是否全员都已入队该 seq_id？"}
+
+    D2 -- "否：Rank k 停在 seq_id - 1\n对端已进入 seq_id" --> R2["RANK_NEVER_ENQUEUED\nRank k 宿主侧卡死或控制流分叉\n查 Rank k Python 栈 / DataLoader / py-spy"]
+
+    D2 -- "是：全员已入队" --> D3{"多数表决核对：\ncollective 类型与 input_sizes 一致？"}
+
+    D3 -- "否：Rank k 算子名或形状偏离" --> R3["COLLECTIVE_OR_SIZE_MISMATCH\n代码分支 / 动态形状 / MoE 路由不一致\n比对 Rank k 与对端 frames 调用栈"]
+
+    D3 -- "是：类型与形状一致" --> D4{"检查 CUDA Event 生命周期 state：\ncompleted / started / scheduled"}
+
+    D4 -- "Rank k 停在 scheduled\n对端已达 started" --> R4["PRIOR_KERNEL_STUCK_BEFORE_COMM\nRank k 前序 GPU 计算核未结束\n查 Rank k 降频 / 死循环 Kernel / ECC 纠错"]
+
+    D4 -- "全员均为 started\n无人达到 completed" --> R5["ALL_STARTED_FABRIC_HANG\n已进入 NCCL 核但传输停滞\n查 NCCL RAS diagnostics / RDMA 丢包 / PFC 死锁"]
+
+    D4 -- "全员 completed\n但单步耗时显著膨胀" --> R6["慢卡 Straggler 而非 Hang\n拆解 (compute_ms, comm_wait_ms, comm_exec_ms)\n高 compute + 低 wait = 真慢卡；低 compute + 高 wait = 受害卡"]

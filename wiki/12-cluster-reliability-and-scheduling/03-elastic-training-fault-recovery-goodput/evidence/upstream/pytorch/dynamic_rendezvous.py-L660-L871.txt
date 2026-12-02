@@ -1,0 +1,215 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/rendezvous/dynamic_rendezvous.py#L660-L871
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/rendezvous/dynamic_rendezvous.py (lines 660-871)
+
+   660	    def run(
+   661	        self,
+   662	        state_handler: Callable[[_RendezvousContext, float], _Action],
+   663	        deadline: float,
+   664	        update_deadline: Callable[[timedelta], float] | None = None,
+   665	    ) -> None:
+   666	        """See base class."""
+   667	        action = None
+   668	        while action != _Action.FINISH:
+   669	            # Reads or writes the latest rendezvous state shared by all nodes in
+   670	            # the rendezvous. Note that our local changes might get overridden
+   671	            # by another node if that node synced its changes before us.
+   672	            has_set = self._state_holder.sync()
+   673	            if has_set is not None:
+   674	                if has_set:
+   675	                    msg = (
+   676	                        f"The node '{self._node}' has successfully synced its local changes with "
+   677	                        f"other nodes in the rendezvous '{self._settings.run_id}'."
+   678	                    )
+   679	                else:
+   680	                    msg = (
+   681	                        f"The node '{self._node}' has a stale state and failed to sync its local "
+   682	                        f"changes with other nodes in the rendezvous '{self._settings.run_id}'."
+   683	                    )
+   684	                    if self._settings.cas_backoff_max_seconds > 0:
+   685	                        _delay(seconds=(0, self._settings.cas_backoff_max_seconds))
+   686	
+   687	                self._record(message=msg)
+   688	                logger.debug(msg)
+   689	
+   690	            self._state = self._state_holder.state
+   691	
+   692	            ctx = _RendezvousContext(self._node, self._state, self._settings)
+   693	
+   694	            # Determine the next action to take based on the current state of
+   695	            # the rendezvous.
+   696	            action = state_handler(ctx, deadline)
+   697	
+   698	            if action == _Action.FINISH:
+   699	                continue
+   700	
+   701	            if action == _Action.ERROR_CLOSED:
+   702	                raise RendezvousClosedError
+   703	
+   704	            if action == _Action.ERROR_TIMEOUT:
+   705	                raise RendezvousTimeoutError
+   706	
+   707	            if action == _Action.SYNC:
+   708	                # Delay the execution by one second to avoid overloading the
+   709	                # backend if we are asked to poll for state changes.
+   710	                _delay(seconds=1)
+   711	            else:
+   712	                if action == _Action.KEEP_ALIVE:
+   713	                    self._keep_alive()
+   714	                elif action == _Action.ADD_TO_PARTICIPANTS:
+   715	                    self._add_to_participants()
+   716	                elif action == _Action.ADD_TO_WAIT_LIST:
+   717	                    self._add_to_wait_list()
+   718	                elif action == _Action.ADD_TO_REDUNDANCY_LIST:
+   719	                    self._add_to_redundancy_list()
+   720	                elif action == _Action.REMOVE_FROM_PARTICIPANTS:
+   721	                    self._remove_from_participants()
+   722	                elif action == _Action.REMOVE_FROM_WAIT_LIST:
+   723	                    self._remove_from_wait_list()
+   724	                elif action == _Action.REMOVE_FROM_REDUNDANCY_LIST:
+   725	                    self._remove_from_redundancy_list()
+   726	                    # update deadline since the node may participate in rendezvous process
+   727	                    if update_deadline:
+   728	                        deadline = update_deadline(self._settings.timeout.join)
+   729	                elif action == _Action.MARK_RENDEZVOUS_COMPLETE:
+   730	                    self._mark_rendezvous_complete()
+   731	                elif action == _Action.MARK_RENDEZVOUS_CLOSED:
+   732	                    self._mark_rendezvous_closed()
+   733	
+   734	                # Attempt to sync our changes back to other nodes.
+   735	                self._state_holder.mark_dirty()
+   736	
+   737	    def _keep_alive(self) -> None:
+   738	        msg = (
+   739	            f"The node '{self._node}' updated its keep-alive heartbeat time for the rendezvous "
+   740	            f"'{self._settings.run_id}'. Pending sync."
+   741	        )
+   742	        self._record(message=msg)
+   743	        logger.debug(msg)
+   744	
+   745	        self._state.last_heartbeats[self._node] = datetime.now(UTC)
+   746	
+   747	    def _add_to_participants(self) -> None:
+   748	        msg = (
+   749	            f"The node '{self._node}' added itself to the participants of round "
+   750	            f"{self._state.round} of the rendezvous '{self._settings.run_id}'. Pending sync."
+   751	        )
+   752	        self._record(message=msg)
+   753	        logger.debug(msg)
+   754	
+   755	        state = self._state
+   756	
+   757	        try:
+   758	            state.wait_list.remove(self._node)
+   759	        except KeyError:
+   760	            pass
+   761	
+   762	        # The ranks of the participants will be set once the rendezvous is
+   763	        # complete.
+   764	        state.participants[self._node] = 0
+   765	
+   766	        self._keep_alive()
+   767	
+   768	        if len(state.participants) == self._settings.min_nodes:
+   769	            state.deadline = datetime.now(UTC) + self._settings.timeout.last_call
+   770	
+   771	        if len(state.participants) == self._settings.max_nodes:
+   772	            self._mark_rendezvous_complete()
+   773	
+   774	    def _add_to_wait_list(self) -> None:
+   775	        msg = (
+   776	            f"The node '{self._node}' added itself to the wait list of round "
+   777	            f"{self._state.round + 1} of the rendezvous '{self._settings.run_id}'. Pending sync."
+   778	        )
+   779	        self._record(message=msg)
+   780	        logger.debug(msg)
+   781	
+   782	        if self._node in self._state.redundancy_list:
+   783	            self._state.redundancy_list.remove(self._node)
+   784	        self._state.wait_list.add(self._node)
+   785	
+   786	        self._keep_alive()
+   787	
+   788	    def _add_to_redundancy_list(self) -> None:
+   789	        msg = (
+   790	            f"The node '{self._node}' added itself to the redundancy list of round "
+   791	            f"{self._state.round + 1} of the rendezvous '{self._settings.run_id}'. Pending sync."
+   792	        )
+   793	        self._record(message=msg)
+   794	        logger.debug(msg)
+   795	
+   796	        self._state.redundancy_list.add(self._node)
+   797	
+   798	        self._keep_alive()
+   799	
+   800	    def _remove_from_participants(self) -> None:
+   801	        msg = (
+   802	            f"The node '{self._node}' removed itself from the participants of round "
+   803	            f"{self._state.round} of the rendezvous '{self._settings.run_id}'. Pending sync."
+   804	        )
+   805	        self._record(message=msg)
+   806	        logger.debug(msg)
+   807	
+   808	        state = self._state
+   809	
+   810	        del state.participants[self._node]
+   811	
+   812	        del state.last_heartbeats[self._node]
+   813	
+   814	        # Common epilogue shared with the sanitizer() function of
+   815	        # _BackendRendezvousStateHolder.
+   816	        _remove_participant_epilogue(state, self._settings)
+   817	
+   818	    def _remove_from_wait_list(self) -> None:
+   819	        msg = (
+   820	            f"The node '{self._node}' removed itself from the wait list of round "
+   821	            f"{self._state.round + 1} of the rendezvous '{self._settings.run_id}'. Pending sync."
+   822	        )
+   823	        self._record(message=msg)
+   824	        logger.debug(msg)
+   825	
+   826	        self._state.wait_list.remove(self._node)
+   827	
+   828	        del self._state.last_heartbeats[self._node]
+   829	
+   830	    def _remove_from_redundancy_list(self) -> None:
+   831	        msg = (
+   832	            f"The node '{self._node}' removed itself from the redundant list of round "
+   833	            f"{self._state.round + 1} of the rendezvous '{self._settings.run_id}'. Pending sync."
+   834	        )
+   835	        self._record(message=msg)
+   836	        logger.debug(msg)
+   837	
+   838	        self._state.redundancy_list.remove(self._node)
+   839	
+   840	        del self._state.last_heartbeats[self._node]
+   841	
+   842	    def _mark_rendezvous_complete(self) -> None:
+   843	        msg = (
+   844	            f"The node '{self._node}' marked round {self._state.round} of the rendezvous "
+   845	            f"'{self._settings.run_id}' as complete. Pending sync."
+   846	        )
+   847	        self._record(message=msg, node_state=NodeState.SUCCEEDED)
+   848	        logger.debug(msg)
+   849	
+   850	        state = self._state
+   851	
+   852	        state.complete = True
+   853	        state.deadline = None
+   854	
+   855	        # Assign the ranks in natural order of the node addresses, so that
+   856	        # ranks follow the numeric node order on clusters whose hostnames or
+   857	        # addresses embed unpadded numbers (see gh-191190).
+   858	        for rank, node in enumerate(sorted(state.participants, key=_natural_sort_key)):
+   859	            state.participants[node] = rank
+   860	
+   861	    def _mark_rendezvous_closed(self) -> None:
+   862	        msg = (
+   863	            f"The node '{self._node}' marked the rendezvous '{self._settings.run_id}' as closed. "
+   864	            "Pending sync."
+   865	        )
+   866	        self._record(message=msg, node_state=NodeState.SUCCEEDED)
+   867	        logger.debug(msg)
+   868	
+   869	        self._state.closed = True
+   870	
+   871	

@@ -1,0 +1,29 @@
+{
+  "repository": "vllm-project/vllm",
+  "remote_url": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "commit_date": "2026-12-02T14:22:14+08:00",
+  "verified_at": "2026-12-02T17:43:00+08:00",
+  "license": "Apache-2.0",
+  "cache_path": ".cache/upstream/vllm (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot; KV-aware routing ZMQ event protocol (BlockStored/BlockRemoved/AllBlocksCleared/KVEventBatch/ZmqEventPublisher), V1 Prometheus observability metrics (SchedulerStats/IterationStats/PrometheusStatLogger), and readiness/health endpoints (/health, /health_generate, /load, /kv_event_sources) verified directly from this commit.",
+  "extracted_snippets": [
+    "config-kv_events.py-L1-L78.txt",
+    "distributed-kv_events.py-L32-L151.txt",
+    "distributed-kv_events.py-L319-L551.txt",
+    "block_pool.py-L350-L396.txt",
+    "block_pool.py-L626-L640.txt",
+    "block_pool.py-L875-L961.txt",
+    "scheduler.py-L2800-L2822.txt",
+    "metrics-prometheus.py-L1-L82.txt",
+    "metrics-stats.py-L226-L359.txt",
+    "metrics-stats.py-L500-L660.txt",
+    "metrics-loggers.py-L538-L834.txt",
+    "metrics-loggers.py-L941-L1005.txt",
+    "metrics-loggers.py-L1152-L1348.txt",
+    "health.py-L1-L71.txt",
+    "health.rs-L1-L111.txt",
+    "basic.py-L30-L63.txt"
+  ]
+}

@@ -1,0 +1,222 @@
+# Source: torch/distributed/flight_recorder/components/utils.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 425-645)
+   425	def check_current_entry_match(
+   426	    all_entries: dict[int, list[dict[str, Any]]],
+   427	    _pg_guids: dict[tuple[str, int], str],
+   428	    pg_info: tuple[str, str],
+   429	    current_entry: dict[str, Any],
+   430	    _memberships: dict[str, set[Any]],
+   431	    mismatch: dict[str, int],
+   432	    match_record: MatchStateRecord,
+   433	) -> None:
+   434	    pg_name, desc = pg_info[0], pg_info[1]
+   435	    for o in match_record.expected_ranks.intersection(set(match_record.other_ranks)):
+   436	        for i, e in enumerate(all_entries[o]):  # type: ignore[index]
+   437	            # step over ops from other PGs
+   438	            # only check match state when seq_id matches
+   439	            if (
+   440	                _pg_guids[(e["process_group"][0], o)] == pg_name
+   441	                and e["process_group"][1] == desc
+   442	                and e["collective_seq_id"] == match_record.entry_state.collective_seq_id
+   443	            ):
+   444	                match_info = match_one_event(current_entry, e, _memberships, pg_name)
+   445	                if (
+   446	                    match_info.state in [MatchState.FULLY_MATCHED, MatchState.UNDECIDED]
+   447	                    and mismatch[pg_name] == 0
+   448	                ):
+   449	                    match_record.found_ranks.add(o)
+   450	                    match_record.found_idx[o] = i
+   451	                    match_record.has_undecided_case = (
+   452	                        match_info.state == MatchState.UNDECIDED
+   453	                    )
+   454	                else:
+   455	                    match_record.candidate_ranks.add(o)
+   456	                    match_record.candidate_idx[o] = i
+   457	                    if match_info.state not in [
+   458	                        MatchState.FULLY_MATCHED,
+   459	                        MatchState.UNDECIDED,
+   460	                    ]:
+   461	                        # Here we assume the current rank is not the source of the error.
+   462	                        # But it's possible that the current rank is the culprit, then users will
+   463	                        # see lots of normal ranks reported as culprit.
+   464	                        # TODO: we need to figure out a better way to handle the case mentioned above.
+   465	                        match_record.errors.add((o, match_info))
+   466	                break
+   467	
+   468	
+   469	def error_analysis(
+   470	    all_entries: dict[int, list[dict[str, Any]]],
+   471	    match_record: MatchStateRecord,
+   472	    dumps_ranks: set[int],
+   473	    first_rank: int,
+   474	    current_entry: dict[str, Any],
+   475	    mismatch: dict[str, int],
+   476	    version: tuple[int, int],
+   477	    pg_name: str,
+   478	) -> None:
+   479	    major_v, minor_v = version[0], version[1]
+   480	    # case one: not every rank join the collective or in the flight recorder.
+   481	    if (
+   482	        match_record.candidate_ranks | match_record.found_ranks
+   483	    ) != match_record.expected_ranks and match_record.expected_ranks - (
+   484	        match_record.candidate_ranks | match_record.found_ranks
+   485	    ) <= dumps_ranks:
+   486	        mismatch[pg_name] += 1
+   487	        logger_msg = "Not all ranks joining collective, sequence number: %s"
+   488	        missing_ranks = match_record.expected_ranks - (
+   489	            match_record.candidate_ranks | match_record.found_ranks
+   490	        )
+   491	        match_record.entry_state.log(
+   492	            logger, logger_msg, format_frames, missing_ranks=missing_ranks
+   493	        )
+   494	        match_record.candidate_ranks.update(match_record.found_ranks)
+   495	        match_record.candidate_idx.update(match_record.found_idx)
+   496	        match_record.found_idx.clear()
+   497	        match_record.found_ranks.clear()
+   498	    # We didn't see any mismatch and all expected ranks are in the dump.
+   499	    elif len(
+   500	        match_record.candidate_ranks
+   501	    ) == 1 and match_record.expected_ranks.issubset(dumps_ranks):
+   502	        # case two: alltoall or alltoall_base case.
+   503	        if match_record.has_undecided_case:
+   504	            alltoall_cases = [current_entry] + [
+   505	                all_entries[o][match_record.found_idx[o]]
+   506	                for o in match_record.found_ranks
+   507	            ]
+   508	            fail_check, total_input_numel, total_output_numel = check_size_alltoall(
+   509	                alltoall_cases
+   510	            )
+   511	            if major_v <= 2 and minor_v <= 3:
+   512	                # We don't log the input/output sizes for alltoall before v2.4,
+   513	                # so we don't consider the size mismatch as an error for now.
+   514	                fail_check = False
+   515	            if fail_check:
+   516	                # When we see errors in all_to_all, it's hard to tell which rank is the source of the error.
+   517	                mismatch[pg_name] += 1
+   518	                logger_msg = (
+   519	                    "Input/output mismatch in the collective sequence number: %s"
+   520	                )
+   521	                match_record.entry_state.log(
+   522	                    logger,
+   523	                    logger_msg,
+   524	                    format_frames,
+   525	                    total_numel=(total_input_numel, total_output_numel),
+   526	                )
+   527	                match_record.candidate_ranks.update(match_record.found_ranks)
+   528	                match_record.candidate_idx.update(match_record.found_idx)
+   529	                match_record.found_idx.clear()
+   530	                match_record.found_ranks.clear()
+   531	                match_record.errors.add(
+   532	                    (first_rank, MatchInfo(MatchState.SIZE_OR_SYNTAX_MISMATCH))
+   533	                )
+   534	            else:
+   535	                match_record.found_ranks.update(match_record.candidate_ranks)
+   536	                match_record.found_idx.update(match_record.candidate_idx)
+   537	                match_record.candidate_idx.clear()
+   538	                match_record.candidate_ranks.clear()
+   539	        # case three: all joined and everything matches on all ranks.
+   540	        else:
+   541	            match_record.found_ranks.update(match_record.candidate_ranks)
+   542	            match_record.found_idx.update(match_record.candidate_idx)
+   543	            match_record.candidate_idx.clear()
+   544	            match_record.candidate_ranks.clear()
+   545	    # case four: mismatch cases due to not same type, size mismatch or state mismatch.
+   546	    elif len(match_record.errors) > 0:
+   547	        mismatch[pg_name] += 1
+   548	        logger_msg = "Collective sequence number: %s has errors"
+   549	        match_record.entry_state.log(
+   550	            logger, logger_msg, format_frames, errors=match_record.errors
+   551	        )
+   552	        match_record.candidate_ranks.update(match_record.found_ranks)
+   553	        match_record.candidate_idx.update(match_record.found_idx)
+   554	        match_record.found_idx.clear()
+   555	        match_record.found_ranks.clear()
+   556	    # partial analysis case when we cannot decide what's wrong with this collective entry.
+   557	    else:
+   558	        match_record.candidate_ranks.update(match_record.found_ranks)
+   559	        match_record.candidate_idx.update(match_record.found_idx)
+   560	        match_record.found_idx.clear()
+   561	        match_record.found_ranks.clear()
+   562	        # if any element in expected_ranks not in dumps_ranks.
+   563	        if match_record.expected_ranks - dumps_ranks:
+   564	            mismatch[pg_name] += 1
+   565	            logger.info(
+   566	                "We cannot decide what's wrong with this collective entry "
+   567	                "because we missed FR dumps from ranks (%s) so we don't have enough "
+   568	                "information. If you want to debug further use -j to dump all raw trace",
+   569	                str(match_record.expected_ranks - dumps_ranks),
+   570	            )
+   571	        else:
+   572	            logger.info(
+   573	                "No errors found for this collective entry, There could be some "
+   574	                "other reasons why we see collective timeout."
+   575	            )
+   576	
+   577	
+   578	def find_coalesced_group(
+   579	    pg_name: str,
+   580	    entries: list[dict[str, Any]],
+   581	    _pg_guids: dict[tuple[str, int], str],
+   582	    rank: int,
+   583	) -> list[tuple[int, dict[str, Any]]]:
+   584	    """Given a list of entries, if the collective_seq_id of the first entry matches that of subsequent ones,
+   585	    build and return a list of entries terminating in a 'coalesced' op entry all sharing a collective_seq_id
+   586	    """
+   587	    found = []
+   588	    collective_seq_id = None
+   589	    for i, e in enumerate(entries):
+   590	        if _pg_guids[(e["process_group"][0], rank)] != pg_name:
+   591	            continue
+   592	        elif collective_seq_id is None:
+   593	            collective_seq_id = (
+   594	                e["p2p_seq_id"] if e["is_p2p"] else e["collective_seq_id"]
+   595	            )
+   596	            found.append((i, e))
+   597	        elif not e["is_p2p"] and e["collective_seq_id"] == collective_seq_id:
+   598	            found.append((i, e))
+   599	        elif e["is_p2p"] and e["p2p_seq_id"] == collective_seq_id:
+   600	            found.append((i, e))
+   601	        else:
+   602	            break
+   603	
+   604	    if len(found) > 1:
+   605	        if found[-1][1]["profiling_name"] != "nccl:coalesced":
+   606	            raise AssertionError
+   607	        return found
+   608	    return []
+   609	
+   610	
+   611	# We enabled the creating FR entry for non-P2P slow path collective ops in v2.7.
+   612	def find_coalesced_group_with_non_p2p(
+   613	    pg_name: str,
+   614	    entries: list[dict[str, Any]],
+   615	    _pg_guids: dict[tuple[str, int], str],
+   616	    rank: int,
+   617	) -> list[tuple[int, dict[str, Any]]]:
+   618	    """Given a list of entries, if the collective_seq_id of the first entry matches that of subsequent ones,
+   619	    build and return a list of entries terminating in a 'coalesced' op entry all sharing a collective_seq_id
+   620	    """
+   621	    found = []
+   622	    collective_seq_id = None
+   623	    for i, e in enumerate(entries):
+   624	        if _pg_guids[(e["process_group"][0], rank)] != pg_name:
+   625	            continue
+   626	        elif collective_seq_id is None:
+   627	            collective_seq_id = (
+   628	                e["p2p_seq_id"] if e["is_p2p"] else e["collective_seq_id"]
+   629	            )
+   630	            found.append((i, e))
+   631	        elif not e["is_p2p"] and e["collective_seq_id"] == collective_seq_id:
+   632	            found.append((i, e))
+   633	        elif e["is_p2p"] and e["p2p_seq_id"] == collective_seq_id:
+   634	            found.append((i, e))
+   635	        else:
+   636	            break
+   637	
+   638	    if len(found) > 1:
+   639	        name = found[-1][1]["profiling_name"]
+   640	        if name.startswith("nccl:") and not name.endswith("_coalesced"):
+   641	            logger.error("Rank %s does not have a coalesced end.", rank)
+   642	        return found
+   643	    return []
+   644	
+   645	

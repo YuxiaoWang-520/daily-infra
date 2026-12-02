@@ -1,0 +1,201 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/metrics/loggers.py (L1152-L1348)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/metrics/loggers.py#L1152-L1348
+
+ 1152:     def record(
+ 1153:         self,
+ 1154:         scheduler_stats: SchedulerStats | None,
+ 1155:         iteration_stats: IterationStats | None,
+ 1156:         mm_cache_stats: MultiModalCacheStats | None = None,
+ 1157:         engine_idx: int = 0,
+ 1158:     ):
+ 1159:         """Log to prometheus."""
+ 1160:         if scheduler_stats is not None:
+ 1161:             self.counter_num_preempted_reqs[engine_idx].inc(
+ 1162:                 scheduler_stats.num_preempted_reqs
+ 1163:             )
+ 1164:             self.gauge_scheduler_running[engine_idx].set(
+ 1165:                 scheduler_stats.num_running_reqs
+ 1166:             )
+ 1167:             total_waiting = (
+ 1168:                 scheduler_stats.num_waiting_reqs
+ 1169:                 + scheduler_stats.num_skipped_waiting_reqs
+ 1170:             )
+ 1171:             self.gauge_scheduler_waiting[engine_idx].set(total_waiting)
+ 1172:             self.gauge_waiting_by_reason[WAITING_REASON_CAPACITY][engine_idx].set(
+ 1173:                 scheduler_stats.num_waiting_reqs
+ 1174:             )
+ 1175:             self.gauge_waiting_by_reason[WAITING_REASON_DEFERRED][engine_idx].set(
+ 1176:                 scheduler_stats.num_skipped_waiting_reqs
+ 1177:             )
+ 1178:             for stage, gauges in self.gauge_kv_fetch_by_stage.items():
+ 1179:                 gauges[engine_idx].set(
+ 1180:                     scheduler_stats.num_kv_fetch_reqs_by_stage.get(stage, 0)
+ 1181:                 )
+ 1182:             self.gauge_kv_cache_usage[engine_idx].set(scheduler_stats.kv_cache_usage)
+ 1183: 
+ 1184:             self.counter_prefix_cache_queries[engine_idx].inc(
+ 1185:                 scheduler_stats.prefix_cache_stats.queries
+ 1186:             )
+ 1187:             self.counter_prefix_cache_hits[engine_idx].inc(
+ 1188:                 scheduler_stats.prefix_cache_stats.hits
+ 1189:             )
+ 1190: 
+ 1191:             labelvalues = self.per_engine_labelvalues[engine_idx]
+ 1192:             self.counter_prompt_tokens_cached_by_source.labels(
+ 1193:                 *labelvalues, CacheHitSource.DEVICE.value
+ 1194:             ).inc(scheduler_stats.prefix_cache_stats.hits)
+ 1195: 
+ 1196:             connector_stats = scheduler_stats.connector_prefix_cache_stats
+ 1197:             if connector_stats is not None:
+ 1198:                 self.counter_connector_prefix_cache_queries[engine_idx].inc(
+ 1199:                     connector_stats.queries
+ 1200:                 )
+ 1201:                 self.counter_connector_prefix_cache_hits[engine_idx].inc(
+ 1202:                     connector_stats.hits
+ 1203:                 )
+ 1204:                 for tier, num_tokens in connector_stats.hits_by_source.items():
+ 1205:                     self.counter_prompt_tokens_cached_by_source.labels(
+ 1206:                         *labelvalues, tier.value
+ 1207:                     ).inc(num_tokens)
+ 1208: 
+ 1209:             if scheduler_stats.spec_decoding_stats is not None:
+ 1210:                 self.spec_decoding_prom.observe(
+ 1211:                     scheduler_stats.spec_decoding_stats, engine_idx
+ 1212:                 )
+ 1213: 
+ 1214:             if scheduler_stats.kv_connector_stats is not None:
+ 1215:                 self.kv_connector_prom.observe(
+ 1216:                     scheduler_stats.kv_connector_stats, engine_idx
+ 1217:                 )
+ 1218: 
+ 1219:             if scheduler_stats.ec_connector_stats is not None:
+ 1220:                 self.ec_connector_prom.observe(
+ 1221:                     scheduler_stats.ec_connector_stats, engine_idx
+ 1222:                 )
+ 1223: 
+ 1224:             if scheduler_stats.perf_stats is not None:
+ 1225:                 self.perf_metrics_prom.observe(scheduler_stats.perf_stats, engine_idx)
+ 1226: 
+ 1227:             if (
+ 1228:                 self.kv_cache_metrics_enabled
+ 1229:                 and scheduler_stats.kv_cache_eviction_events
+ 1230:             ):
+ 1231:                 lifetime_hist = self.histogram_kv_block_lifetime[engine_idx]
+ 1232:                 idle_hist = self.histogram_kv_block_idle_before_evict[engine_idx]
+ 1233:                 reuse_hist = self.histogram_kv_block_reuse_gap[engine_idx]
+ 1234: 
+ 1235:                 for event in scheduler_stats.kv_cache_eviction_events:
+ 1236:                     lifetime_hist.observe(event.lifetime_seconds)
+ 1237:                     idle_hist.observe(event.idle_seconds)
+ 1238:                     for gap in event.reuse_gaps_seconds:
+ 1239:                         reuse_hist.observe(gap)
+ 1240: 
+ 1241:             if self.gauge_lora_info is not None:
+ 1242:                 running_lora_adapters = ",".join(
+ 1243:                     scheduler_stats.running_lora_adapters.keys()
+ 1244:                 )
+ 1245:                 waiting_lora_adapters = ",".join(
+ 1246:                     scheduler_stats.waiting_lora_adapters.keys()
+ 1247:                 )
+ 1248:                 lora_info_labels = {
+ 1249:                     self.labelname_running_lora_adapters: running_lora_adapters,
+ 1250:                     self.labelname_waiting_lora_adapters: waiting_lora_adapters,
+ 1251:                     self.labelname_max_lora: self.max_lora,
+ 1252:                 }
+ 1253:                 self.gauge_lora_info.labels(**lora_info_labels).set_to_current_time()
+ 1254: 
+ 1255:         if mm_cache_stats is not None:
+ 1256:             self.counter_mm_cache_queries[engine_idx].inc(mm_cache_stats.queries)
+ 1257:             self.counter_mm_cache_hits[engine_idx].inc(mm_cache_stats.hits)
+ 1258: 
+ 1259:         if iteration_stats is None:
+ 1260:             return
+ 1261:         if envs.VLLM_COMPUTE_NANS_IN_LOGITS:
+ 1262:             self.counter_corrupted_requests[engine_idx].inc(
+ 1263:                 iteration_stats.num_corrupted_reqs
+ 1264:             )
+ 1265:         if self.vllm_config.watermark_config is not None:
+ 1266:             counter_watermark = self.counter_watermark_requests
+ 1267:             counter_watermark["watermarked"][engine_idx].inc(
+ 1268:                 iteration_stats.num_watermarked_reqs
+ 1269:             )
+ 1270:             counter_watermark["skipped"][engine_idx].inc(
+ 1271:                 iteration_stats.num_watermark_skipped_reqs
+ 1272:             )
+ 1273:             counter_watermark["not_watermarked"][engine_idx].inc(
+ 1274:                 iteration_stats.num_not_watermarked_reqs
+ 1275:             )
+ 1276:         self.counter_prompt_tokens[engine_idx].inc(iteration_stats.num_prompt_tokens)
+ 1277:         # Labeled prompt token counters by source
+ 1278:         pts = iteration_stats.prompt_token_stats
+ 1279:         for source in PromptTokenStats.ALL_SOURCES:
+ 1280:             self.counter_prompt_tokens_by_source[source][engine_idx].inc(
+ 1281:                 pts.get_by_source(source)
+ 1282:             )
+ 1283:         self.counter_prompt_tokens_cached[engine_idx].inc(pts.cached_tokens)
+ 1284:         self.counter_generation_tokens[engine_idx].inc(
+ 1285:             iteration_stats.num_generation_tokens
+ 1286:         )
+ 1287:         self.histogram_iteration_tokens[engine_idx].observe(
+ 1288:             iteration_stats.prompt_token_stats.computed
+ 1289:             + iteration_stats.num_generation_tokens
+ 1290:         )
+ 1291: 
+ 1292:         for max_gen_tokens in iteration_stats.max_num_generation_tokens_iter:
+ 1293:             self.histogram_max_num_generation_tokens_request[engine_idx].observe(
+ 1294:                 max_gen_tokens
+ 1295:             )
+ 1296:         for n_param in iteration_stats.n_params_iter:
+ 1297:             self.histogram_n_request[engine_idx].observe(n_param)
+ 1298:         for ttft in iteration_stats.time_to_first_tokens_iter:
+ 1299:             self.histogram_time_to_first_token[engine_idx].observe(ttft)
+ 1300:         for itl in iteration_stats.inter_token_latencies_iter:
+ 1301:             self.histogram_inter_token_latency[engine_idx].observe(itl)
+ 1302: 
+ 1303:         for finished_request in iteration_stats.finished_requests:
+ 1304:             self.counter_request_success[finished_request.finish_reason][
+ 1305:                 engine_idx
+ 1306:             ].inc()
+ 1307:             self.histogram_e2e_time_request[engine_idx].observe(
+ 1308:                 finished_request.e2e_latency
+ 1309:             )
+ 1310:             self.histogram_queue_time_request[engine_idx].observe(
+ 1311:                 finished_request.queued_time
+ 1312:             )
+ 1313:             self.histogram_prefill_time_request[engine_idx].observe(
+ 1314:                 finished_request.prefill_time
+ 1315:             )
+ 1316:             self.histogram_inference_time_request[engine_idx].observe(
+ 1317:                 finished_request.inference_time
+ 1318:             )
+ 1319:             self.histogram_decode_time_request[engine_idx].observe(
+ 1320:                 finished_request.decode_time
+ 1321:             )
+ 1322:             self.histogram_request_num_preemptions[engine_idx].observe(
+ 1323:                 finished_request.num_preemptions
+ 1324:             )
+ 1325:             # Calculate prefill KV compute (excludes cached tokens)
+ 1326:             prefill_kv_computed = finished_request.num_prompt_tokens - max(
+ 1327:                 finished_request.num_cached_tokens, 0
+ 1328:             )
+ 1329:             self.histogram_prefill_kv_computed_request[engine_idx].observe(
+ 1330:                 prefill_kv_computed
+ 1331:             )
+ 1332:             self.histogram_num_prompt_tokens_request[engine_idx].observe(
+ 1333:                 finished_request.num_prompt_tokens
+ 1334:             )
+ 1335:             self.histogram_num_generation_tokens_request[engine_idx].observe(
+ 1336:                 finished_request.num_generation_tokens
+ 1337:             )
+ 1338:             self.histogram_request_time_per_output_token[engine_idx].observe(
+ 1339:                 finished_request.mean_time_per_output_token
+ 1340:             )
+ 1341:             if finished_request.max_tokens_param:
+ 1342:                 self.histogram_max_tokens_request[engine_idx].observe(
+ 1343:                     finished_request.max_tokens_param
+ 1344:                 )
+ 1345: 
+ 1346:     def record_admission_rejection(self, reason: str) -> None:
+ 1347:         self.admission_rejections[reason].inc()
+ 1348: 

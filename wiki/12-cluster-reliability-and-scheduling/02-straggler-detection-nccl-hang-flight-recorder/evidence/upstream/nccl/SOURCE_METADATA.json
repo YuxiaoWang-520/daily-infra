@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/NVIDIA/nccl.git",
+  "branch": "origin/master",
+  "tag": "v2.32.7-1",
+  "commit_sha": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+  "commit_date": "2026-11-23T16:38:49-08:00",
+  "commit_subject": "Merge v2.32.7-1 release into master",
+  "fetched_at": "2026-12-02T17:45:00+08:00",
+  "license": "Apache-2.0 (with BSD-3-Clause portions; see LICENSE.txt)",
+  "notes": "Pinned NCCL v2.32.7-1 snapshot covering the live RAS (Reliability, Availability, Serviceability) subsystem: non-invasive fault/straggler inspection via ncclras / port 28028 (docs/examples/08_ras/01_fault_detection/README.md), RAS collective broadcast/gather engine (src/ras/collectives.cc), communicator state/op-count MISMATCH and INCOMPLETE classification (src/ras/client_support.cc), structured diagnostics check dispatch (src/ras/diagnostics.cc), and per-GPU progress counter DMA staleness monitor (src/ras/progress_monitor.cc).",
+  "snippets": [
+    "LICENSE.txt",
+    "ras-01_fault_detection-README.md-L1-L340.txt",
+    "diagnostics.cc-L60-L180.txt",
+    "collectives.cc-L100-L180.txt",
+    "client_support.cc-L41-L92.txt",
+    "client_support.cc-L1260-L1380.txt",
+    "progress_monitor.cc-L25-L206.txt"
+  ]
+}

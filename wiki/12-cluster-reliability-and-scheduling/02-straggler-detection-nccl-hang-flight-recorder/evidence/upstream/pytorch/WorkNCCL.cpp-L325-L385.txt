@@ -1,0 +1,62 @@
+# Source: torch/csrc/distributed/c10d/nccl2/WorkNCCL.cpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 325-385)
+   325	WorkNCCL::WorkStatus WorkNCCL::State::checkStatus(
+   326	    std::optional<std::chrono::milliseconds> timeout) {
+   327	  WorkStatus current = status();
+   328	  if (current == WorkStatus::COMPLETED || current == WorkStatus::ERROR ||
+   329	      current == WorkStatus::TIMEDOUT) {
+   330	    return current;
+   331	  }
+   332	
+   333	  auto comm_error = comm->getError();
+   334	  if (comm_error == ErrorType::TIMEOUT) {
+   335	    setTerminalStatus(WorkStatus::TIMEDOUT);
+   336	    return status();
+   337	  }
+   338	  if (comm_error != ErrorType::SUCCESS) {
+   339	    setTerminalStatus(WorkStatus::ERROR);
+   340	    return status();
+   341	  }
+   342	
+   343	  if (current == WorkStatus::NOT_STARTED) {
+   344	    try {
+   345	      if (events->start->query()) {
+   346	        WorkStatus expected = WorkStatus::NOT_STARTED;
+   347	        workStatus.compare_exchange_strong(
+   348	            expected, WorkStatus::INPROGRESS, std::memory_order_relaxed);
+   349	      }
+   350	    } catch (const std::exception& e) {
+   351	      TC_LOG(ERROR, comm) << "CUDA error during start event query: "
+   352	                          << e.what();
+   353	      setTerminalStatus(WorkStatus::ERROR);
+   354	    }
+   355	  }
+   356	  if (status() == WorkStatus::ERROR) {
+   357	    return status();
+   358	  }
+   359	
+   360	  if (status() == WorkStatus::INPROGRESS) {
+   361	    try {
+   362	      if (events->end->query()) {
+   363	        if (setTerminalStatus(WorkStatus::COMPLETED)) {
+   364	          releaseEphemeralTimeout();
+   365	        }
+   366	        return status();
+   367	      }
+   368	    } catch (const std::exception& e) {
+   369	      TC_LOG(ERROR, comm) << "CUDA error during end event query: " << e.what();
+   370	      setTerminalStatus(WorkStatus::ERROR);
+   371	      return status();
+   372	    }
+   373	  }
+   374	
+   375	  auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+   376	      std::chrono::steady_clock::now() - workStartTime);
+   377	  auto work_timeout = timeout.value_or(this->timeout);
+   378	  if (elapsed >= work_timeout) {
+   379	    TC_LOG(ERROR, comm) << "Operation timed out after " << elapsed.count()
+   380	                        << " ms";
+   381	    setTerminalStatus(WorkStatus::TIMEDOUT);
+   382	  }
+   383	  return status();
+   384	}
+   385	

@@ -1,0 +1,45 @@
+# Source: torch/distributed/flight_recorder/components/types.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 57-100)
+    57	class MatchState(Enum):
+    58	    """
+    59	    Enum representing the possible states of matching for collective operations.
+    60	
+    61	    - FULLY_MATCHED: Indicates that all aspects of the collective operations match.
+    62	    - COLLECTIVE_TYPE_MISMATCH: The types of the collective operations differ.
+    63	    - SIZE_OR_SYNTAX_MISMATCH: There is a mismatch in input/output sizes or violation of collective syntax.
+    64	    - COLLECTIVE_STATE_MISMATCH:
+    65	        The states of the collective not same, such as one finished while another just started or scheduled.
+    66	    - COLLECTIVE_DTYPE_MISMATCH: The data types of the collective input/output differ.
+    67	    - UNDECIDED:
+    68	        The match status is ambiguous or cannot be determined, e.g., we might need to check all ranks for alltoall_base.
+    69	    """
+    70	
+    71	    FULLY_MATCHED = auto()
+    72	    COLLECTIVE_TYPE_MISMATCH = auto()
+    73	    SIZE_OR_SYNTAX_MISMATCH = auto()
+    74	    COLLECTIVE_STATE_MISMATCH = auto()
+    75	    COLLECTIVE_DTYPE_MISMATCH = auto()
+    76	    UNDECIDED = auto()
+    77	
+    78	
+    79	class MatchInfo:
+    80	    """
+    81	    Aside from the match state, we also store some dynamic info for the match such as the culprit rank
+    82	    or collective state that caused the mismatch.
+    83	    """
+    84	
+    85	    def __init__(self, state: MatchState, culprit: str | None = None) -> None:
+    86	        self._state = state
+    87	        self.culprit = culprit
+    88	
+    89	    def __str__(self) -> str:
+    90	        details = f", {self.culprit}" if getattr(self, "culprit", None) else ""
+    91	        return f"Error type: {self._state.name}{details}"
+    92	
+    93	    @property
+    94	    def state(self) -> MatchState:
+    95	        return self._state
+    96	
+    97	
+    98	"""
+    99	Schema for flat DB
+   100	

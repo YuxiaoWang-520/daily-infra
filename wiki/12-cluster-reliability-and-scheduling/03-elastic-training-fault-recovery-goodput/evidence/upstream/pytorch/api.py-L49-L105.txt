@@ -1,0 +1,60 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/agent/server/api.py#L49-L105
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/agent/server/api.py (lines 49-105)
+
+    49	@dataclass
+    50	class WorkerSpec:
+    51	    """
+    52	    Blueprint information about a particular type of worker.
+    53	
+    54	    For a given role, there must only exist a single worker spec.
+    55	    Worker spec is expected to be homogeneous across all nodes (machine),
+    56	    that is each node runs the same number of workers for a particular spec.
+    57	
+    58	    Args:
+    59	        role: user-defined role for the workers with this spec
+    60	        local_world_size: number local workers to run
+    61	        fn: (deprecated use entrypoint instead)
+    62	        entrypoint: worker function or command
+    63	        args: arguments to pass to ``entrypoint``
+    64	        rdzv_handler: handles rdzv for this set of workers
+    65	        max_restarts: number of max retries for the workers
+    66	        monitor_interval: monitor status of workers every ``n`` seconds
+    67	        master_port: fixed port to run the c10d store on rank 0
+    68	                     if not specified then will choose a random free port
+    69	        master_addr: fixed master_addr to run the c10d store on rank 0
+    70	                     if not specified then will choose hostname on agent rank 0
+    71	        local_addr: address of the local node, informational only; the agent
+    72	                    does not read it. The address advertised during rendezvous
+    73	                    comes from ``RendezvousParameters.local_addr`` (defaults to
+    74	                    the local FQDN)
+    75	        event_log_handler: name of the event logging handler as registered in
+    76	          `elastic/events/handlers.py <https://docs.pytorch.org/docs/stable/elastic/events.html>`_.
+    77	        numa_options: NUMA binding options for the workers (see :ref:`numa-api`)
+    78	        duplicate_stdout_filters: If non-empty, duplicates stdout to a file containing only lines
+    79	                                 that match _any_ of the filter strings.
+    80	        duplicate_stderr_filters: If non-empty, duplicates stderr to a file containing only lines
+    81	                                 that match _any_ of the filter strings.
+    82	        virtual_local_rank: Enable virtual local rank mode for workers (defaults to False).
+    83	                            When enabled, LOCAL_RANK is set to 0 for all workers and
+    84	                            CUDA_VISIBLE_DEVICES is adjusted so each worker accesses its
+    85	                            assigned GPU at device index 0.
+    86	    """
+    87	
+    88	    role: str
+    89	    local_world_size: int
+    90	    rdzv_handler: rdzv.RendezvousHandler
+    91	    fn: Callable | None = None
+    92	    # TODO @kiuk - make entrypoint a required field
+    93	    entrypoint: Callable | str | None = None
+    94	    args: tuple = ()
+    95	    max_restarts: int = 3
+    96	    monitor_interval: float = 0.1
+    97	    master_port: int | None = None
+    98	    master_addr: str | None = None
+    99	    local_addr: str | None = None
+   100	    event_log_handler: str = "null"
+   101	    numa_options: NumaOptions | None = None
+   102	    duplicate_stdout_filters: list[str] | None = None
+   103	    duplicate_stderr_filters: list[str] | None = None
+   104	    virtual_local_rank: bool = False
+   105	

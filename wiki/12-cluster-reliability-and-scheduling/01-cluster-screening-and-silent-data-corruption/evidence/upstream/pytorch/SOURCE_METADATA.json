@@ -1,0 +1,16 @@
+{
+  "repository": "pytorch/pytorch",
+  "remote_url": "https://github.com/pytorch/pytorch.git",
+  "branch": "origin/main",
+  "commit_sha": "66485cb7817fe710036e9d4be40ec567e62c3acb",
+  "version": "2.17.0a0",
+  "commit_date": "2026-12-02T07:14:56+00:00",
+  "verified_at": "2026-12-02T17:40:00+08:00",
+  "license": "BSD-3-Clause",
+  "cache_path": ".cache/upstream/pytorch (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot (version.txt = '2.17.0a0'). Verified GradScaler non-finite gradient check and step skipping (torch/amp/grad_scaler.py) and _get_total_norm error_if_nonfinite guard (torch/nn/utils/clip_grad.py) to illustrate why training-framework finite/NaN guards catch overflow/NaN explosions yet remain blind to finite Silent Data Corruption (SDC).",
+  "extracted_snippets": [
+    "grad_scaler.py-nonfinite-unscale-step.txt",
+    "clip_grad.py-total-norm-nonfinite.txt"
+  ]
+}

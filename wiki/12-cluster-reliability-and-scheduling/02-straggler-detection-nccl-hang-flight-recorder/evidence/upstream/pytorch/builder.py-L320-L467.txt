@@ -1,0 +1,149 @@
+# Source: torch/distributed/flight_recorder/components/builder.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 320-467)
+   320	        else:
+   321	            # Iterate through all the ranks and check if there is a mismatch for the current entry.
+   322	            check_current_entry_match(
+   323	                all_entries,
+   324	                _pg_guids,
+   325	                (pg_name, desc),
+   326	                current_entry,
+   327	                _memberships,
+   328	                mismatch,
+   329	                match_record,
+   330	            )
+   331	
+   332	            # Use heuristics to decide what type of errors and error messages we should print.
+   333	            error_analysis(
+   334	                all_entries,
+   335	                match_record,
+   336	                dumps_ranks,
+   337	                first_rank,
+   338	                current_entry,
+   339	                mismatch,
+   340	                get_version_detail(version),
+   341	                pg_name,
+   342	            )
+   343	
+   344	            # at this point there are 3 possibilities
+   345	            # 1. we found a match on all the ranks that are members of the group
+   346	            #  -> we create a Collective and remove the individual entries from their original lists
+   347	            if match_record.found_ranks == expected_ranks and mismatch[pg_name] == 0:
+   348	                collectives.append(
+   349	                    match_record.entry_state.to_collective(len(collectives))
+   350	                )
+   351	                idx_map = {
+   352	                    r: match_record.found_idx[r] if r != first_rank else 0
+   353	                    for r in match_record.found_ranks
+   354	                }
+   355	                nccl_calls.extend(
+   356	                    match_record.entry_state.to_nccl_call(
+   357	                        all_entries, idx_map, len(nccl_calls), collectives[-1].id
+   358	                    )
+   359	                )
+   360	
+   361	            # 2. we found a partial match but some ranks are missing
+   362	            # 3. we found no match
+   363	            #  -> since it's not a complete collective, no entry goes into collectives but we still record a nccl call
+   364	            #     TODO should there be a way to mark 'mismatches'?
+   365	            else:
+   366	                logger.debug("appending a non-matching collective")
+   367	                idx_map = {
+   368	                    r: match_record.candidate_idx[r] if r != first_rank else 0
+   369	                    for r in match_record.candidate_ranks
+   370	                }
+   371	                collectives.append(
+   372	                    match_record.entry_state.to_collective(
+   373	                        len(collectives),
+   374	                        errors=match_record.errors,
+   375	                        idx_map=idx_map,
+   376	                        all_entries=all_entries,
+   377	                    )
+   378	                )
+   379	                nccl_calls.extend(
+   380	                    match_record.entry_state.to_nccl_call(
+   381	                        all_entries, idx_map, len(nccl_calls), None
+   382	                    )
+   383	                )
+   384	
+   385	        if mismatch[pg_name] > mismatch_cap:
+   386	            logger.error(
+   387	                "Too many mismatches for process_group %s: %s aborting", pg_name, desc
+   388	            )
+   389	            break
+   390	
+   391	    return tracebacks, collectives, nccl_calls
+   392	
+   393	
+   394	def transform_ft(
+   395	    details: dict[str, dict[str, Any]], group_world_size: int
+   396	) -> dict[str, dict[str, Any]]:
+   397	    for dump_key, dump in details.items():
+   398	        rank = dump["rank"]
+   399	        for key, pg_config in dump["pg_config"].items():
+   400	            if pg_config["desc"] == "default_pg":
+   401	                ranks = ast.literal_eval(pg_config["ranks"])
+   402	                replica_id = rank // group_world_size
+   403	                first_rank = replica_id * group_world_size
+   404	                new_ranks = [r + first_rank for r in ranks]
+   405	                details[dump_key]["pg_config"][key]["ranks"] = f"{new_ranks}"
+   406	
+   407	    return details
+   408	
+   409	
+   410	def build_db(
+   411	    details: dict[str, dict[str, Any]], args: argparse.Namespace, version: str
+   412	) -> Database:
+   413	    if args.verbose:
+   414	        os.environ["FR_TRACE_VERBOSE_OUTPUT"] = "1"
+   415	    # temporary state used for building database
+   416	    entries = {}
+   417	    pg_config = {}
+   418	    version_by_ranks = {}
+   419	    for dump in details.values():
+   420	        rank = dump["rank"]
+   421	        entries[rank] = dump["entries"]
+   422	        version_by_ranks[rank] = dump["version"]
+   423	        pg_config[rank] = dump["pg_config"]
+   424	
+   425	    # Ensure version is consistent across all ranks.
+   426	    check_version(version_by_ranks, version)
+   427	    entries = align_trace_from_beginning(entries)
+   428	    stack_id_trace_map: dict[str, int] = {}
+   429	    if args.just_print_entries:
+   430	        entries, stack_id_trace_map = add_stack_id_in_entries(entries)
+   431	
+   432	    # flattened database
+   433	    groups, _groups, memberships, _memberships, _pg_guids = build_groups_memberships(
+   434	        pg_config
+   435	    )
+   436	    logger.debug("built groups, memberships")
+   437	
+   438	    if args.just_print_entries:
+   439	        just_print_entries(
+   440	            entries, _groups, _memberships, _pg_guids, args, stack_id_trace_map
+   441	        )
+   442	        sys.exit(0)
+   443	
+   444	    if not args.allow_incomplete_ranks:
+   445	        check_no_missing_dump_files(entries, memberships)
+   446	
+   447	    tracebacks, collectives, nccl_calls = build_collectives(
+   448	        entries, _groups, _memberships, _pg_guids, version, args.mismatch_cap
+   449	    )
+   450	    logger.debug("built collectives, nccl_calls")
+   451	    if args.verbose:
+   452	        logger.debug("Groups")
+   453	        logger.debug(_tabulate(groups, headers=Group._fields))
+   454	        logger.debug("Memberships")
+   455	        logger.debug(_tabulate(memberships, headers=Membership._fields))
+   456	        logger.debug("Collectives")
+   457	        logger.debug(_tabulate(collectives, headers=Collective._fields))
+   458	        logger.debug("NCCLCalls")
+   459	        logger.debug(_tabulate(nccl_calls, headers=NCCLCall._fields))
+   460	    db = Database(
+   461	        tracebacks=tracebacks,
+   462	        collectives=collectives,
+   463	        ncclcalls=nccl_calls,
+   464	        groups=groups,
+   465	        memberships=memberships,
+   466	    )
+   467	    return db

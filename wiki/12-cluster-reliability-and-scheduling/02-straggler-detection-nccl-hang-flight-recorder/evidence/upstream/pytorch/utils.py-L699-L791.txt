@@ -1,0 +1,94 @@
+# Source: torch/distributed/flight_recorder/components/utils.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 699-791)
+   699	def check_no_missing_dump_files(
+   700	    entries: dict[int, Any], memberships: list[Membership]
+   701	) -> None:
+   702	    all_ranks = {int(membership.global_rank) for membership in memberships}
+   703	    dumps_ranks = {int(key) for key in entries}
+   704	    missing = all_ranks - dumps_ranks
+   705	    if len(missing) != 0:
+   706	        raise AssertionError(f"Missing dump files from ranks {missing}")
+   707	
+   708	
+   709	def check_version(version_by_ranks: dict[str, str], version: str) -> None:
+   710	    for rank, v in version_by_ranks.items():
+   711	        if v != version:
+   712	            raise AssertionError(
+   713	                f"Rank {rank} has different version {v} from the given version {version}"
+   714	            )
+   715	
+   716	
+   717	def get_version_detail(version: str) -> tuple[int, int]:
+   718	    # pyrefly: ignore [bad-assignment]
+   719	    version = version.split(".")
+   720	    if len(version) != 2:
+   721	        raise AssertionError(f"Invalid version {version}")
+   722	    major, minor = map(int, version)
+   723	    return major, minor
+   724	
+   725	
+   726	def add_stack_id_in_entries(
+   727	    entries: dict[int, list[dict[str, Any]]],
+   728	) -> tuple[dict[int, list[dict[str, Any]]], dict[str, int]]:
+   729	    stack_id = 0
+   730	    stack_id_trace_map = {}
+   731	    for rank in entries:
+   732	        for dump in entries[rank]:
+   733	            if dump.get("frames", []):
+   734	                frames = str(dump["frames"])
+   735	                if frames not in stack_id_trace_map:
+   736	                    stack_id_trace_map[frames] = stack_id
+   737	                    dump["stack_id"] = stack_id
+   738	                    stack_id += 1
+   739	                else:
+   740	                    dump["stack_id"] = stack_id_trace_map[frames]
+   741	            else:
+   742	                dump["stack_id"] = -1
+   743	
+   744	    return entries, stack_id_trace_map
+   745	
+   746	
+   747	def align_trace_from_beginning(
+   748	    entries: dict[int, list[dict[str, Any]]],
+   749	) -> dict[int, list[dict[str, Any]]]:
+   750	    """
+   751	    Align the trace entries by record ID for entries.
+   752	    This function takes a dictionary of rank names to lists of trace entries as input.
+   753	    Each trace entry is a dictionary containing information about a collective operation,
+   754	    including its unique identifier (`record_id` is monotonically increasing as we write into the ring buffer).
+   755	    The function finds the largest starting point across all ranks by taking the maximum
+   756	    `record_id` value of the first entry in each rank. Finally, it filters out any
+   757	    entries with `record_id` values less than the maximum starting point.
+   758	    The function returns the updated dictionary of sorted and filtered trace entries.
+   759	
+   760	    Args:
+   761	        entries (Dict[str, List[Dict[str, Any]]]): A dictionary of rank names to lists of trace entries.
+   762	
+   763	    Returns:
+   764	        entries (Dict[str, List[Dict[str, Any]]]): Entries sorted by record ID and filtered by the maximum starting point.
+   765	    """
+   766	
+   767	    maximum_starting_record_id = 0
+   768	    for rank in entries:
+   769	        # Although this is a ring buffer, we already sort the entries by `record_id` when dumping, we just
+   770	        # need to find the largest starting point. For example, if the buffer has the following entries:
+   771	        # Rank 0: [0, 1, 2, 3, 4, 5, 6]
+   772	        # Rank 1: [1, 2, 3, 4, 5, 6, 7]
+   773	        # Rank 2: [2, 3, 4, 5, 6, 7, 8]
+   774	        # Rank 3: [0, 1, 2, 3, 4, 5, None]
+   775	        # Then we should start from collective 2 not 0 because any collective before,
+   776	        # we don't have complete records from all ranks so we need to ignore them.
+   777	        # If we don't have any trace from some ranks, ignore them
+   778	        # as well.
+   779	        if len(entries[rank]) == 0:
+   780	            continue
+   781	        first_record_id = entries[rank][0]["record_id"]
+   782	        maximum_starting_record_id = max(maximum_starting_record_id, first_record_id)
+   783	
+   784	    for rank in entries:
+   785	        entries[rank] = [
+   786	            entry
+   787	            for entry in entries[rank]
+   788	            if entry["record_id"] >= maximum_starting_record_id
+   789	        ]
+   790	
+   791	    return entries

@@ -1,0 +1,132 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/agent/server/local_elastic_agent.py#L542-L670
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/agent/server/local_elastic_agent.py (lines 542-670)
+
+   542	    def _shutdown(
+   543	        self, death_sig: signal.Signals = signal.SIGTERM, timeout: int = 30
+   544	    ) -> None:
+   545	        if self._worker_watchdog is not None:
+   546	            self._worker_watchdog.stop()
+   547	            self._worker_watchdog = None
+   548	        if self._health_check_server is not None:
+   549	            self._health_check_server.stop()
+   550	            self._health_check_server = None
+   551	        if self._pcontext:
+   552	            self._pcontext.close(death_sig, timeout)
+   553	
+   554	    def _check_uninterruptible_state_timeout(
+   555	        self, worker_group: WorkerGroup, timeout: float
+   556	    ) -> RunResult | None:
+   557	        """Return UNHEALTHY when any worker has been in Linux uninterruptible
+   558	        sleep (D-state) for at least ``timeout`` seconds; otherwise update
+   559	        bookkeeping and return None.
+   560	        """
+   561	        if self._pcontext is None:
+   562	            return None
+   563	        role = worker_group.spec.role
+   564	        live_pids = set(self._pcontext.pids().values())
+   565	        # Drop bookkeeping for pids that have exited since the last check.
+   566	        for pid in list(self._uninterruptible_state_first_seen):
+   567	            if pid not in live_pids:
+   568	                self._uninterruptible_state_first_seen.pop(pid, None)
+   569	
+   570	        timed_out: list[tuple[int, float]] = []
+   571	        for pid in live_pids:
+   572	            elapsed = self._update_uninterruptible_dwell(pid, role, timeout)
+   573	            if elapsed is not None and elapsed >= timeout:
+   574	                timed_out.append((pid, elapsed))
+   575	
+   576	        if not timed_out:
+   577	            return None
+   578	        for pid, elapsed in timed_out:
+   579	            logger.error(
+   580	                "[%s] Worker pid=%s stuck in uninterruptible sleep (D-state)"
+   581	                " for %.1fs (>= %.1fs); marking worker group UNHEALTHY and"
+   582	                " disabling restarts.",
+   583	                role,
+   584	                pid,
+   585	                elapsed,
+   586	                timeout,
+   587	            )
+   588	        # Disable restarts: a wedged worker is holding a kernel resource
+   589	        # (GPU, NIC) that a fresh worker on the same host would conflict
+   590	        # with. Force the supervising loop into the _stop_workers branch
+   591	        # so the agent can exit promptly.
+   592	        self._remaining_restarts = 0
+   593	        return RunResult(state=WorkerState.UNHEALTHY)
+   594	
+   595	    def _update_uninterruptible_dwell(
+   596	        self, pid: int, role: str, timeout: float
+   597	    ) -> float | None:
+   598	        """Update bookkeeping for ``pid`` and return how long (seconds) it has
+   599	        been continuously in uninterruptible sleep, or ``None`` if it isn't
+   600	        (or its state can't be read).
+   601	        """
+   602	        state = read_proc_state(pid)
+   603	        if state is None:
+   604	            return None
+   605	        if not is_uninterruptible_state(state):
+   606	            self._uninterruptible_state_first_seen.pop(pid, None)
+   607	            return None
+   608	        first = self._uninterruptible_state_first_seen.get(pid)
+   609	        if first is None:
+   610	            self._uninterruptible_state_first_seen[pid] = time.monotonic()
+   611	            logger.warning(
+   612	                "[%s] Worker pid=%s entered uninterruptible sleep (D-state);"
+   613	                " will mark UNHEALTHY if it remains for %.1fs.",
+   614	                role,
+   615	                pid,
+   616	                timeout,
+   617	            )
+   618	            return 0.0
+   619	        return time.monotonic() - first
+   620	
+   621	    # pyre-fixme[56]: Pyre was not able to infer the type of the decorator
+   622	    #  `torch.distributed.elastic.metrics.prof`.
+   623	    @prof
+   624	    def _monitor_workers(self, worker_group: WorkerGroup) -> RunResult:
+   625	        role = worker_group.spec.role
+   626	        worker_pids = {w.id for w in worker_group.workers}
+   627	        if self._pcontext is None:
+   628	            raise AssertionError
+   629	        pc_pids = set(self._pcontext.pids().values())
+   630	        if worker_pids != pc_pids:
+   631	            logger.error(
+   632	                "[%s] worker pids do not match process_context pids."
+   633	                " Expected: %s, actual: %s",
+   634	                role,
+   635	                worker_pids,
+   636	                pc_pids,
+   637	            )
+   638	            return RunResult(state=WorkerState.UNKNOWN)
+   639	
+   640	        result = self._pcontext.wait(0)
+   641	        if result:
+   642	            if result.is_failed():
+   643	                # map local rank failure to global rank
+   644	                worker_failures = {}
+   645	                for local_rank, failure in result.failures.items():
+   646	                    worker = worker_group.workers[local_rank]
+   647	                    worker_failures[worker.global_rank] = failure
+   648	                return RunResult(
+   649	                    state=WorkerState.FAILED,
+   650	                    failures=worker_failures,
+   651	                )
+   652	            else:
+   653	                # copy ret_val_queue into a map with global ranks
+   654	                workers_ret_vals = {}
+   655	                for local_rank, ret_val in result.return_values.items():
+   656	                    worker = worker_group.workers[local_rank]
+   657	                    workers_ret_vals[worker.global_rank] = ret_val
+   658	                return RunResult(
+   659	                    state=WorkerState.SUCCEEDED,
+   660	                    return_values=workers_ret_vals,
+   661	                )
+   662	        else:
+   663	            timeout = self._uninterruptible_state_timeout
+   664	            if timeout > 0:
+   665	                ustate_result = self._check_uninterruptible_state_timeout(
+   666	                    worker_group, timeout
+   667	                )
+   668	                if ustate_result is not None:
+   669	                    return ustate_result
+   670	            return RunResult(state=WorkerState.HEALTHY)

@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/pytorch/pytorch.git",
+  "branch": "origin/main",
+  "tag": "trunk/66485cb7817fe710036e9d4be40ec567e62c3acb",
+  "commit_sha": "66485cb7817fe710036e9d4be40ec567e62c3acb",
+  "commit_date": "2026-12-02T07:14:56+00:00",
+  "commit_subject": "[cmake] Compile the NCCL EP sub-build through the compiler launcher (#207248)",
+  "checked_at": "2026-12-02T17:41:45+08:00",
+  "license": "BSD-3-Clause (see LICENSE.txt)",
+  "notes": "Read-only extraction via `git -C .cache/upstream/pytorch show 66485cb7817fe710036e9d4be40ec567e62c3acb:<path>`. Covers TorchElastic agent restart loop (`SimpleElasticAgent._invoke_run`, `_restart_workers`, `_assign_worker_ranks`, `LocalElasticAgent._start_workers`, `_monitor_workers`, `_check_uninterruptible_state_timeout`), dynamic rendezvous state machine (`_RendezvousState`, `_Action`, `_BackendRendezvousStateHolder._sanitize`, `_DistributedRendezvousOpExecutor.run`, `_RendezvousJoinOp`, `_RendezvousExitOp`, `_RendezvousCloseOp`, `DynamicRendezvousHandler`), and C10d CAS backend (`C10dRendezvousBackend.set_state`).",
+  "snippets": [
+    "LICENSE.txt",
+    "api.py-L49-L105.txt",
+    "api.py-L210-L295.txt",
+    "api.py-L523-L696.txt",
+    "api.py-L699-L767.txt",
+    "api.py-L911-L980.txt",
+    "local_elastic_agent.py-L407-L497.txt",
+    "local_elastic_agent.py-L542-L670.txt",
+    "dynamic_rendezvous.py-L125-L245.txt",
+    "dynamic_rendezvous.py-L295-L361.txt",
+    "dynamic_rendezvous.py-L434-L565.txt",
+    "dynamic_rendezvous.py-L660-L871.txt",
+    "dynamic_rendezvous.py-L872-L1017.txt",
+    "dynamic_rendezvous.py-L1181-L1415.txt",
+    "c10d_rendezvous_backend.py-L35-L132.txt"
+  ]
+}

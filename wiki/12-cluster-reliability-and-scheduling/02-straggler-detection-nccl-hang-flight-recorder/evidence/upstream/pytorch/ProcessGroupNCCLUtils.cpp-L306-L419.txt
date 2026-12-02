@@ -1,0 +1,115 @@
+# Source: torch/csrc/distributed/c10d/nccl2/ProcessGroupNCCLUtils.cpp @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 306-419)
+   306	void ProcessGroupNCCL::checkWorkQueue() {
+   307	  drainRetiredGraphWork();
+   308	  WorkNCCL::WorkStatus status = workq_.garbageCollect();
+   309	
+   310	  // Abort hooks run where a failure is DETECTED, not only where the process is
+   311	  // torn down, because the teardown paths run no hook at all in the
+   312	  // configurations where the process survives the failure and a post-mortem is
+   313	  // worth the most: abortProcess() returns early when
+   314	  // abort_process_on_timeout_or_error_ is off or reconfigure is on. So despite
+   315	  // the name, a hook may run here with no abort following it. That matches what
+   316	  // the hooks are for (capture debug info about the failure, e.g.
+   317	  // c10d::FlightRecorderHook writes its trace) and callers must tolerate being
+   318	  // called more than once per failure, since the teardown paths still fire.
+   319	  switch (status) {
+   320	    case WorkNCCL::WorkStatus::TIMEDOUT:
+   321	      comm_state_ = CommState::TIMEOUT;
+   322	      runAbortHooks();
+   323	      break;
+   324	    case WorkNCCL::WorkStatus::ERROR:
+   325	      comm_state_ = CommState::ERROR;
+   326	      runAbortHooks();
+   327	      break;
+   328	    default:
+   329	      // For COMPLETED, NOT_STARTED, and INPROGRESS, no state change needed
+   330	      break;
+   331	  }
+   332	}
+   333	
+   334	// Retire completed work and graph states and check for timeouts.
+   335	void ProcessGroupNCCL::timeoutWatchdog() noexcept {
+   336	  TC_LOG(INFO, this) << "Timeout thread starting for rank: " << rank_;
+   337	
+   338	  // Honor the noexcept contract: the loop issues NCCL probes (NCCL_CHECK) and
+   339	  // abort paths that can throw; swallow here so nothing escapes this thread.
+   340	  try {
+   341	    // A new thread defaults to device 0; even setting capture mode can create
+   342	    // a CUDA context, so bind the communicator device first.
+   343	    c10::cuda::CUDAGuard device_guard(device_);
+   344	    c10::cuda::CUDAStreamCaptureModeGuard capture_mode_guard(
+   345	        cudaStreamCaptureModeThreadLocal);
+   346	    while (!shutdown_) {
+   347	      {
+   348	        std::unique_lock<std::mutex> lock(timeout_mutex_);
+   349	        // Wait for a shorter interval to check work objects periodically
+   350	        // Wake up either after 1 second or immediately if shutdown is requested
+   351	        timeout_cv_.wait_for(lock, std::chrono::seconds(1), [this]() {
+   352	          return shutdown_.load();
+   353	        });
+   354	
+   355	        // If we're shutting down, exit the loop
+   356	        if (shutdown_) {
+   357	          break;
+   358	        }
+   359	      }
+   360	
+   361	      // Check work objects for completion or timeout
+   362	      // Thread-safety: checkWorkQueue() calls garbageCollect() which acquires
+   363	      // work_queues_mutex_ before accessing the work queue, ensuring safe
+   364	      // concurrent access with the main thread's enqueueWork() calls.
+   365	      //
+   366	      // NOTE: garbageCollect may pop a completed work item whose destruction
+   367	      // releases the last shared_ptr to this comm, triggering our destructor.
+   368	      // In that case, the destructor sets shutdown_=true and detaches this
+   369	      // thread. We must check shutdown_ immediately after to avoid accessing
+   370	      // potentially destroyed member state.
+   371	      checkWorkQueue();
+   372	      if (shutdown_) {
+   373	        break;
+   374	      }
+   375	      if (comm_state_ != CommState::NORMAL) {
+   376	        handleWatchdogFailure(
+   377	            comm_state_ == CommState::TIMEOUT
+   378	                ? "timeout - timeout watchdog detected operation timeout"
+   379	                : "error - timeout watchdog detected operation error");
+   380	      }
+   381	
+   382	      // Detect a communicator-level async error while the comm is still
+   383	      // healthy.
+   384	      if (comm_state_ == CommState::NORMAL) {
+   385	        ncclResult_t asyncErr{};
+   386	        NCCL_CHECK(
+   387	            nccl_api_,
+   388	            nccl_comm_,
+   389	            nccl_api_->commGetAsyncError(nccl_comm_, &asyncErr),
+   390	            "failed to get async error");
+   391	        if (asyncErr != ncclSuccess && asyncErr != ncclInProgress) {
+   392	          comm_state_ = CommState::ERROR;
+   393	          // Detected here rather than through the work queue, so this needs its
+   394	          // own notification; see checkWorkQueue() for why detection and not
+   395	          // just teardown.
+   396	          runAbortHooks();
+   397	          if (!options_c10d_->enable_reconfigure) {
+   398	            TC_LOG(ERROR, this) << "nccl hit async error on rank " << rank_
+   399	                                << ": " << ncclGetErrorString(asyncErr);
+   400	          } else {
+   401	            // Revoked below by the reconfigurable-mode handler.
+   402	            TC_LOG(ERROR, this)
+   403	                << "Async error on rank " << rank_ << ": "
+   404	                << ncclGetErrorString(asyncErr) << " (reconfigurable mode)";
+   405	          }
+   406	          handleWatchdogFailure(
+   407	              std::string("error - nccl hit async error: ") +
+   408	              ncclGetErrorString(asyncErr));
+   409	        }
+   410	      }
+   411	    }
+   412	  } catch (const std::exception& e) {
+   413	    TC_LOG(ERROR, this) << "Timeout watchdog caught exception: " << e.what();
+   414	  } catch (...) {
+   415	    TC_LOG(ERROR, this) << "Timeout watchdog caught unknown exception.";
+   416	  }
+   417	
+   418	  TC_LOG(INFO, this) << "Timeout thread exiting for rank: " << rank_;
+   419	}

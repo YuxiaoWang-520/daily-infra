@@ -7,6 +7,10 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | `12.04` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [多机推理集群怎样结合 KV 感知路由、冷启动与 SLO 指标做自动扩缩容和单百万 Token 成本建模？](12-cluster-reliability-and-scheduling/04-inference-autoscaling-routing-and-cost-modeling/README.md) |
+| 2026-12-02 | `12.03` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [大规模训练故障频发时，弹性容错、热备节点与快速重启怎样决定有效训练时间（ETTR／Goodput）？](12-cluster-reliability-and-scheduling/03-elastic-training-fault-recovery-goodput/README.md) |
+| 2026-12-02 | `12.02` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [训练慢卡（Straggler）与集体通信 Hang 怎样用 NCCL Watchdog、Flight Recorder 与时间轴精准定位？](12-cluster-reliability-and-scheduling/02-straggler-detection-nccl-hang-flight-recorder/README.md) |
+| 2026-12-02 | `12.01` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [万卡集群投产前如何做节点筛选，静默计算错误（SDC）为何比硬件宕机更危险？](12-cluster-reliability-and-scheduling/01-cluster-screening-and-silent-data-corruption/README.md) |
 | 2026-12-02 | `11.04` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [自定义 Kernel 怎样做数值等价验收、Autotune 调参，以及看懂 Nsight Compute（Roofline／SOL／Warp Stall）精准定位瓶颈？](11-kernel-engineering-and-triton/04-kernel-verification-autotuning-and-ncu/README.md) |
 | 2026-12-02 | `11.03` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [软件流水线、多级双缓冲（num_stages）、TMA 异步拷贝与 Warp 分工（Warp Specialization）怎样隐藏访存延迟？](11-kernel-engineering-and-triton/03-software-pipelining-tma-warp-specialization/README.md) |
 | 2026-12-02 | `11.02` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [非 GEMM 访存密集算子（RMSNorm、RoPE、Fused Linear CrossEntropy）怎样用 Triton 融合消除中间 HBM 读写与巨型 Logits 显存墙？](11-kernel-engineering-and-triton/02-fused-rmsnorm-rope-crossentropy-kernels/README.md) |

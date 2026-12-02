@@ -1,0 +1,301 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/metrics/loggers.py (L538-L834)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/metrics/loggers.py#L538-L834
+
+  538:         #
+  539:         # Scheduler state
+  540:         #
+  541:         gauge_scheduler_running = self._gauge_cls(
+  542:             name="vllm:num_requests_running",
+  543:             documentation="Number of requests in model execution batches.",
+  544:             multiprocess_mode="mostrecent",
+  545:             labelnames=labelnames,
+  546:         )
+  547:         self.gauge_scheduler_running = create_metric_per_engine(
+  548:             gauge_scheduler_running, per_engine_labelvalues
+  549:         )
+  550: 
+  551:         gauge_scheduler_waiting = self._gauge_cls(
+  552:             name="vllm:num_requests_waiting",
+  553:             documentation="Number of requests waiting to be processed.",
+  554:             multiprocess_mode="mostrecent",
+  555:             labelnames=labelnames,
+  556:         )
+  557:         self.gauge_scheduler_waiting = create_metric_per_engine(
+  558:             gauge_scheduler_waiting, per_engine_labelvalues
+  559:         )
+  560: 
+  561:         gauge_waiting_by_reason = self._gauge_cls(
+  562:             name="vllm:num_requests_waiting_by_reason",
+  563:             documentation=(
+  564:                 "Number of waiting requests by reason. "
+  565:                 "Reason labels: 'capacity' = waiting for scheduling capacity; "
+  566:                 "'deferred' = deferred by transient constraints "
+  567:                 "(LoRA budget, KV transfer, blocked status). "
+  568:                 "Sum of all reasons equals vllm:num_requests_waiting."
+  569:             ),
+  570:             multiprocess_mode="mostrecent",
+  571:             labelnames=labelnames + ["reason"],
+  572:         )
+  573:         self.gauge_waiting_by_reason: dict[str, dict[int, Gauge]] = {}
+  574:         for waiting_reason in [WAITING_REASON_CAPACITY, WAITING_REASON_DEFERRED]:
+  575:             per_engine_labelvalues_with_reason = {
+  576:                 idx: labelvalues + [waiting_reason]
+  577:                 for idx, labelvalues in per_engine_labelvalues.items()
+  578:             }
+  579:             self.gauge_waiting_by_reason[waiting_reason] = create_metric_per_engine(
+  580:                 gauge_waiting_by_reason, per_engine_labelvalues_with_reason
+  581:             )
+  582: 
+  583:         self.gauge_kv_fetch_by_stage: dict[str, dict[int, Gauge]] = {}
+  584:         kv_transfer_config = vllm_config.kv_transfer_config
+  585:         if kv_transfer_config is not None and kv_transfer_config.is_kv_consumer:
+  586:             gauge_kv_fetch_by_stage = self._gauge_cls(
+  587:                 name="vllm:num_requests_kv_fetch_by_stage",
+  588:                 documentation=(
+  589:                     "Number of waiting requests by async KV load stage. "
+  590:                     "Stage labels: 'waiting_to_start' = needs an async KV load "
+  591:                     "that has not started; 'in_progress' = load started and not "
+  592:                     "yet reported finished; 'completed_waiting' = load finished, "
+  593:                     "request not running yet."
+  594:                 ),
+  595:                 multiprocess_mode="mostrecent",
+  596:                 labelnames=labelnames + ["stage"],
+  597:             )
+  598:             for stage in KV_FETCH_STAGES:
+  599:                 per_engine_labelvalues_with_stage = {
+  600:                     idx: labelvalues + [stage]
+  601:                     for idx, labelvalues in per_engine_labelvalues.items()
+  602:                 }
+  603:                 self.gauge_kv_fetch_by_stage[stage] = create_metric_per_engine(
+  604:                     gauge_kv_fetch_by_stage, per_engine_labelvalues_with_stage
+  605:                 )
+  606: 
+  607:         gauge_engine_sleep_state = self._gauge_cls(
+  608:             name="vllm:engine_sleep_state",
+  609:             documentation=(
+  610:                 "Engine sleep state; awake = 0 means engine is sleeping; "
+  611:                 "awake = 1 means engine is awake; "
+  612:                 "weights_offloaded = 1 means sleep level 1; "
+  613:                 "discard_all = 1 means sleep level 2."
+  614:             ),
+  615:             labelnames=labelnames + ["sleep_state"],
+  616:             multiprocess_mode="mostrecent",
+  617:         )
+  618: 
+  619:         self.gauge_engine_sleep_state = {}
+  620:         sleep_state = ["awake", "weights_offloaded", "discard_all"]
+  621: 
+  622:         for s in sleep_state:
+  623:             self.gauge_engine_sleep_state[s] = {
+  624:                 idx: gauge_engine_sleep_state.labels(
+  625:                     engine=idx, model_name=model_name, sleep_state=s
+  626:                 )
+  627:                 for idx in engine_indexes
+  628:             }
+  629: 
+  630:         # Setting default values
+  631:         self.record_sleep_state()
+  632: 
+  633:         gauge_kv_cache_usage = self._gauge_cls(
+  634:             name="vllm:kv_cache_usage_perc",
+  635:             documentation="KV-cache usage. 1 means 100 percent usage.",
+  636:             multiprocess_mode="mostrecent",
+  637:             labelnames=labelnames,
+  638:         )
+  639:         self.gauge_kv_cache_usage = create_metric_per_engine(
+  640:             gauge_kv_cache_usage, per_engine_labelvalues
+  641:         )
+  642: 
+  643:         if envs.VLLM_COMPUTE_NANS_IN_LOGITS:
+  644:             counter_corrupted_requests = self._counter_cls(
+  645:                 name="vllm:corrupted_requests",
+  646:                 documentation=(
+  647:                     "Corrupted requests, in terms of total number of requests "
+  648:                     "with NaNs in logits."
+  649:                 ),
+  650:                 labelnames=labelnames,
+  651:             )
+  652:             self.counter_corrupted_requests = create_metric_per_engine(
+  653:                 counter_corrupted_requests, per_engine_labelvalues
+  654:             )
+  655: 
+  656:         if vllm_config.watermark_config is not None:
+  657:             counter_watermark_requests = self._counter_cls(
+  658:                 name="vllm:watermark_requests",
+  659:                 documentation=(
+  660:                     "Finished requests by watermark status "
+  661:                     "(only with watermark_config)."
+  662:                 ),
+  663:                 labelnames=labelnames + ["status"],
+  664:             )
+  665:             self.counter_watermark_requests: dict[str, dict[int, Counter]] = {}
+  666:             for status in ("watermarked", "skipped", "not_watermarked"):
+  667:                 per_engine_labelvalues_with_status = {
+  668:                     idx: labelvalues + [status]
+  669:                     for idx, labelvalues in per_engine_labelvalues.items()
+  670:                 }
+  671:                 self.counter_watermark_requests[status] = create_metric_per_engine(
+  672:                     counter_watermark_requests, per_engine_labelvalues_with_status
+  673:                 )
+  674: 
+  675:         counter_prefix_cache_queries = self._counter_cls(
+  676:             name="vllm:prefix_cache_queries",
+  677:             documentation=(
+  678:                 "Prefix cache queries, in terms of number of queried tokens."
+  679:             ),
+  680:             labelnames=labelnames,
+  681:         )
+  682:         self.counter_prefix_cache_queries = create_metric_per_engine(
+  683:             counter_prefix_cache_queries, per_engine_labelvalues
+  684:         )
+  685: 
+  686:         counter_prefix_cache_hits = self._counter_cls(
+  687:             name="vllm:prefix_cache_hits",
+  688:             documentation=("Prefix cache hits, in terms of number of cached tokens."),
+  689:             labelnames=labelnames,
+  690:         )
+  691:         self.counter_prefix_cache_hits = create_metric_per_engine(
+  692:             counter_prefix_cache_hits, per_engine_labelvalues
+  693:         )
+  694: 
+  695:         #
+  696:         # External - KV connector prefix cache
+  697:         #
+  698: 
+  699:         counter_connector_prefix_cache_queries = self._counter_cls(
+  700:             name="vllm:external_prefix_cache_queries",
+  701:             documentation=(
+  702:                 "External prefix cache queries from KV connector "
+  703:                 "cross-instance cache sharing, in terms of number of queried tokens."
+  704:             ),
+  705:             labelnames=labelnames,
+  706:         )
+  707:         self.counter_connector_prefix_cache_queries = create_metric_per_engine(
+  708:             counter_connector_prefix_cache_queries, per_engine_labelvalues
+  709:         )
+  710: 
+  711:         counter_connector_prefix_cache_hits = self._counter_cls(
+  712:             name="vllm:external_prefix_cache_hits",
+  713:             documentation=(
+  714:                 "External prefix cache hits from KV connector "
+  715:                 "cross-instance cache sharing, in terms of number of cached tokens."
+  716:             ),
+  717:             labelnames=labelnames,
+  718:         )
+  719:         self.counter_connector_prefix_cache_hits = create_metric_per_engine(
+  720:             counter_connector_prefix_cache_hits, per_engine_labelvalues
+  721:         )
+  722: 
+  723:         #
+  724:         # Multi-modal cache
+  725:         #
+  726: 
+  727:         counter_mm_cache_queries = self._counter_cls(
+  728:             name="vllm:mm_cache_queries",
+  729:             documentation=(
+  730:                 "Multi-modal cache queries, in terms of number of queried items."
+  731:             ),
+  732:             labelnames=labelnames,
+  733:         )
+  734:         self.counter_mm_cache_queries = create_metric_per_engine(
+  735:             counter_mm_cache_queries, per_engine_labelvalues
+  736:         )
+  737: 
+  738:         counter_mm_cache_hits = self._counter_cls(
+  739:             name="vllm:mm_cache_hits",
+  740:             documentation=(
+  741:                 "Multi-modal cache hits, in terms of number of cached items."
+  742:             ),
+  743:             labelnames=labelnames,
+  744:         )
+  745:         self.counter_mm_cache_hits = create_metric_per_engine(
+  746:             counter_mm_cache_hits, per_engine_labelvalues
+  747:         )
+  748: 
+  749:         #
+  750:         # Counters
+  751:         #
+  752:         counter_num_preempted_reqs = self._counter_cls(
+  753:             name="vllm:num_preemptions",
+  754:             documentation="Cumulative number of preemption from the engine.",
+  755:             labelnames=labelnames,
+  756:         )
+  757:         self.counter_num_preempted_reqs = create_metric_per_engine(
+  758:             counter_num_preempted_reqs, per_engine_labelvalues
+  759:         )
+  760: 
+  761:         counter_prompt_tokens = self._counter_cls(
+  762:             name="vllm:prompt_tokens",
+  763:             documentation="Number of prefill tokens processed.",
+  764:             labelnames=labelnames,
+  765:         )
+  766:         self.counter_prompt_tokens = create_metric_per_engine(
+  767:             counter_prompt_tokens, per_engine_labelvalues
+  768:         )
+  769: 
+  770:         # Labeled prompt token counters by source
+  771:         counter_prompt_tokens_by_source = self._counter_cls(
+  772:             name="vllm:prompt_tokens_by_source",
+  773:             documentation="Number of prompt tokens by source.",
+  774:             labelnames=labelnames + ["source"],
+  775:         )
+  776:         self.counter_prompt_tokens_by_source: dict[str, dict[int, Counter]] = {}
+  777:         for source in PromptTokenStats.ALL_SOURCES:
+  778:             self.counter_prompt_tokens_by_source[source] = {
+  779:                 idx: counter_prompt_tokens_by_source.labels(
+  780:                     model_name, str(idx), source
+  781:                 )
+  782:                 for idx in engine_indexes
+  783:             }
+  784: 
+  785:         # Cached prompt tokens counter
+  786:         counter_prompt_tokens_cached = self._counter_cls(
+  787:             name="vllm:prompt_tokens_cached",
+  788:             documentation="Number of cached prompt tokens (local + external).",
+  789:             labelnames=labelnames,
+  790:         )
+  791:         self.counter_prompt_tokens_cached = create_metric_per_engine(
+  792:             counter_prompt_tokens_cached, per_engine_labelvalues
+  793:         )
+  794: 
+  795:         self.counter_prompt_tokens_cached_by_source = self._counter_cls(
+  796:             name="vllm:prompt_tokens_cached_by_source",
+  797:             documentation=(
+  798:                 "Prefix-cache hit tokens by the cache tier that supplied them: "
+  799:                 "device (local HBM), host (offloaded to DRAM), disk, p2p "
+  800:                 "(transferred from another vLLM instance) or "
+  801:                 "external_unspecified. Counted at admission; sums to "
+  802:                 "vllm:prefix_cache_hits + vllm:external_prefix_cache_hits."
+  803:             ),
+  804:             labelnames=labelnames + ["source"],
+  805:         )
+  806:         for source in CacheHitSource:
+  807:             for labelvalues in per_engine_labelvalues.values():
+  808:                 self.counter_prompt_tokens_cached_by_source.labels(
+  809:                     *labelvalues, source.value
+  810:                 )
+  811: 
+  812:         counter_generation_tokens = self._counter_cls(
+  813:             name="vllm:generation_tokens",
+  814:             documentation="Number of generation tokens processed.",
+  815:             labelnames=labelnames,
+  816:         )
+  817:         self.counter_generation_tokens = create_metric_per_engine(
+  818:             counter_generation_tokens, per_engine_labelvalues
+  819:         )
+  820: 
+  821:         self.counter_request_success: dict[FinishReason, dict[int, Counter]] = {}
+  822:         counter_request_success_base = self._counter_cls(
+  823:             name="vllm:request_success",
+  824:             documentation="Count of successfully processed requests.",
+  825:             labelnames=labelnames + ["finished_reason"],
+  826:         )
+  827:         for reason in FinishReason:
+  828:             self.counter_request_success[reason] = {
+  829:                 idx: counter_request_success_base.labels(
+  830:                     model_name, str(idx), str(reason)
+  831:                 )
+  832:                 for idx in engine_indexes
+  833:             }
+  834: 

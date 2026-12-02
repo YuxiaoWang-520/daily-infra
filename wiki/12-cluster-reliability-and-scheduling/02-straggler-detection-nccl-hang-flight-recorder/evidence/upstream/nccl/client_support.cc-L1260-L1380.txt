@@ -1,0 +1,122 @@
+# Source: src/ras/client_support.cc @ 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 (lines 1260-1380)
+  1260	          comm->nMissingRanks);
+  1261	
+  1262	    if (comm->nMissingRanks > 0) {
+  1263	      // There are two possibilities here.  Either we are missing the data on some ranks because the processes are
+  1264	      // unreachable, or the processes _are_ reachable but didn't report to be part of this communicator (which
+  1265	      // could definitely happen if some processes have already called ncclCommDestroy or ncclCommAbort).
+  1266	      if (nPeersMissing == 0 && nRasDeadPeers == 0) {
+  1267	        // We received data from _all_ processes.  That's an easy case.
+  1268	        auxComm->errors |= RAS_ACE_MISMATCH;
+  1269	        auxComm->status |= RAS_ACS_NOCOMM;
+  1270	      } else {
+  1271	        // We failed to receive data from some processes but we don't know if that's why we don't have the info about
+  1272	        // some ranks of this communicator.  We need to check all the missing ranks one-by-one as different ranks may
+  1273	        // have different reason.
+  1274	        struct rasCollCommsMissingRank* missingRanks = (struct rasCollCommsMissingRank*)(comm->ranks + comm->nRanks);
+  1275	
+  1276	        for (int rankIdx = 0; rankIdx < comm->nMissingRanks; rankIdx++) {
+  1277	          struct rasCollCommsMissingRank* missingRank = missingRanks + rankIdx;
+  1278	          void* found;
+  1279	          if ((found = bsearch(&missingRank->addr, coll->peers, coll->nPeers, sizeof(*coll->peers),
+  1280	                               ncclSocketsCompare)) != nullptr) {
+  1281	            // We did receive the data from that process, but not about this communicator.
+  1282	            auxComm->errors |= RAS_ACE_MISMATCH;
+  1283	            auxComm->status |= RAS_ACS_NOCOMM;
+  1284	          } else {
+  1285	            // We failed to receive data from that process.
+  1286	            auxComm->errors |= RAS_ACE_INCOMPLETE;
+  1287	            auxComm->nIncompleteRanks++;
+  1288	          }
+  1289	          TRACE(NCCL_RAS, "RAS: comm missingRank[%d] commRank %d, addr %td (-> %d), cudaDev %d, nvmlDev %d", rankIdx,
+  1290	                missingRank->commRank, (found ? ((union ncclSocketAddress*)found) - coll->peers : -1),
+  1291	                rasPeerFind(&missingRank->addr), missingRank->cudaDev, missingRank->nvmlDev);
+  1292	        } // for (rankIdx)
+  1293	      } // nPeersMissing > 0 || nRasDeadPeers > 0
+  1294	    } // if (comm->nMissingRanks > 0)
+  1295	
+  1296	    // Initialize auxCommRanks from comm->rank, converting peerIdx to rasPeers, then sort by it -- that way we will
+  1297	    // have the ranks sorted by node and process, which makes counting easy.
+  1298	    for (int rankIdx = 0; rankIdx < comm->nRanks; rankIdx++) {
+  1299	      struct rasCollComms::comm::rank* rank = comm->ranks + rankIdx;
+  1300	      auxCommRanks[rankIdx].rank = rank;
+  1301	      auxCommRanks[rankIdx].value = peerIdxConv[rank->peerIdx];
+  1302	      TRACE(NCCL_RAS, "RAS: comm rank[%d] commRank %d, peerIdx %d (-> %d), cudaDev %d, nvmlDev %d", rankIdx,
+  1303	            rank->commRank, rank->peerIdx, peerIdxConv[rank->peerIdx], rank->cudaDev, rank->nvmlDev);
+  1304	      TRACE(NCCL_RAS, "RAS: comm rank[%d] collOpCounts (%ld, %ld, %ld, %ld, %ld)", rankIdx, rank->collOpCounts[0],
+  1305	            rank->collOpCounts[1], rank->collOpCounts[2], rank->collOpCounts[3], rank->collOpCounts[4]);
+  1306	      TRACE(NCCL_RAS,
+  1307	            "RAS: comm rank[%d] status initState %d, asyncError %d, finalizeCalled %d, destroyFlag %d, "
+  1308	            "abortFlag %d",
+  1309	            rankIdx, rank->status.initState, rank->status.asyncError, rank->status.finalizeCalled,
+  1310	            rank->status.destroyFlag, rank->status.abortFlag); /**/
+  1311	    }
+  1312	    // This also sorts by the commRank, which we don't care about here, but it won't hurt.
+  1313	    qsort(auxCommRanks, comm->nRanks, sizeof(*auxCommRanks), rasAuxCommRanksValueCompare);
+  1314	
+  1315	    // Count the peers and nodes, get the status/error indicators.
+  1316	    for (int rankIdx = 0; rankIdx < comm->nRanks; rankIdx++) {
+  1317	      struct rasAuxCommRank* auxRank = auxCommRanks + rankIdx;
+  1318	      if (rankIdx == 0) {
+  1319	        auxComm->nPeers = auxComm->nNodes = 1;
+  1320	        auxComm->ranksPerNodeMin = NCCL_MAX_LOCAL_RANKS;
+  1321	        auxComm->ranksPerNodeMax = 0;
+  1322	        memcpy(auxComm->firstCollOpCounts, auxRank->rank->collOpCounts, sizeof(auxComm->firstCollOpCounts));
+  1323	        nRanks = 1;
+  1324	      } else {
+  1325	        // rankIdx > 0
+  1326	        if (auxRank->value != auxRank[-1].value) {
+  1327	          auxComm->nPeers++;
+  1328	          if (!ncclSocketsSameNode(&rasPeers[auxRank->value].addr, &rasPeers[auxRank[-1].value].addr)) {
+  1329	            auxComm->nNodes++;
+  1330	            if (auxComm->ranksPerNodeMin > nRanks) auxComm->ranksPerNodeMin = nRanks;
+  1331	            if (auxComm->ranksPerNodeMax < nRanks) auxComm->ranksPerNodeMax = nRanks;
+  1332	            nRanks = 0;
+  1333	          }
+  1334	        } // if (auxRank->value != auxRank[-1].value)
+  1335	        nRanks++;
+  1336	      } // rankIdx > 0
+  1337	      if (rankIdx == comm->nRanks - 1) {
+  1338	        // Last iteration of the loop.
+  1339	        if (auxComm->ranksPerNodeMin > nRanks) auxComm->ranksPerNodeMin = nRanks;
+  1340	        if (auxComm->ranksPerNodeMax < nRanks) auxComm->ranksPerNodeMax = nRanks;
+  1341	      }
+  1342	
+  1343	      if (auxRank->rank->status.abortFlag) {
+  1344	        auxComm->status |= RAS_ACS_ABORT;
+  1345	      } else if (auxRank->rank->status.finalizeCalled || auxRank->rank->status.destroyFlag) {
+  1346	        // destroyFlag is set by ncclCommDestroy and ncclCommAbort.  finalizeCalled appears to be set by
+  1347	        // ncclCommFinalize only.  According to the docs, ncclCommDestroy *can* be called without calling
+  1348	        // ncclCommFinalize first.  The code structure here ensures that we attribute destroyFlag properly
+  1349	        // as a finalize state indicator (and ignore it in case of ncclCommAbort).
+  1350	        auxComm->status |= RAS_ACS_FINALIZE;
+  1351	      } else if (auxRank->rank->status.initState == ncclSuccess) {
+  1352	        auxComm->status |= RAS_ACS_RUNNING;
+  1353	      } else {
+  1354	        // auxRank->rank->initState != ncclSuccess
+  1355	        auxComm->status |= RAS_ACS_INIT;
+  1356	      }
+  1357	
+  1358	      for (int collIdx = 0; collIdx < NCCL_NUM_FUNCTIONS && !(auxComm->errors & RAS_ACE_MISMATCH); collIdx++) {
+  1359	        if (auxRank->rank->collOpCounts[collIdx] != auxComm->firstCollOpCounts[collIdx]) {
+  1360	          auxComm->errors |= RAS_ACE_MISMATCH;
+  1361	        }
+  1362	      }
+  1363	      if (auxRank->rank->status.initState != ncclSuccess && auxRank->rank->status.initState != ncclInProgress) {
+  1364	        auxComm->errors |= RAS_ACE_ERROR;
+  1365	      }
+  1366	      if (auxRank->rank->status.asyncError != ncclSuccess && auxRank->rank->status.asyncError != ncclInProgress) {
+  1367	        auxComm->errors |= RAS_ACE_ERROR;
+  1368	      }
+  1369	    } // for (rankIdx)
+  1370	
+  1371	    if (COMPILER_POPCOUNT32(auxComm->status) > 1) {
+  1372	      // We've got a status mismatch between ranks.
+  1373	      auxComm->errors |= RAS_ACE_MISMATCH;
+  1374	    }
+  1375	    TRACE(NCCL_RAS, "RAS: auxComm nPeers %d, nNodes %d, nIncompleteRanks %d", auxComm->nPeers, auxComm->nNodes,
+  1376	          auxComm->nIncompleteRanks);
+  1377	    TRACE(NCCL_RAS, "RAS: auxComm ranksPerNodeMin %d, ranksPerNodeMax %d, status 0x%x, errors 0x%x",
+  1378	          auxComm->ranksPerNodeMin, auxComm->ranksPerNodeMax, auxComm->status, auxComm->errors);
+  1379	  } // for (commIdx)
+  1380	  // Sort it by size/nNodes/status/errors/missing ranks.

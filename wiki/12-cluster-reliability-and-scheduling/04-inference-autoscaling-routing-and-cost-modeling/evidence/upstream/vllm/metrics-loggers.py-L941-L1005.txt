@@ -1,0 +1,69 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/metrics/loggers.py (L941-L1005)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/metrics/loggers.py#L941-L1005
+
+  941:         #
+  942:         # Histogram of timing intervals
+  943:         #
+  944:         histogram_time_to_first_token = self._histogram_cls(
+  945:             name="vllm:time_to_first_token_seconds",
+  946:             documentation="Histogram of time to first token in seconds.",
+  947:             buckets=time_to_first_token_buckets,
+  948:             labelnames=labelnames,
+  949:         )
+  950:         self.histogram_time_to_first_token = create_metric_per_engine(
+  951:             histogram_time_to_first_token, per_engine_labelvalues
+  952:         )
+  953: 
+  954:         histogram_inter_token_latency = self._histogram_cls(
+  955:             name="vllm:inter_token_latency_seconds",
+  956:             documentation="Histogram of inter-token latency in seconds.",
+  957:             buckets=inter_token_latency_buckets,
+  958:             labelnames=labelnames,
+  959:         )
+  960:         self.histogram_inter_token_latency = create_metric_per_engine(
+  961:             histogram_inter_token_latency, per_engine_labelvalues
+  962:         )
+  963: 
+  964:         histogram_request_time_per_output_token = self._histogram_cls(
+  965:             name="vllm:request_time_per_output_token_seconds",
+  966:             documentation="Histogram of time_per_output_token_seconds per request.",
+  967:             buckets=inter_token_latency_buckets,
+  968:             labelnames=labelnames,
+  969:         )
+  970:         self.histogram_request_time_per_output_token = create_metric_per_engine(
+  971:             histogram_request_time_per_output_token, per_engine_labelvalues
+  972:         )
+  973: 
+  974:         histogram_e2e_time_request = self._histogram_cls(
+  975:             name="vllm:e2e_request_latency_seconds",
+  976:             documentation="Histogram of e2e request latency in seconds.",
+  977:             buckets=request_latency_buckets,
+  978:             labelnames=labelnames,
+  979:         )
+  980:         self.histogram_e2e_time_request = create_metric_per_engine(
+  981:             histogram_e2e_time_request, per_engine_labelvalues
+  982:         )
+  983: 
+  984:         histogram_queue_time_request = self._histogram_cls(
+  985:             name="vllm:request_queue_time_seconds",
+  986:             documentation="Histogram of time spent in WAITING phase for request.",
+  987:             buckets=request_latency_buckets,
+  988:             labelnames=labelnames,
+  989:         )
+  990:         self.histogram_queue_time_request = create_metric_per_engine(
+  991:             histogram_queue_time_request, per_engine_labelvalues
+  992:         )
+  993: 
+  994:         histogram_inference_time_request = self._histogram_cls(
+  995:             name="vllm:request_inference_time_seconds",
+  996:             documentation="Histogram of time spent in RUNNING phase for request.",
+  997:             buckets=request_latency_buckets,
+  998:             labelnames=labelnames,
+  999:         )
+ 1000:         self.histogram_inference_time_request = create_metric_per_engine(
+ 1001:             histogram_inference_time_request, per_engine_labelvalues
+ 1002:         )
+ 1003: 
+ 1004:         histogram_prefill_time_request = self._histogram_cls(
+ 1005:             name="vllm:request_prefill_time_seconds",

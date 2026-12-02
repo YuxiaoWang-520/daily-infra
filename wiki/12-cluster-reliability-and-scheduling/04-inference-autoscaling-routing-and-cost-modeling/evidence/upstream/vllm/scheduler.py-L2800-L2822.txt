@@ -1,0 +1,27 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/core/sched/scheduler.py (L2800-L2822)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/sched/scheduler.py#L2800-L2822
+
+ 2800:                     if ec_connector_stats is not None
+ 2801:                     else scheduler_ec_connector_stats
+ 2802:                 )
+ 2803: 
+ 2804:         # collect KV cache events from KV cache manager
+ 2805:         events = self.kv_cache_manager.take_events()
+ 2806: 
+ 2807:         # collect KV cache events from connector
+ 2808:         if self.connector is not None:
+ 2809:             connector_events = self.connector.take_events()
+ 2810:             if connector_events:
+ 2811:                 if events is None:
+ 2812:                     events = list(connector_events)
+ 2813:                 else:
+ 2814:                     events.extend(connector_events)
+ 2815: 
+ 2816:         # publish collected KV cache events
+ 2817:         if events:
+ 2818:             batch = KVEventBatch(ts=time.time(), events=events)
+ 2819:             self.kv_event_publisher.publish(batch)
+ 2820: 
+ 2821:         # Updates dropped at turn end follow the turn's final output.
+ 2822:         self._emit_dropped_streaming_updates(outputs)

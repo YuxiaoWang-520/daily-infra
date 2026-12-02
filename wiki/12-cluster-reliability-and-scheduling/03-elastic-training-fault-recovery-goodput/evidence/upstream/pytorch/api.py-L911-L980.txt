@@ -1,0 +1,73 @@
+# Source: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/distributed/elastic/agent/server/api.py#L911-L980
+# Branch: origin/main | Commit: 66485cb7817fe710036e9d4be40ec567e62c3acb | File: torch/distributed/elastic/agent/server/api.py (lines 911-980)
+
+   911	    def _invoke_run(self, role: str = DEFAULT_ROLE) -> RunResult:
+   912	        # NOTE: currently only works for a single role
+   913	
+   914	        spec = self._worker_group.spec
+   915	        role = spec.role
+   916	
+   917	        logger.info(
+   918	            "[%s] starting workers for entrypoint: %s", role, spec.get_entrypoint_name()
+   919	        )
+   920	
+   921	        self._initialize_workers(self._worker_group)
+   922	        monitor_interval = spec.monitor_interval
+   923	        rdzv_handler = spec.rdzv_handler
+   924	
+   925	        while True:
+   926	            if self._worker_group.state == WorkerState.INIT:
+   927	                raise AssertionError
+   928	            time.sleep(monitor_interval)
+   929	            run_result = self._monitor_workers(self._worker_group)
+   930	            state = run_result.state
+   931	            self._worker_group.state = state
+   932	
+   933	            put_metric(f"workers.{role}.remaining_restarts", self._remaining_restarts)
+   934	            put_metric(f"workers.{role}.{state.name.lower()}", 1)
+   935	
+   936	            if state == WorkerState.SUCCEEDED:
+   937	                logger.info(
+   938	                    "[%s] worker group successfully finished."
+   939	                    " Waiting %s seconds for other agents to finish.",
+   940	                    role,
+   941	                    self._exit_barrier_timeout,
+   942	                )
+   943	                self._exit_barrier()
+   944	                return run_result
+   945	            elif state in {WorkerState.UNHEALTHY, WorkerState.FAILED}:
+   946	                if self._remaining_restarts > 0:
+   947	                    logger.info(
+   948	                        "[%s] Worker group %s. "
+   949	                        "%s/%s attempts left;"
+   950	                        " will restart worker group",
+   951	                        role,
+   952	                        state.name,
+   953	                        self._remaining_restarts,
+   954	                        spec.max_restarts,
+   955	                    )
+   956	                    self._remaining_restarts -= 1
+   957	                    self._restart_workers(self._worker_group)
+   958	                else:
+   959	                    self._stop_workers(self._worker_group)
+   960	                    self._worker_group.state = WorkerState.FAILED
+   961	                    return run_result
+   962	            elif state == WorkerState.HEALTHY:
+   963	                # membership changes do not count as retries
+   964	                num_nodes_waiting = rdzv_handler.num_nodes_waiting()
+   965	                group_rank = self._worker_group.group_rank
+   966	                if num_nodes_waiting > 0:
+   967	                    logger.info(
+   968	                        "[%s] Detected %s "
+   969	                        "new nodes from group_rank=%s; "
+   970	                        "will restart worker group",
+   971	                        role,
+   972	                        num_nodes_waiting,
+   973	                        group_rank,
+   974	                    )
+   975	                    self._restart_workers(self._worker_group)
+   976	            else:
+   977	                raise Exception(  # noqa: TRY002
+   978	                    f"[{role}] Worker group in {state.name} state"
+   979	                )
+   980	

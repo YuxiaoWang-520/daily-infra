@@ -1,0 +1,51 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/core/block_pool.py (L350-L396)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/block_pool.py#L350-L396
+
+  350:         parent_block_hash: ExternalBlockHash | None,
+  351:         start_token_idx: int,
+  352:         end_token_idx: int,
+  353:         block_size: int,
+  354:         kv_cache_group_id: int,
+  355:         extra_keys_list: list[tuple[Any, ...] | None],
+  356:         lookahead_token_ids: list[list[int]] | None,
+  357:     ) -> BlockStored:
+  358:         """Build a `BlockStored` KV event for `request`.
+  359: 
+  360:         Shared by `cache_full_blocks` (newly cached blocks) and
+  361:         `emit_cached_block_events` (prefix-cache-reused blocks) so both emit
+  362:         identical event shapes for downstream consumers.
+  363:         """
+  364:         return BlockStored(
+  365:             block_hashes=block_hashes,
+  366:             parent_block_hash=parent_block_hash,
+  367:             token_ids=request.all_token_ids[start_token_idx:end_token_idx],
+  368:             block_size=block_size,
+  369:             lora_id=request.lora_request.adapter_id if request.lora_request else None,
+  370:             medium=self.medium,
+  371:             lora_name=request.lora_request.name if request.lora_request else None,
+  372:             extra_keys=to_event_extra_keys(extra_keys_list),
+  373:             group_idx=kv_cache_group_id,
+  374:             session_id=request.session_id,
+  375:             lookahead_token_ids=lookahead_token_ids,
+  376:         )
+  377: 
+  378:     def emit_cached_block_events(
+  379:         self,
+  380:         request: Request,
+  381:         num_cached_blocks: int,
+  382:         block_size: int,
+  383:         kv_cache_group_id: int,
+  384:     ) -> None:
+  385:         """Generate BlockStored events for blocks reused from prefix cache.
+  386: 
+  387:         Unlike cache_full_blocks(), this does NOT modify block state —
+  388:         the blocks are already cached. It only generates events so that
+  389:         external consumers (e.g. gateway) can learn about reused blocks.
+  390: 
+  391:         Args:
+  392:             request: The request whose prefix cache blocks were reused.
+  393:             num_cached_blocks: Number of blocks that were cache hits.
+  394:             block_size: Number of tokens per block.
+  395:             kv_cache_group_id: The KV cache group ID.
+  396: 

@@ -1,0 +1,183 @@
+# Source: src/ras/progress_monitor.cc @ 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 (lines 25-206)
+    25	NCCL_PARAM(ProgressCounterMonitorPollMs, "PROGRESS_COUNTER_MONITOR_POLL_MS", 1000);
+    26	NCCL_PARAM(ProgressCounterMonitorStaleMs, "PROGRESS_COUNTER_MONITOR_STALE_MS", 5000);
+    27	NCCL_PARAM(ProgressCounterMonitorStaleWarnSec, "PROGRESS_COUNTER_MONITOR_STALE_WARN_SEC", 600);
+    28	
+    29	static constexpr int kProgressCounterMonitorMinPollMs = 50;
+    30	static constexpr int kProgressCounterMonitorMinStaleMs = 1000;
+    31	
+    32	// One worker per CUDA device, shared by all registered communicators.
+    33	// mutex protects mutable worker state and the registration list;
+    34	// warningMutex protects the per-GPU warning timestamps.
+    35	struct ncclGpuProgressCounterMonitor {
+    36	  int cudaDev;
+    37	  std::thread thread;
+    38	  std::mutex mutex;
+    39	  std::condition_variable cv;
+    40	  bool running;
+    41	  bool shouldStop;
+    42	  bool copyInFlight;
+    43	  bool copyStallWarned;
+    44	  uint64_t copyStartNs;
+    45	  cudaStream_t sideStream;
+    46	  cudaEvent_t copyDone;
+    47	  std::mutex warningMutex;
+    48	  uint64_t lastStaleWarnNs;
+    49	  uint64_t lastErrorWarnNs;
+    50	  int destroyRefs; // Pins the worker during unregister cleanup.
+    51	  struct ncclIntruQueue<struct ncclComm, &ncclComm::nextProgressRegistration> registrations;
+    52	};
+    53	
+    54	// Lock order: gpuProgressCounterMonitorsMu before ncclGpuProgressCounterMonitor::mutex.
+    55	static std::mutex gpuProgressCounterMonitorsMu;
+    56	static struct ncclGpuProgressCounterMonitor* gpuProgressCounterMonitors[kRasMaxCudaDevices] = {};
+    57	
+    58	// Return the configured polling interval, clamped to the supported minimum.
+    59	static int progressCounterMonitorPollIntervalMs() {
+    60	  int pollMs = (int)ncclParamProgressCounterMonitorPollMs();
+    61	  return std::max(pollMs, kProgressCounterMonitorMinPollMs);
+    62	}
+    63	
+    64	// Return the stale-copy threshold, clamped to the supported minimum.
+    65	static int progressCounterMonitorStaleThresholdMs() {
+    66	  int staleMs = (int)ncclParamProgressCounterMonitorStaleMs();
+    67	  return std::max(staleMs, kProgressCounterMonitorMinStaleMs);
+    68	}
+    69	
+    70	// Return the warning rate-limit interval, or zero when warnings are disabled.
+    71	static uint64_t progressCounterMonitorWarnIntervalNs() {
+    72	  int64_t warnSec = ncclParamProgressCounterMonitorStaleWarnSec();
+    73	  if (warnSec <= 0) return 0;
+    74	  return warnSec * 1000000000ULL;
+    75	}
+    76	
+    77	// Reserve a per-GPU warning slot when the category's rate-limit interval has elapsed.
+    78	static bool progressCounterMonitorShouldWarn(struct ncclGpuProgressCounterMonitor* g, uint64_t* lastWarnNs,
+    79	                                             uint64_t nowNs, uint64_t warnIntervalNs) {
+    80	  if (warnIntervalNs == 0) return false;
+    81	  std::lock_guard<std::mutex> lock(g->warningMutex);
+    82	  if (*lastWarnNs == 0 || nowNs - *lastWarnNs >= warnIntervalNs) {
+    83	    *lastWarnNs = nowNs;
+    84	    return true;
+    85	  }
+    86	  return false;
+    87	}
+    88	
+    89	// Return whether the per-GPU rate limiter permits another monitor error log.
+    90	static bool progressCounterMonitorErrorLogAllowed(struct ncclGpuProgressCounterMonitor* g) {
+    91	  return progressCounterMonitorShouldWarn(g, &g->lastErrorWarnNs, clockNano(), progressCounterMonitorWarnIntervalNs());
+    92	}
+    93	
+    94	// Periodically copy device progress counters for all communicators registered on one CUDA device.
+    95	static void progressCounterMonitorLoop(struct ncclGpuProgressCounterMonitor* g) {
+    96	  // Bind the shared worker to its CUDA device for its lifetime.
+    97	  if (cudaSetDevice(g->cudaDev) != cudaSuccess) {
+    98	    WARN("NCCL progress counter monitor: cudaSetDevice(%d) failed; progress-counter mirrors will "
+    99	         "remain stale; Init will surface the failure.",
+   100	         g->cudaDev);
+   101	    {
+   102	      std::lock_guard<std::mutex> lock(g->mutex);
+   103	      g->shouldStop = true;
+   104	    }
+   105	    g->cv.notify_one();
+   106	    return;
+   107	  }
+   108	
+   109	  // Keep counter-monitor CUDA calls independent of application graph capture.
+   110	  cudaStreamCaptureMode captureMode = cudaStreamCaptureModeRelaxed;
+   111	  cudaError_t captureErr = cudaThreadExchangeStreamCaptureMode(&captureMode);
+   112	  if (captureErr != cudaSuccess) {
+   113	    WARN("NCCL progress counter monitor: failed to set relaxed CUDA stream capture mode (%s)",
+   114	         cudaGetErrorString(captureErr));
+   115	    {
+   116	      std::lock_guard<std::mutex> lock(g->mutex);
+   117	      g->shouldStop = true;
+   118	    }
+   119	    g->cv.notify_one();
+   120	    return;
+   121	  }
+   122	
+   123	  {
+   124	    std::lock_guard<std::mutex> lock(g->mutex);
+   125	    g->running = true;
+   126	  }
+   127	  g->cv.notify_one();
+   128	
+   129	  while (true) {
+   130	    // Protect registration lifetimes while copies are queued.
+   131	    std::unique_lock<std::mutex> lock(g->mutex);
+   132	    auto deadline =
+   133	      std::chrono::steady_clock::now() + std::chrono::milliseconds(progressCounterMonitorPollIntervalMs());
+   134	    while (!g->shouldStop) {
+   135	      if (g->cv.wait_until(lock, deadline) == std::cv_status::timeout) break;
+   136	    }
+   137	    if (g->shouldStop) break;
+   138	
+   139	    if (g->copyInFlight) {
+   140	      cudaError_t e = cudaEventQuery(g->copyDone);
+   141	      if (e == cudaErrorNotReady) {
+   142	        uint64_t nowNs = clockNano();
+   143	        uint64_t staleNs = (g->copyStartNs != 0 && nowNs >= g->copyStartNs) ? nowNs - g->copyStartNs : 0;
+   144	        if (!g->copyStallWarned && staleNs >= (uint64_t)progressCounterMonitorStaleThresholdMs() * 1000000ULL) {
+   145	          g->copyStallWarned = true;
+   146	          uint64_t warnIntervalNs = progressCounterMonitorWarnIntervalNs();
+   147	          if (progressCounterMonitorShouldWarn(g, &g->lastStaleWarnNs, nowNs, warnIntervalNs)) {
+   148	            INFO(NCCL_RAS,
+   149	                 "NCCL progress counter monitor: counter DMA still pending after %.1fs (cudaDev %d, %zu comms); "
+   150	                 "progress-counter mirrors may be stale",
+   151	                 staleNs / 1e9, g->cudaDev, (size_t)g->registrations.nElems);
+   152	          }
+   153	        }
+   154	        continue;
+   155	      }
+   156	      if (e != cudaSuccess && progressCounterMonitorErrorLogAllowed(g)) {
+   157	        INFO(NCCL_RAS, "NCCL progress counter monitor: counter DMA completion check failed on cudaDev %d (%s)",
+   158	             g->cudaDev, cudaGetErrorString(e));
+   159	      }
+   160	      g->copyInFlight = false;
+   161	      g->copyStartNs = 0;
+   162	      g->copyStallWarned = false;
+   163	    }
+   164	
+   165	    bool copiedAny = false;
+   166	    int copyLaunchFailures = 0;
+   167	    int firstFailRank = -1;
+   168	    uint64_t firstFailCommHash = 0;
+   169	    cudaError_t firstFail = cudaSuccess;
+   170	    for (struct ncclComm* comm = ncclIntruQueueHead(&g->registrations); comm != nullptr;
+   171	         comm = comm->nextProgressRegistration) {
+   172	      if (comm->deviceCountersBlock == nullptr || comm->hostCountersBlock == nullptr) continue;
+   173	      cudaError_t e = cudaMemcpyAsync(comm->hostCountersBlock, comm->deviceCountersBlock,
+   174	                                      sizeof(struct ncclProgressCountersBlock), cudaMemcpyDeviceToHost, g->sideStream);
+   175	      if (e != cudaSuccess) {
+   176	        if (copyLaunchFailures == 0) {
+   177	          firstFailRank = comm->rank;
+   178	          firstFailCommHash = comm->commHash;
+   179	          firstFail = e;
+   180	        }
+   181	        copyLaunchFailures++;
+   182	      } else {
+   183	        copiedAny = true;
+   184	      }
+   185	    }
+   186	    if (copyLaunchFailures != 0 && progressCounterMonitorErrorLogAllowed(g)) {
+   187	      INFO(NCCL_RAS,
+   188	           "NCCL progress counter monitor: counter DMA launch failed for %d/%zu comms on cudaDev %d; "
+   189	           "first failure rank %d comm %016" PRIx64 " (%s)",
+   190	           copyLaunchFailures, (size_t)g->registrations.nElems, g->cudaDev, firstFailRank, firstFailCommHash,
+   191	           cudaGetErrorString(firstFail));
+   192	    }
+   193	
+   194	    if (copiedAny) {
+   195	      cudaError_t e = cudaEventRecord(g->copyDone, g->sideStream);
+   196	      if (e == cudaSuccess) {
+   197	        g->copyInFlight = true;
+   198	        g->copyStartNs = clockNano();
+   199	      } else if (progressCounterMonitorErrorLogAllowed(g)) {
+   200	        INFO(NCCL_RAS, "NCCL progress counter monitor: counter DMA event record failed on cudaDev %d (%s)", g->cudaDev,
+   201	             cudaGetErrorString(e));
+   202	      }
+   203	    }
+   204	  }
+   205	}
+   206	

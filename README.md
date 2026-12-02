@@ -10,7 +10,7 @@
 
 - [全书总目录（Wiki 索引）](wiki/index.md)：按章节组织的全栈知识地图、学习路线与全部已发布小节。
 - [日更发布日志（Changelog）](wiki/changelog.md)：按发布日期倒序记录的每日产出与历史序号对照。
-- [选题路线与连载规划](ROADMAP.md)：当前活跃连载章（第 8 章：模型量化）及后续专题章规划。
+- [选题路线与连载规划](ROADMAP.md)：全书 12 章核心主干（63 篇）完成总览与后续前沿深化方向。
 - [按需技术知识](knowledge/index.md)：从工作问题中脱敏提炼的通用实战文档，与主线章节交叉引用。
 - [技术知识沉淀技能](skills/infra-knowledge-capture/SKILL.md)：跨项目提炼、脱敏、核验和推送文档的流程。
 - [前 10 篇验收记录](docs/BOOTSTRAP10-VERIFICATION.md)：运行方式、131 项 CPU 测试与归档核验结果。
@@ -40,7 +40,11 @@ wiki/
   05-distributed-parallelism/       # 第 5 章：分布式并行与集合通信
   06-training-memory-and-reliability/ # 第 6 章：训练显存、容错恢复与性能观测
   07-training-data-and-optimization/  # 第 7 章：训练数据流、混合精度与优化动力学
-  08-quantization/                  # 第 8 章：模型量化原理、算法与工程落地（活跃连载章）
+  08-quantization/                  # 第 8 章：模型量化原理、算法与工程落地
+  09-networking-and-rdma/           # 第 9 章：集群互联、RDMA 网络与集合通信调优
+  10-post-training-and-rl-infra/    # 第 10 章：后训练与强化学习系统（RLHF／GRPO Infra）
+  11-kernel-engineering-and-triton/ # 第 11 章：自定义 Kernel、Triton 与底层性能调优
+  12-cluster-reliability-and-scheduling/ # 第 12 章：大规模集群调度、故障自愈与可靠性
 knowledge/
   index.md                          # 按需技术知识索引，与主线章节交叉衔接
   YYYY/MM/YYYY-MM-DD-topic/

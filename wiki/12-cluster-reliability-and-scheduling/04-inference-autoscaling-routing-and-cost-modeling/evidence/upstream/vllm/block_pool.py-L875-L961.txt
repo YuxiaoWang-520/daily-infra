@@ -1,0 +1,91 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/v1/core/block_pool.py (L875-L961)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/block_pool.py#L875-L961
+
+  875:     def reset_prefix_cache(self) -> bool:
+  876:         """Reset prefix cache. This function may be used in RLHF
+  877:         flows to invalidate prefix caching after the weights are updated,
+  878:         or used for resetting prefix caching status for benchmarking.
+  879: 
+  880:         Returns:
+  881:             bool: True if the prefix cache is successfully reset,
+  882:             False otherwise.
+  883: 
+  884:         """
+  885:         num_used_blocks = self.num_gpu_blocks - self.get_num_free_blocks()
+  886:         if num_used_blocks != 1:  # The null block is always marked as used
+  887:             logger.warning(
+  888:                 "Failed to reset prefix cache because some "
+  889:                 "blocks (%d) are not freed yet",
+  890:                 num_used_blocks - 1,
+  891:             )
+  892:             return False
+  893: 
+  894:         # Remove all hashes so that no new blocks will hit. Clear in place: a
+  895:         # new map created after the startup gc.freeze() would not be frozen.
+  896:         self.cached_block_hash_to_block.clear()
+  897:         self.cached_block_hashes_by_block.clear()
+  898:         if self._reuse_watchers:
+  899:             self._notify_reuse(
+  900:                 [self.blocks[block_id] for block_id in list(self._reuse_watchers)]
+  901:             )
+  902: 
+  903:         # Remove all hashes from all blocks.
+  904:         for block in self.blocks:
+  905:             block.reset_hash()
+  906:         self.free_block_queue.reset_cached_head()
+  907: 
+  908:         if self.metrics_collector:
+  909:             self.metrics_collector.reset()
+  910: 
+  911:         logger.info("Successfully reset prefix cache")
+  912: 
+  913:         if self.enable_kv_cache_events:
+  914:             self.kv_event_queue.append(AllBlocksCleared())
+  915: 
+  916:         return True
+  917: 
+  918:     def get_num_free_blocks(self) -> int:
+  919:         """Get the number of free blocks in the pool.
+  920: 
+  921:         Returns:
+  922:             The number of free blocks.
+  923: 
+  924:         """
+  925:         return self.free_block_queue.num_free_blocks
+  926: 
+  927:     def get_num_uncached_free_blocks(self, limit: int) -> int:
+  928:         """Count, up to `limit`, the leading uncached free blocks that
+  929:         `get_new_blocks` hands out before any cached prefix block."""
+  930:         count = 0
+  931:         for block in self.free_block_queue.iter_blocks_after(None):
+  932:             if count >= limit or block.block_hash is not None:
+  933:                 break
+  934:             count += 1
+  935:         return count
+  936: 
+  937:     def get_usage(self) -> float:
+  938:         """Get the KV cache usage.
+  939: 
+  940:         Returns:
+  941:             The KV cache usage (between 0.0 and 1.0).
+  942: 
+  943:         """
+  944:         # Subtract 1 to account for null block.
+  945:         total_gpu_blocks = self.num_gpu_blocks - 1
+  946:         if not total_gpu_blocks:
+  947:             return 0
+  948:         return 1.0 - (self.get_num_free_blocks() / total_gpu_blocks)
+  949: 
+  950:     def take_events(self) -> list[KVCacheEvent]:
+  951:         """Atomically takes all events and clears the queue.
+  952: 
+  953:         Returns:
+  954:             A list of KV cache events.
+  955: 
+  956:         """
+  957:         if not self.enable_kv_cache_events:
+  958:             return []
+  959:         events = self.kv_event_queue
+  960:         self.kv_event_queue = []
+  961:         return events

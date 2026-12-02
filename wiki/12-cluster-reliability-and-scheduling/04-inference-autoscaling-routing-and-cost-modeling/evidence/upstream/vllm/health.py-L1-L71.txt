@@ -1,0 +1,75 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/entrypoints/serve/instrumentator/health.py (L1-L71)
+# Permalink: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/entrypoints/serve/instrumentator/health.py#L1-L71
+
+    1: # SPDX-License-Identifier: Apache-2.0
+    2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    3: 
+    4: 
+    5: from typing import Annotated
+    6: 
+    7: from fastapi import APIRouter, Query, Request
+    8: from fastapi.responses import JSONResponse, Response
+    9: 
+   10: from vllm.engine.protocol import EngineClient
+   11: from vllm.logger import init_logger
+   12: from vllm.v1.engine.exceptions import EngineDeadError, EngineUnhealthyError
+   13: 
+   14: logger = init_logger(__name__)
+   15: 
+   16: 
+   17: router = APIRouter()
+   18: 
+   19: 
+   20: def engine_client(request: Request) -> EngineClient:
+   21:     return request.app.state.engine_client
+   22: 
+   23: 
+   24: @router.get("/health", response_class=Response)
+   25: async def health(raw_request: Request) -> Response:
+   26:     """Health check."""
+   27:     client = engine_client(raw_request)
+   28:     if client is None:
+   29:         # Render-only servers have no engine; they are always healthy.
+   30:         return Response(status_code=200)
+   31:     try:
+   32:         await client.check_health()
+   33:         return Response(status_code=200)
+   34:     except EngineDeadError:
+   35:         return Response(status_code=503)
+   36: 
+   37: 
+   38: @router.get(
+   39:     "/health_generate",
+   40:     response_class=Response,
+   41:     responses={
+   42:         503: {
+   43:             "description": "Engine is not ready to serve generation requests.",
+   44:             "content": {"application/json": {"schema": {"type": "object"}}},
+   45:         }
+   46:     },
+   47: )
+   48: async def health_generate(
+   49:     raw_request: Request, timeout_s: Annotated[float, Query(gt=0)] = 20.0
+   50: ) -> Response:
+   51:     """Generation readiness check: 503 when an engine rank cannot run the model.
+   52: 
+   53:     `timeout_s` is how long to wait for each engine rank before reporting
+   54:     `probe_timeout`.
+   55:     """
+   56:     client = engine_client(raw_request)
+   57:     if client is None:
+   58:         return Response(status_code=200)
+   59:     try:
+   60:         await client.check_health_generate(timeout_s)
+   61:         return Response(status_code=200)
+   62:     except EngineDeadError:
+   63:         content = {"status": "not_ready", "reason": "engine_dead"}
+   64:     except EngineUnhealthyError as e:
+   65:         content = {
+   66:             "status": "not_ready",
+   67:             "reason": e.reason,
+   68:             "message": str(e),
+   69:             **e.details,
+   70:         }
+   71:     return JSONResponse(status_code=503, content=content)

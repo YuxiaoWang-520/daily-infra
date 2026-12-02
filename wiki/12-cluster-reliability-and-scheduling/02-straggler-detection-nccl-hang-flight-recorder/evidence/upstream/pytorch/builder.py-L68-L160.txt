@@ -1,0 +1,94 @@
+# Source: torch/distributed/flight_recorder/components/builder.py @ 66485cb7817fe710036e9d4be40ec567e62c3acb (lines 68-160)
+    68	def build_groups_memberships(
+    69	    pg_config: Any,
+    70	) -> tuple[
+    71	    list[Group],
+    72	    dict[Any, Group],
+    73	    list[Membership],
+    74	    dict[str, set[Any]],
+    75	    dict[tuple[str, int], str],
+    76	]:
+    77	    """
+    78	    pg_config: {
+    79	        global_rank: {
+    80	            (pg_guid, desc, ranks)
+    81	        }
+    82	    }
+    83	
+    84	    `pg_guid` is a system generated id, but depending on the mode of PG creation it could be a globally incrementing int
+    85	          or a hash of the ranks.  See `_process_group_name` in distributed_c10d.py.
+    86	    `desc` is provided by the user (optionally) and should be 'meaningful' (e.g. TP/PP/DP group)
+    87	    `ranks` is a list of the 'global ranks' that are members of the PG.
+    88	
+    89	    (pg_guid, desc, ranks) tuples are appended lazily to the flight buffer when `getNCCLComm` is called on a PG and
+    90	    the `enabled_` flag is true for that PG.
+    91	        - the order of calling (init_process_group, new_group, etc) does not affect the order of the tuples in the list
+    92	
+    93	    Returns:
+    94	        `groups`: a groups table where each row is a Group namedtuple.
+    95	        `_groups`: a dict that is indexed by pg_guid with Group namedtuple as value.
+    96	        `memberships`: a membership table where each row is a Membership namedtuple.
+    97	        `_memberships`: a dict that is indexed by pg_guid with set of ranks (int) as value.
+    98	        `_pg_guids`: a dict that is indexed by (pg_uid, global_rank) with pg_guid as value.
+    99	    """
+   100	    # flat lists for return
+   101	    groups = []
+   102	    memberships = []
+   103	
+   104	    # dicts for faster cross-rank validation
+   105	    _groups = {}
+   106	    _memberships = {}
+   107	    _pg_guids = {}
+   108	    for global_rank in pg_config:
+   109	        for pg_uid in pg_config[global_rank]:
+   110	            desc = pg_config[global_rank][pg_uid]["desc"]
+   111	            ranks = ast.literal_eval(pg_config[global_rank][pg_uid]["ranks"])
+   112	            # With the adoption of the split_group API, we can have multiple PGs with the same pg_guid (PG Name)
+   113	            # So we need to add the hash of all its ranks within the PG as well.
+   114	            # Also guid must be a string because `_process_group_name` returns a string.
+   115	            pg_guid = pg_uid + str(hash(frozenset(ranks)))
+   116	            _pg_guids[(pg_uid, global_rank)] = pg_guid
+   117	            if isinstance(ranks, str):
+   118	                # TODO Bug in FR data format? ranks is '[0, 1,...]'
+   119	                ranks = ast.literal_eval(ranks)
+   120	
+   121	            if pg_guid not in _groups:
+   122	                groups.append(Group(id=pg_guid, desc=desc, size=len(ranks)))
+   123	                for rank in ranks:
+   124	                    memberships.append(Membership(group_id=pg_guid, global_rank=rank))
+   125	                _groups[pg_guid] = groups[-1]
+   126	                _memberships[pg_guid] = set(ranks)
+   127	            else:
+   128	                # validation across ranks
+   129	                if _groups[pg_guid].desc != desc:
+   130	                    raise AssertionError(
+   131	                        f"mismatch in desc {_groups[pg_guid].desc} vs {desc} for group {pg_guid}"
+   132	                    )
+   133	                if _memberships[pg_guid] != set(ranks):
+   134	                    raise AssertionError(
+   135	                        f"mismatch in membership for group {pg_guid}"
+   136	                        f" {_memberships[pg_guid]} vs {set(ranks)}"
+   137	                    )
+   138	    return groups, _groups, memberships, _memberships, _pg_guids
+   139	
+   140	
+   141	def build_collectives(
+   142	    all_entries: dict[int, list[dict[str, Any]]],
+   143	    _groups: dict[str, Group],
+   144	    _memberships: dict[str, set[Any]],
+   145	    _pg_guids: dict[tuple[str, int], str],
+   146	    version: str,
+   147	    mismatch_cap: int = 10,
+   148	) -> tuple[list[Traceback], list[Collective], list[NCCLCall]]:
+   149	    """
+   150	    groups, memberships are the non-flat dicts that are indexable
+   151	    all_entries is a raw dict from the original dumps:
+   152	
+   153	    all_entries: {
+   154	        global_rank: [
+   155	            {
+   156	                record_id: ordered id of the event in the trace buffer
+   157	                pg_id: ProcessGroupNCCL::uid_
+   158	                    *note: `pg_id` corresponds to nothing in groups table
+   159	                process_group: (pg_name, desc)
+   160	                    *note: `pg_name`, `desc` corresponds to `pg_id`, `desc` in groups table

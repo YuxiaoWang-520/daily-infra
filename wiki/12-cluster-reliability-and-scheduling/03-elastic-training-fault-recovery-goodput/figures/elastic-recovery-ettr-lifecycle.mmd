@@ -1,0 +1,26 @@
+flowchart TB
+  subgraph Cycle["1. 单次泊松更新周期与四项墙钟耗时分解"]
+    direction LR
+    Train["有效训练阶段 I (Useful Compute)"] --> Ckpt["同步暂存阻塞 C_block (Checkpoint Block)"]
+    Ckpt -->|"周期内无故障 p = exp(-lambda*(I+C))"| Commit["安全提交进度 I，进入下一段"]
+    Train -->|"段内发生故障 1 - p"| Rollback["回滚损耗 E[loss] (Rollback Waste)"]
+    Ckpt -->|"保存期故障"| Rollback
+  end
+
+  subgraph Recovery["2. 五阶段恢复链路 R = T_detect + T_drain + T_replace + T_init + T_ckpt_load"]
+    direction LR
+    Detect["故障探测 T_detect (NCCL Watchdog / D-state / 心跳超时)"] --> Drain["排空与隔离 T_drain (停止本地 Worker / Cordon 坏机)"]
+    Drain --> Branch{"节点补位与拓扑决策"}
+    Branch -->|"热备池有余量: redundancy_list 顶替"| HotSwap["热备秒级替换 T_replace ~ 1 min"]
+    Branch -->|"热备耗尽 B(S,a) / 无热备"| ColdWait["冷调度等待或维修 T_replace ~ 10-40 min"]
+    Branch -->|"弹性缩容 D' 介于 D_min 与 D 之间"| Shrink["弹性降副本继续训练 (需对齐 Batch / LR 时钟)"]
+    HotSwap --> Rdzv["Dynamic Rendezvous 重会合与 NCCL 建链 T_init"]
+    ColdWait --> Rdzv
+    Shrink --> Rdzv
+    Rdzv --> Load["加载状态 T_ckpt_load (远端存储广播 或 Peer 内存拉取)"]
+  end
+
+  Rollback --> Detect
+  Load -->|"恢复完成，重回训练"| Train
+  Load -->|"恢复期二次故障 (Nested Failure)"| Detect
+  Shrink -. "坏机修好回归进入 wait_list: num_nodes_waiting 非零可能触发二次重会合" .-> Rdzv
