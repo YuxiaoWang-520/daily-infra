@@ -1,0 +1,24 @@
+{
+  "checked_at": "2026-12-02T11:18:27.392544+08:00",
+  "status": "passed",
+  "checks": {
+    "source_fragments_exact": 13,
+    "source_excerpt_lines": 249,
+    "license_exact": true,
+    "review_and_run_hashes_match": true,
+    "unit_tests_each_mode": 28,
+    "five_necessary_runs_exit_zero": true,
+    "all_documented_numerical_examples_match_actual_results": true,
+    "diagram_source_matches_body": true,
+    "article_local_links_in_future_archive": 81,
+    "prior_index_37_without_today": true,
+    "git_preflight_passed": true
+  },
+  "limits": [
+    "No GPU/fused/custom/distributed training verification",
+    "No real data, quality or performance experiment",
+    "No complete data/RNG/AMP checkpoint restore",
+    "Mermaid source matched; renderer not run"
+  ],
+  "review_summary": "Two MAIN content self-reviews and one actual bounded independent general Python review; no unresolved CRITICAL/HIGH"
+}

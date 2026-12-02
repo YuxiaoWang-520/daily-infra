@@ -1,0 +1,39 @@
+{
+  "checked_at": "2026-12-02T11:20:39.003597+08:00",
+  "status": "passed",
+  "article": "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks",
+  "article_git_payload_files": 48,
+  "payload_sha256_files": 46,
+  "payload_bytes_excluding_self_referential_reports": 164711,
+  "checksum_exclusions": [
+    "evidence/SHA256SUMS",
+    "evidence/delivery-check.json"
+  ],
+  "index_count": 38,
+  "today_articles": 1,
+  "local_markdown_links_checked": 159,
+  "links_by_file": {
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/README.md": 28,
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/references.md": 25,
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/review.md": 14,
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/evidence/paper-notes.md": 2,
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/evidence/official-notes.md": 1,
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/evidence/source-notes.md": 2,
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/code/README.md": 9,
+    "wiki/index.md": 40,
+    "ROADMAP.md": 38
+  },
+  "required_files_present": true,
+  "strict_json_and_python_ast": true,
+  "code_matches_test_and_review_hashes": true,
+  "diagram_matches": true,
+  "privacy_patterns_clear": true,
+  "scope_clean_except_authorized_article_index_roadmap": true,
+  "pending_staging_expected_files": 50,
+  "git_status_at_check": "locally archived; not committed; remote sync must be checked after commit and push",
+  "limitations": [
+    "CPU and analytical validation only",
+    "No full model training, GPU, distributed token counting or quality/performance validation",
+    "Mermaid source matched; renderer not run"
+  ]
+}

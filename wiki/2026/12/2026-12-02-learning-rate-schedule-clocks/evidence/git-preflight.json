@@ -1,0 +1,87 @@
+{
+  "observed_at": "2026-12-02T11:18:27.391824+08:00",
+  "branch": "main",
+  "local_head_before_publication": "2c3cf04133857d8daab5b2900059b56f6d8a1e13",
+  "origin_main_before_publication": "2c3cf04133857d8daab5b2900059b56f6d8a1e13",
+  "github_main_before_publication": "2c3cf04133857d8daab5b2900059b56f6d8a1e13",
+  "origin_read": "git@github.com:YuxiaoWang-520/daily-infra.git",
+  "origin_push": "git@github.com:YuxiaoWang-520/daily-infra.git",
+  "repo": {
+    "defaultBranchRef": {
+      "name": "main"
+    },
+    "isPrivate": false,
+    "nameWithOwner": "YuxiaoWang-520/daily-infra",
+    "visibility": "PUBLIC"
+  },
+  "github_login": "YuxiaoWang-520",
+  "local_identity": {
+    "name": "YuxiaoWang-520",
+    "email": "13917046839@163.com"
+  },
+  "effective_identity": {
+    "GIT_AUTHOR_IDENT": "YuxiaoWang-520 <13917046839@163.com>",
+    "GIT_COMMITTER_IDENT": "YuxiaoWang-520 <13917046839@163.com>"
+  },
+  "staging_empty": true,
+  "unpushed_commits": [],
+  "initial_baseline_worktree_clean": true,
+  "worktree_at_preflight": {
+    "tracked_changes": [],
+    "untracked_paths": [
+      "drafts/2026-12-02-learning-rate-schedule-clocks/.gitattributes",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/README.md",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/code/.ruff.toml",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/code/README.md",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/code/answers.py",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/code/exercises.py",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/code/run_answers.py",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/code/runtime_demo.py",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/SHA256SUMS",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/delivery-check.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/official-notes.md",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/paper-notes.md",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/python-review.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/cli.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/counter-validation-before-fix.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/cpu/results.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/manifest.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/red-manifest.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/red-tests.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/ruff-format.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/ruff.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/unittest-optimized.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/runs/unittest.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/self-review.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/source-manifest.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/source-notes.md",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/source-update.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/technical-audit.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/LICENSE",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-grad_scaler.py-L368-L378.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-lr_scheduler.py-L119-L135.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-lr_scheduler.py-L145-L180.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-lr_scheduler.py-L182-L199.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-lr_scheduler.py-L266-L301.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-lr_scheduler.py-L378-L395.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-lr_scheduler.py-L397-L438.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-lr_scheduler.py-L461-L466.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-optimizer.py-L568-L578.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-optimizer.py-L631-L649.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/main-optimizer.py-L942-L945.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/stable-lr_scheduler.py-LRScheduler-_initial_step-L176-L180.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/upstream/pytorch/stable-lr_scheduler.py-LambdaLR-get_lr-L441-L466.txt",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/evidence/web-research.json",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/figures/schedule-clocks.mmd",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/references.md",
+      "drafts/2026-12-02-learning-rate-schedule-clocks/review.md"
+    ]
+  },
+  "allowed_publication_paths": [
+    "wiki/2026/12/2026-12-02-learning-rate-schedule-clocks",
+    "wiki/index.md",
+    "ROADMAP.md"
+  ],
+  "authorization": "docs/DAILY_TASK.md and current heartbeat"
+}

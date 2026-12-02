@@ -1,0 +1,78 @@
+test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) ... 
+  test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=0) ... ERROR
+  test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=1) ... ERROR
+  test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=2) ... ERROR
+  test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=4) ... ERROR
+  test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=6) ... ERROR
+test_skipped_window_counts_tokens_but_not_updates (test_answers.ContractTests.test_skipped_window_counts_tokens_but_not_updates) ... ERROR
+
+======================================================================
+ERROR: test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=0)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 13, in test_schedule_boundaries
+    self.assertAlmostEqual(schedule.lr_at(progress), expected)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/answers.py", line 16, in lr_at
+    raise NotImplementedError
+NotImplementedError
+
+======================================================================
+ERROR: test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 13, in test_schedule_boundaries
+    self.assertAlmostEqual(schedule.lr_at(progress), expected)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/answers.py", line 16, in lr_at
+    raise NotImplementedError
+NotImplementedError
+
+======================================================================
+ERROR: test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=2)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 13, in test_schedule_boundaries
+    self.assertAlmostEqual(schedule.lr_at(progress), expected)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/answers.py", line 16, in lr_at
+    raise NotImplementedError
+NotImplementedError
+
+======================================================================
+ERROR: test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=4)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 13, in test_schedule_boundaries
+    self.assertAlmostEqual(schedule.lr_at(progress), expected)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/answers.py", line 16, in lr_at
+    raise NotImplementedError
+NotImplementedError
+
+======================================================================
+ERROR: test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) (progress=6)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 13, in test_schedule_boundaries
+    self.assertAlmostEqual(schedule.lr_at(progress), expected)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/answers.py", line 16, in lr_at
+    raise NotImplementedError
+NotImplementedError
+
+======================================================================
+ERROR: test_skipped_window_counts_tokens_but_not_updates (test_answers.ContractTests.test_skipped_window_counts_tokens_but_not_updates)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 16, in test_skipped_window_counts_tokens_but_not_updates
+    state = Counters().after_window([2, 2], True).after_window([4, 4], False)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/answers.py", line 29, in after_window
+    raise NotImplementedError
+NotImplementedError
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.001s
+
+FAILED (errors=6)

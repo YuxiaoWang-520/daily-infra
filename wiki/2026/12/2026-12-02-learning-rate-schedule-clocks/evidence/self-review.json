@@ -1,0 +1,20 @@
+{
+  "recorded_at": "2026-12-02T11:18:21.867320+08:00",
+  "status": "published",
+  "technical_review": {
+    "reviewer": "MAIN",
+    "kind": "self_review",
+    "result": "passed",
+    "scope": "three original paper sections, exact source and version comparisons, equations, real CPU numbers, exercise contracts and review evidence"
+  },
+  "teaching_review": {
+    "reviewer": "MAIN",
+    "kind": "self_review",
+    "result": "passed",
+    "scope": "counting units and sampling origin, warmup versus restart, ordinary AMP observation limits, restore acceptance and local links"
+  },
+  "independent_code_review": "evidence/python-review.json",
+  "unresolved_CRITICAL": 0,
+  "unresolved_HIGH": 0,
+  "archived_at": "2026-12-02T11:19:48.394007+08:00"
+}

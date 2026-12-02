@@ -1,0 +1,46 @@
+test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) ... 
+  test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 1, 'windows': 0, 'seen_tokens': 1}) ... FAIL
+  test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 1, 'windows': 1, 'seen_tokens': 4, 'updated_tokens': 1}) ... FAIL
+  test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 1, 'windows': 1, 'updates': 1, 'seen_tokens': 4, 'updated_tokens': 1}) ... FAIL
+  test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 3, 'windows': 3, 'updates': 1, 'seen_tokens': 4, 'updated_tokens': 3}) ... FAIL
+
+======================================================================
+FAIL: test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 1, 'windows': 0, 'seen_tokens': 1})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 132, in test_reject_impossible_restored_counters
+    with self.assertRaises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 1, 'windows': 1, 'seen_tokens': 4, 'updated_tokens': 1})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 132, in test_reject_impossible_restored_counters
+    with self.assertRaises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 1, 'windows': 1, 'updates': 1, 'seen_tokens': 4, 'updated_tokens': 1})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 132, in test_reject_impossible_restored_counters
+    with self.assertRaises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) (state={'microbatches': 3, 'windows': 3, 'updates': 1, 'seen_tokens': 4, 'updated_tokens': 3})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/drafts/2026-12-02-learning-rate-schedule-clocks/code/test_answers.py", line 132, in test_reject_impossible_restored_counters
+    with self.assertRaises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (failures=4)

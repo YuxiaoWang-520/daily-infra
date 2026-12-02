@@ -1,0 +1,50 @@
+{
+  "recorded_at": "2026-12-02T11:06:45.525141+08:00",
+  "execution_directory": "drafts/2026-12-02-learning-rate-schedule-clocks",
+  "code_sha256": {
+    "code/answers.py": "012c5e69d5b4ed8a8496a6db95c118dd2ef65407d3f9403e7789b3b4c3f52593",
+    "code/exercises.py": "cb64e6c7da441ef9650a4bfc20e50abeabe113baffcb06b9a728a5e7e9928654",
+    "code/run_answers.py": "04e22a671e6105ef0d0d998acb6a0db122c948996db95572bbba636618a8698d",
+    "code/runtime_demo.py": "9cfd7950b3eb2a7f0015b7e08ae988849b067d68f72f47d630b3fb287b93eeaa",
+    "code/test_answers.py": "e060aa2ec696ba8e2425e5d1bbd608a52b4440cad4a5f24f75bb59619c944e0f"
+  },
+  "ruff_version": "ruff 0.17.3",
+  "runs": {
+    "unittest": {
+      "at": "2026-12-02T11:06:40.155385+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <python> -m unittest discover -s code -p test_answers.py -v",
+      "exit_code": 0,
+      "log": "evidence/runs/unittest.txt",
+      "output_tail": "ctTests.test_warmup_and_decay_are_monotone) ... ok\ntest_zero_token_micro_allowed_but_window_must_be_nonempty (test_answers.ContractTests.test_zero_token_micro_allowed_but_window_must_be_nonempty) ... ok\ntest_amp_return_none_does_not_identify_a_skip (test_answers.NativeTests.test_amp_return_none_does_not_identify_a_skip) ... ok\ntest_amp_skip_holds_update_clock (test_answers.NativeTests.test_amp_skip_holds_update_clock) ... ok\ntest_attempt_clock_is_a_different_policy (test_answers.NativeTests.test_attempt_clock_is_a_different_policy) ... ok\ntest_constructor_sets_the_initial_lr (test_answers.NativeTests.test_constructor_sets_the_initial_lr) ... ok\ntest_fixed_cpu_examples_preserve_rng (test_answers.NativeTests.test_fixed_cpu_examples_preserve_rng) ... ok\ntest_native_lambda_matches_analytic_curve (test_answers.NativeTests.test_native_lambda_matches_analytic_curve) ... ok\ntest_seen_and_updated_tokens_are_distinct (test_answers.NativeTests.test_seen_and_updated_tokens_are_distinct) ... ok\ntest_trusted_serialization_restores_the_exact_trajectory (test_answers.NativeTests.test_trusted_serialization_restores_the_exact_trajectory) ... ok\ntest_wrong_order_skips_first_value (test_answers.NativeTests.test_wrong_order_skips_first_value) ... ok\ntest_wrong_restore_order_overwrites_optimizer_lr (test_answers.NativeTests.test_wrong_restore_order_overwrites_optimizer_lr) ... ok\ntest_zero_lr_still_executes_optimizer_step (test_answers.NativeTests.test_zero_lr_still_executes_optimizer_step) ... ok\n\n----------------------------------------------------------------------\nRan 28 tests in 1.064s\n\nOK\n"
+    },
+    "unittest-optimized": {
+      "at": "2026-12-02T11:06:40.148268+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <python> -O -m unittest discover -s code -p test_answers.py -v",
+      "exit_code": 0,
+      "log": "evidence/runs/unittest-optimized.txt",
+      "output_tail": "ctTests.test_warmup_and_decay_are_monotone) ... ok\ntest_zero_token_micro_allowed_but_window_must_be_nonempty (test_answers.ContractTests.test_zero_token_micro_allowed_but_window_must_be_nonempty) ... ok\ntest_amp_return_none_does_not_identify_a_skip (test_answers.NativeTests.test_amp_return_none_does_not_identify_a_skip) ... ok\ntest_amp_skip_holds_update_clock (test_answers.NativeTests.test_amp_skip_holds_update_clock) ... ok\ntest_attempt_clock_is_a_different_policy (test_answers.NativeTests.test_attempt_clock_is_a_different_policy) ... ok\ntest_constructor_sets_the_initial_lr (test_answers.NativeTests.test_constructor_sets_the_initial_lr) ... ok\ntest_fixed_cpu_examples_preserve_rng (test_answers.NativeTests.test_fixed_cpu_examples_preserve_rng) ... ok\ntest_native_lambda_matches_analytic_curve (test_answers.NativeTests.test_native_lambda_matches_analytic_curve) ... ok\ntest_seen_and_updated_tokens_are_distinct (test_answers.NativeTests.test_seen_and_updated_tokens_are_distinct) ... ok\ntest_trusted_serialization_restores_the_exact_trajectory (test_answers.NativeTests.test_trusted_serialization_restores_the_exact_trajectory) ... ok\ntest_wrong_order_skips_first_value (test_answers.NativeTests.test_wrong_order_skips_first_value) ... ok\ntest_wrong_restore_order_overwrites_optimizer_lr (test_answers.NativeTests.test_wrong_restore_order_overwrites_optimizer_lr) ... ok\ntest_zero_lr_still_executes_optimizer_step (test_answers.NativeTests.test_zero_lr_still_executes_optimizer_step) ... ok\n\n----------------------------------------------------------------------\nRan 28 tests in 2.419s\n\nOK\n"
+    },
+    "ruff": {
+      "at": "2026-12-02T11:06:40.151278+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <ruff> check code",
+      "exit_code": 0,
+      "log": "evidence/runs/ruff.txt",
+      "output_tail": "All checks passed!\n"
+    },
+    "ruff-format": {
+      "at": "2026-12-02T11:06:40.152078+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <ruff> format --check code",
+      "exit_code": 0,
+      "log": "evidence/runs/ruff-format.txt",
+      "output_tail": "5 files already formatted\n"
+    },
+    "cli": {
+      "at": "2026-12-02T11:06:40.155549+08:00",
+      "command": "PYTHONDONTWRITEBYTECODE=1 <python> code/run_answers.py --output-dir evidence/runs/cpu",
+      "exit_code": 0,
+      "log": "evidence/runs/cli.txt",
+      "output_tail": "Saved results.json from actual CPU experiments.\n"
+    }
+  },
+  "archive_note": "Moved intact from the recorded draft execution directory after review; all five Python hashes remain equal to executed and independently reviewed versions."
+}

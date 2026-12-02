@@ -1,0 +1,33 @@
+test_configuration_rejects_invalid_values (test_answers.ContractTests.test_configuration_rejects_invalid_values) ... ok
+test_fixed_tokens_per_update_can_rescale_the_clock (test_answers.ContractTests.test_fixed_tokens_per_update_can_rescale_the_clock) ... ok
+test_invalid_progress_rejected (test_answers.ContractTests.test_invalid_progress_rejected) ... ok
+test_large_counter_uses_exact_integer_accounting (test_answers.ContractTests.test_large_counter_uses_exact_integer_accounting) ... ok
+test_microbatch_count_is_not_update_count (test_answers.ContractTests.test_microbatch_count_is_not_update_count) ... ok
+test_no_warmup_and_endpoint_clamp (test_answers.ContractTests.test_no_warmup_and_endpoint_clamp) ... ok
+test_original_transformer_formula_has_positive_index (test_answers.ContractTests.test_original_transformer_formula_has_positive_index) ... ok
+test_original_transformer_formula_peak (test_answers.ContractTests.test_original_transformer_formula_peak) ... ok
+test_reject_impossible_restored_counters (test_answers.ContractTests.test_reject_impossible_restored_counters) ... ok
+test_schedule_boundaries (test_answers.ContractTests.test_schedule_boundaries) ... ok
+test_skipped_window_counts_tokens_but_not_updates (test_answers.ContractTests.test_skipped_window_counts_tokens_but_not_updates) ... ok
+test_state_is_immutable_and_round_trips (test_answers.ContractTests.test_state_is_immutable_and_round_trips) ... ok
+test_unknown_clock_rejected (test_answers.ContractTests.test_unknown_clock_rejected) ... ok
+test_update_event_must_be_explicit_boolean (test_answers.ContractTests.test_update_event_must_be_explicit_boolean) ... ok
+test_variable_batch_tokens_diverge_from_update_clock (test_answers.ContractTests.test_variable_batch_tokens_diverge_from_update_clock) ... ok
+test_warmup_and_decay_are_monotone (test_answers.ContractTests.test_warmup_and_decay_are_monotone) ... ok
+test_zero_token_micro_allowed_but_window_must_be_nonempty (test_answers.ContractTests.test_zero_token_micro_allowed_but_window_must_be_nonempty) ... ok
+test_amp_return_none_does_not_identify_a_skip (test_answers.NativeTests.test_amp_return_none_does_not_identify_a_skip) ... ok
+test_amp_skip_holds_update_clock (test_answers.NativeTests.test_amp_skip_holds_update_clock) ... ok
+test_attempt_clock_is_a_different_policy (test_answers.NativeTests.test_attempt_clock_is_a_different_policy) ... ok
+test_constructor_sets_the_initial_lr (test_answers.NativeTests.test_constructor_sets_the_initial_lr) ... ok
+test_fixed_cpu_examples_preserve_rng (test_answers.NativeTests.test_fixed_cpu_examples_preserve_rng) ... ok
+test_native_lambda_matches_analytic_curve (test_answers.NativeTests.test_native_lambda_matches_analytic_curve) ... ok
+test_seen_and_updated_tokens_are_distinct (test_answers.NativeTests.test_seen_and_updated_tokens_are_distinct) ... ok
+test_trusted_serialization_restores_the_exact_trajectory (test_answers.NativeTests.test_trusted_serialization_restores_the_exact_trajectory) ... ok
+test_wrong_order_skips_first_value (test_answers.NativeTests.test_wrong_order_skips_first_value) ... ok
+test_wrong_restore_order_overwrites_optimizer_lr (test_answers.NativeTests.test_wrong_restore_order_overwrites_optimizer_lr) ... ok
+test_zero_lr_still_executes_optimizer_step (test_answers.NativeTests.test_zero_lr_still_executes_optimizer_step) ... ok
+
+----------------------------------------------------------------------
+Ran 28 tests in 1.064s
+
+OK

@@ -1,0 +1,80 @@
+{
+  "recorded_at": "2026-12-02T11:17:04.547194+08:00",
+  "mandatory_specialist_attempt": {
+    "task": "dec02_python_review",
+    "role": "python-reviewer",
+    "result": "not_executed",
+    "reason": "The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account."
+  },
+  "actual_review": {
+    "task": "dec02_python_fallback",
+    "role": "independent general Python reviewer; not fixed specialist",
+    "model": "gpt-5.6-terra",
+    "reasoning_effort": "max",
+    "scope": "five Python files and code/.ruff.toml; read-only",
+    "findings": [],
+    "severity_counts": {
+      "CRITICAL": 0,
+      "HIGH": 0,
+      "MEDIUM": 0,
+      "LOW": 0
+    },
+    "code_sha256": {
+      "code/answers.py": "012c5e69d5b4ed8a8496a6db95c118dd2ef65407d3f9403e7789b3b4c3f52593",
+      "code/exercises.py": "cb64e6c7da441ef9650a4bfc20e50abeabe113baffcb06b9a728a5e7e9928654",
+      "code/runtime_demo.py": "9cfd7950b3eb2a7f0015b7e08ae988849b067d68f72f47d630b3fb287b93eeaa",
+      "code/run_answers.py": "04e22a671e6105ef0d0d998acb6a0db122c948996db95572bbba636618a8698d",
+      "code/test_answers.py": "e060aa2ec696ba8e2425e5d1bbd608a52b4440cad4a5f24f75bb59619c944e0f"
+    },
+    "executed_checks": [
+      {
+        "name": "Decimal warmup oracle",
+        "cases": 8,
+        "result": "passed"
+      },
+      {
+        "name": "bounded reachable and validated Counters states",
+        "cases": 1069,
+        "result": "passed"
+      },
+      {
+        "name": "native AMP, scheduler and restore assertions",
+        "assertions": 16,
+        "result": "passed"
+      },
+      {
+        "name": "actual CLI to temporary directory outside repository",
+        "result": "generated and parsed JSON",
+        "json_bytes": 12598,
+        "top_level_fields": 11
+      },
+      {
+        "name": "same output directory collision",
+        "result": "FileExistsError; previous result not overwritten"
+      },
+      {
+        "name": "python -m ruff check",
+        "result": "passed"
+      },
+      {
+        "name": "python -m ruff format --check",
+        "result": "five files already formatted"
+      }
+    ],
+    "not_repeated": [
+      "full unittest",
+      "optimized unittest"
+    ],
+    "not_reviewed": [
+      "article prose",
+      "manifests",
+      "publication content"
+    ],
+    "limits": [
+      "CPU-only PyTorch 2.15.0 runtime",
+      "No GPU/fused/custom/distributed behavior verified"
+    ],
+    "mutations": "No source or Ruff config edits; temporary CLI output outside repository"
+  },
+  "main_acceptance": "Accepted independent bounded code review; MAIN owns two content self-reviews and final delivery."
+}

@@ -1,0 +1,9 @@
+flowchart TD
+    A["窗口内累计多个 microbatch；scale 保持一致"] --> B["完成梯度同步、unscale 与必要裁剪"]
+    B --> C["用当前学习率尝试 optimizer step"]
+    C --> D{"本例普通优化器确实执行？"}
+    D -- "是" --> E["updates + 1；updated_tokens + 本窗口有效 token"]
+    D -- "否" --> F["updates 与 updated_tokens 保持"]
+    E --> G["两种情况都增加 windows、microbatches、seen_tokens"]
+    F --> G
+    G --> H["按显式选定的时钟取进度；准备下一次学习率"]

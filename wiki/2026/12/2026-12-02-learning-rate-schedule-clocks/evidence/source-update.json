@@ -1,0 +1,61 @@
+{
+  "observed_at": "2026-12-02T11:07:28.963345+08:00",
+  "official_remote": "https://github.com/pytorch/pytorch.git",
+  "default_branch": "main",
+  "update_command": "git -C .cache/upstream/pytorch fetch --no-tags --depth=1 origin main",
+  "result": "success; origin/main updated to pinned SHA and GitHub commits/main returned the same SHA",
+  "shallow_fetch_note": "Fetch reported forced update for the ignored cache remote-tracking ref; no checkout reset and no force push were performed.",
+  "main_commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+  "stable_tag": "v2.15.0",
+  "stable_commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+  "stable_release_published_at": "2026-10-28T17:09:49Z",
+  "stable_verification": "gh api repos/pytorch/pytorch/releases/latest and gh api repos/pytorch/pytorch/commits/v2.15.0",
+  "preserved_cache_checkout": "4892050dadb28d1ca1065268e35084747967e34e",
+  "cache_worktree_clean": true,
+  "comparison": [
+    {
+      "path": "torch/optim/lr_scheduler.py",
+      "main_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "stable_sha256": "86de19442f38e8817ee3283853ef4377565d3b6b936a779ce7f5f599f1312849",
+      "whole_file_equal": false
+    },
+    {
+      "path": "torch/optim/optimizer.py",
+      "main_sha256": "8732a2a62c548b9ffec99f8e682b8eeaf824a6e1153d6ddeab30267158688e29",
+      "stable_sha256": "4b0ecf48fa034f60e6ac1e5055846bbc907ec63c2f174b1bb81472354593075b",
+      "whole_file_equal": false
+    },
+    {
+      "path": "torch/amp/grad_scaler.py",
+      "main_sha256": "f6a5676f01ea17f088c85f5a21ee351a729ca3387ca58f970016c8774cee910c",
+      "stable_sha256": "862d3289c5fd0283987de797ac3a7640285bacff5720ce7e867cb92663989cc3",
+      "whole_file_equal": false
+    }
+  ],
+  "symbol_comparison": [
+    {
+      "symbol": "LRScheduler._initial_step",
+      "ast_equal": true
+    },
+    {
+      "symbol": "LRScheduler.step",
+      "ast_equal": true
+    },
+    {
+      "symbol": "LRScheduler._update_lr",
+      "ast_equal": true
+    },
+    {
+      "symbol": "LambdaLR.state_dict",
+      "ast_equal": true
+    },
+    {
+      "symbol": "LambdaLR.load_state_dict",
+      "ast_equal": true
+    },
+    {
+      "symbol": "LambdaLR.get_lr",
+      "ast_equal": true
+    }
+  ]
+}

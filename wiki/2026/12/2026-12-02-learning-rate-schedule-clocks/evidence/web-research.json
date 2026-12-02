@@ -1,0 +1,241 @@
+{
+  "searches": [
+    {
+      "search_id": "search_42769937b4e0718a48179bc0a8a4d57a",
+      "session_id": "session_42769937b4e0718a48179bc0a8a4d57a",
+      "results": [
+        {
+          "url": "https://aclanthology.org/2020.emnlp-main.463.pdf",
+          "title": "Understanding the Difficulty of Training Transformers",
+          "publish_date": "2020-10-11"
+        },
+        {
+          "url": "https://arxiv.org/html/1706.02677v2",
+          "title": "Accurate, Large Minibatch SGD:Training ImageNet in 1 Hour",
+          "publish_date": null
+        },
+        {
+          "url": "https://marovi.ai/Learning_Rate_Warmup",
+          "title": "Learning Rate Warmup - Marovi AI",
+          "publish_date": null
+        },
+        {
+          "url": "https://proceedings.mlr.press/v119/johnson20a/johnson20a.pdf",
+          "title": " AdaScale SGD: A User-Friendly Algorithm for Distributed Training ",
+          "publish_date": "2020-08-14"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/main/generated/torch.optim.Optimizer.load_state_dict.html",
+          "title": "torch.optim.Optimizer.load_state_dict — PyTorch main ...",
+          "publish_date": null
+        },
+        {
+          "url": "https://arxiv.org/pdf/1706.02677",
+          "title": "Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour",
+          "publish_date": "2017-06-08"
+        },
+        {
+          "url": "https://docsaid.org/en/blog/papers/optimizers/large-minibatch-sgd",
+          "title": "Large Minibatch SGD · DOCSAID",
+          "publish_date": "2017-06-08"
+        },
+        {
+          "url": "https://proceedings.mlr.press/v119/huang20f/huang20f.pdf",
+          "title": "[PDF] Improving Transformer Optimization Through Better Initialization",
+          "publish_date": "2020-08-14"
+        },
+        {
+          "url": "https://proceedings.neurips.cc/paper_files/paper/2024/file/ca98452d4e9ecbc18c40da2aa0da8b98-Paper-Conference.pdf",
+          "title": "Why Warmup the Learning Rate? Underlying Mechanisms and Improvements",
+          "publish_date": "2024-10-29"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/stable/generated/torch.optim.Optimizer.load_state_dict.html",
+          "title": "torch.optim.Optimizer.load_state_dict — PyTorch 2.10 documentation",
+          "publish_date": "2023-01-01"
+        }
+      ]
+    },
+    {
+      "search_id": "search_cf9062494995223f2f0cef5e148827ff",
+      "session_id": "session_42769937b4e0718a48179bc0a8a4d57a",
+      "results": [
+        {
+          "url": "https://docs.pytorch.org/docs/2.15/optim.html",
+          "title": "torch.optim — PyTorch 2.15 documentation",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/2.12/optim.html",
+          "title": "torch.optim — PyTorch 2.12 documentation",
+          "publish_date": "2025-06-13"
+        },
+        {
+          "url": "https://proceedings.neurips.cc//paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf",
+          "title": "Attention is All you Need",
+          "publish_date": null
+        },
+        {
+          "url": "https://proceedings.neurips.cc/paper/7181-attention-is-all-you-need.pdf",
+          "title": "Attention is All you Need",
+          "publish_date": "2018-02-13"
+        },
+        {
+          "url": "https://papers.nips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf",
+          "title": "Attention Is All You Need - NIPS",
+          "publish_date": null
+        },
+        {
+          "url": "https://arxiv.org/html/1706.03762",
+          "title": "Attention Is All You Need - arXiv.org",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/main/generated/torch.optim.lr_scheduler.LRScheduler.html",
+          "title": "LRScheduler — PyTorch main documentation",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/stable/generated/torch.optim.lr_scheduler.LRScheduler.html",
+          "title": "LRScheduler — PyTorch 2.12 documentation",
+          "publish_date": null
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/stable/generated/torch.optim.lr_scheduler.StepLR.html",
+          "title": "StepLR — PyTorch 2.10 documentation",
+          "publish_date": "2023-01-01"
+        },
+        {
+          "url": "https://arxiv.org/html/1706.03762.pdf",
+          "title": "Attention Is All You Need",
+          "publish_date": null
+        }
+      ]
+    },
+    {
+      "search_id": "search_437bf8fadd478a7d1c51e971037972d3",
+      "session_id": "session_42769937b4e0718a48179bc0a8a4d57a",
+      "results": [
+        {
+          "url": "https://arxiv.org/pdf/1608.03983",
+          "title": "SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": "2016-08-13"
+        },
+        {
+          "url": "https://arxiv.org/html/1608.03983v5",
+          "title": "SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": null
+        },
+        {
+          "url": "https://arxiv.org/abs/1608.03983",
+          "title": "[1608.03983] SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": "2016-08-13"
+        },
+        {
+          "url": "https://arxiv.org/html/1608.03983v3",
+          "title": "SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": null
+        },
+        {
+          "url": "https://arxiv.org/html/1608.03983",
+          "title": "SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": null
+        },
+        {
+          "url": "https://arxiv.org/html/1608.03983v4",
+          "title": "SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": null
+        },
+        {
+          "url": "https://proceedings.iclr.cc/paper_files/paper/2025/file/6a1fe80a9e2dcda0b3e5fd0fd87eb097-Paper-Conference.pdf",
+          "title": "UNDERSTANDING WARMUP-STABLE-DECAY LEARN ING RATES: A RIVER ...",
+          "publish_date": "2025-03-01"
+        },
+        {
+          "url": "https://aad.informatik.uni-freiburg.de/wp-content/uploads/papers/17-ICLR-SGDR.pdf",
+          "title": "[PDF] STOCHASTIC GRADIENT DESCENT WITH WARM RESTARTS",
+          "publish_date": "2017-03-03"
+        },
+        {
+          "url": "https://ml.informatik.uni-freiburg.de/wp-content/uploads/papers/17-ICLR-SGDR.pdf",
+          "title": "SGDR: STOCHASTIC GRADIENT DESCENT WITH WARM RESTARTS",
+          "publish_date": "2017-03-03"
+        },
+        {
+          "url": "https://arxiv.org/abs/1608.03983?source=post_page---------------------------",
+          "title": "[1608.03983] SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": "2016-08-13"
+        }
+      ]
+    }
+  ],
+  "extracts": [
+    {
+      "extract_id": "extract_5278a3d837472e23515a1367352d228a",
+      "session_id": "session_42769937b4e0718a48179bc0a8a4d57a",
+      "errors": [],
+      "results": [
+        {
+          "url": "https://arxiv.org/html/1706.02677v2",
+          "title": "Accurate, Large Minibatch SGD:Training ImageNet in 1 Hour",
+          "publish_date": null,
+          "acquired_at": "2026-10-04T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "extract_id": "extract_502627bb134892761fddf4365b6d70c6",
+      "session_id": "session_42769937b4e0718a48179bc0a8a4d57a",
+      "errors": [],
+      "results": [
+        {
+          "url": "https://arxiv.org/html/1706.03762v7",
+          "title": "Attention Is All You Need",
+          "publish_date": null,
+          "acquired_at": "2026-11-27T00:00:00Z"
+        },
+        {
+          "url": "https://docs.pytorch.org/docs/2.15/generated/torch.optim.Optimizer.load_state_dict.html",
+          "title": "torch.optim.Optimizer.load_state_dict #",
+          "publish_date": null,
+          "acquired_at": "2026-11-21T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "extract_id": "extract_822ea9f8eadd5990642daf622b0f701d",
+      "session_id": "session_42769937b4e0718a48179bc0a8a4d57a",
+      "errors": [],
+      "results": [
+        {
+          "url": "https://arxiv.org/html/1608.03983v5",
+          "title": "SGDR: Stochastic Gradient Descent with Warm Restarts",
+          "publish_date": null,
+          "acquired_at": "2026-11-10T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "extract_id": "extract_79cdfd8e254d33893efa93556a02f8b4",
+      "session_id": "session_42769937b4e0718a48179bc0a8a4d57a",
+      "errors": [],
+      "results": [
+        {
+          "url": "https://arxiv.org/abs/1706.02677",
+          "title": "[1706.02677] Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour",
+          "publish_date": "2017-06-08",
+          "acquired_at": "2026-11-22T00:00:00Z"
+        },
+        {
+          "url": "https://arxiv.org/abs/1706.03762",
+          "title": "[1706.03762] Attention Is All You Need",
+          "publish_date": "2017-06-12",
+          "acquired_at": "2026-12-01T00:00:00Z"
+        }
+      ]
+    }
+  ],
+  "access_date": "2026-12-02",
+  "provider": "Parallel",
+  "notes": "Primary original papers and official docs were read in targeted sections. Server cache acquisition dates are recorded separately from current access. Implementation evidence comes from today's actual Git fetch and fixed source bytes. Secondary search hits were not used to support technical claims."
+}

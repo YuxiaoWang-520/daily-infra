@@ -43,7 +43,8 @@
 | 35 | [混合精度训练中的 loss scaling、溢出检测与跳步，怎样影响梯度和训练进度？](wiki/2026/11/2026-11-27-amp-loss-scaling-skipped-steps/README.md) | AMP、梯度缩放、溢出与一致更新进度，前置为第 03、17、18、22、34 篇 |
 | 36 | [AdamW 的动量、权重衰减与更新精度，怎样影响显存和训练行为？](wiki/2026/11/2026-11-30-adamw-state-weight-decay-precision/README.md) | 优化器状态、解耦权重衰减与更新精度，前置为第 03、18、22、35 篇 |
 | 37 | [训练中的全局梯度范数与裁剪，在梯度累积和参数分片后应该怎样计算？](wiki/2026/12/2026-12-01-global-gradient-norm-clipping/README.md) | 全局范数、累计窗口、分片梯度与裁剪一致性，前置为第 17、21、35、36 篇 |
-| 38 | 学习率调度应跟随 microbatch、optimizer step 还是有效 token，warmup 怎样影响训练？ | 学习率计划、有效更新计数、warmup 与有效 token，前置为第 17、22、34—37 篇 |
+| 38 | [学习率调度应跟随 microbatch、optimizer step 还是有效 token，warmup 怎样影响训练？](wiki/2026/12/2026-12-02-learning-rate-schedule-clocks/README.md) | 学习率计划、有效更新计数、warmup 与有效 token，前置为第 17、22、34—37 篇 |
+| 39 | 在线推理压测怎样区分开环与闭环，吞吐和尾延迟为何可能误导容量规划？ | 到达率、排队、负载生成与 SLO 容量验收，前置为第 06、14—15、31 篇 |
 
 每篇既要独立可读，也要链接已有前置文章。较新的实现可以作为当天的进阶部分，但不能让读者先理解尚未解释的术语。
 

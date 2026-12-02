@@ -1,0 +1,152 @@
+{
+  "observed_at": "2026-12-02T11:07:28.962453+08:00",
+  "main_commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+  "stable_tag": "v2.15.0",
+  "stable_commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+  "license_sha256": "bd018feef8825e88181c84eb7e3aa4eafb8f08a20d9fd6ef948569610c4a3e43",
+  "fragments": [
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 119,
+      "end_line": 135,
+      "whole_file_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "excerpt_sha256": "d4a58e17f8c125773c9074912a2c3c776b2834f4cfd0e32f0ba0ea4804856890",
+      "archive": "evidence/upstream/pytorch/main-lr_scheduler.py-L119-L135.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/lr_scheduler.py#L119-L135"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 145,
+      "end_line": 180,
+      "whole_file_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "excerpt_sha256": "5dab98a69e6f73ac5b02fc11695e147e756205a111db3e4bdd9c87e138623981",
+      "archive": "evidence/upstream/pytorch/main-lr_scheduler.py-L145-L180.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/lr_scheduler.py#L145-L180"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 182,
+      "end_line": 199,
+      "whole_file_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "excerpt_sha256": "217d9a026b13789e1ff3e18581acfdf64e272c891e98edfb17963291dd3c7c3c",
+      "archive": "evidence/upstream/pytorch/main-lr_scheduler.py-L182-L199.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/lr_scheduler.py#L182-L199"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 266,
+      "end_line": 301,
+      "whole_file_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "excerpt_sha256": "31a5bd3eed2cff82266ad4a5f37bde33b9fc45f58bfe36a8b93f92323d1a74a8",
+      "archive": "evidence/upstream/pytorch/main-lr_scheduler.py-L266-L301.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/lr_scheduler.py#L266-L301"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 378,
+      "end_line": 395,
+      "whole_file_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "excerpt_sha256": "ff0f721e1c0ce7591ffb98b88b97280310ea4cb15119d4f3284581724763a9ce",
+      "archive": "evidence/upstream/pytorch/main-lr_scheduler.py-L378-L395.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/lr_scheduler.py#L378-L395"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 397,
+      "end_line": 438,
+      "whole_file_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "excerpt_sha256": "8187109728e585fd72d70d7d5dafd018c49b0ee1e092b1f4f339198311735b29",
+      "archive": "evidence/upstream/pytorch/main-lr_scheduler.py-L397-L438.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/lr_scheduler.py#L397-L438"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 461,
+      "end_line": 466,
+      "whole_file_sha256": "769cb366b9c760abbc7e9627fc6b10355880e13f48e851d57404eb808b7c0ed7",
+      "excerpt_sha256": "1a573bc34cc020e323114722e9d7df1b4425af95e121717d2f405abe1383cadb",
+      "archive": "evidence/upstream/pytorch/main-lr_scheduler.py-L461-L466.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/lr_scheduler.py#L461-L466"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/optimizer.py",
+      "start_line": 568,
+      "end_line": 578,
+      "whole_file_sha256": "8732a2a62c548b9ffec99f8e682b8eeaf824a6e1153d6ddeab30267158688e29",
+      "excerpt_sha256": "0a44341c2f7c172423849b1341c2b59b0a52aa34a94136577069d9c42ff345ac",
+      "archive": "evidence/upstream/pytorch/main-optimizer.py-L568-L578.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/optimizer.py#L568-L578"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/optimizer.py",
+      "start_line": 631,
+      "end_line": 649,
+      "whole_file_sha256": "8732a2a62c548b9ffec99f8e682b8eeaf824a6e1153d6ddeab30267158688e29",
+      "excerpt_sha256": "cc70390a49197b1730376161dafda6013dcca7dfc9f258ef695dbbc1db564e6b",
+      "archive": "evidence/upstream/pytorch/main-optimizer.py-L631-L649.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/optimizer.py#L631-L649"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/optim/optimizer.py",
+      "start_line": 942,
+      "end_line": 945,
+      "whole_file_sha256": "8732a2a62c548b9ffec99f8e682b8eeaf824a6e1153d6ddeab30267158688e29",
+      "excerpt_sha256": "1af1115f7ccaf7984bf0f321779cf3b19be6da551e4ec3d30b0b4de5bc2f79de",
+      "archive": "evidence/upstream/pytorch/main-optimizer.py-L942-L945.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/optim/optimizer.py#L942-L945"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe",
+      "path": "torch/amp/grad_scaler.py",
+      "start_line": 368,
+      "end_line": 378,
+      "whole_file_sha256": "f6a5676f01ea17f088c85f5a21ee351a729ca3387ca58f970016c8774cee910c",
+      "excerpt_sha256": "8a0af39ee5d26cdc5e0055b5a1af95308cb90499e232baf02020c1fb8c03adfc",
+      "archive": "evidence/upstream/pytorch/main-grad_scaler.py-L368-L378.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/8f68c97f6b51b018dd437e0be5ec0cbf67f37bfe/torch/amp/grad_scaler.py#L368-L378"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 176,
+      "end_line": 180,
+      "whole_file_sha256": "86de19442f38e8817ee3283853ef4377565d3b6b936a779ce7f5f599f1312849",
+      "excerpt_sha256": "ca6488410b361fb2fcc79626005a44389719f0ff29498d42fec3d00dca72d502",
+      "archive": "evidence/upstream/pytorch/stable-lr_scheduler.py-LRScheduler-_initial_step-L176-L180.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457/torch/optim/lr_scheduler.py#L176-L180"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "commit": "31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457",
+      "path": "torch/optim/lr_scheduler.py",
+      "start_line": 441,
+      "end_line": 466,
+      "whole_file_sha256": "86de19442f38e8817ee3283853ef4377565d3b6b936a779ce7f5f599f1312849",
+      "excerpt_sha256": "1546569147a8229c946e32a89902fc134308477e474bc4184664a1a71f3c1f80",
+      "archive": "evidence/upstream/pytorch/stable-lr_scheduler.py-LambdaLR-get_lr-L441-L466.txt",
+      "url": "https://github.com/pytorch/pytorch/blob/31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457/torch/optim/lr_scheduler.py#L441-L466"
+    }
+  ]
+}
