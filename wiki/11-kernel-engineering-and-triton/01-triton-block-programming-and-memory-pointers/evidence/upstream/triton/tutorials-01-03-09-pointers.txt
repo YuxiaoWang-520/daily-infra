@@ -1,0 +1,268 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# Files: 01-vector-add.py (29-79), 03-matrix-multiplication.py (240-355), 09-persistent-matmul.py (610-650), core.py (2532-2585)
+--- python/tutorials/01-vector-add.py lines 29-79 ---
+    29	@triton.jit
+    30	def add_kernel(x_ptr,  # *Pointer* to first input vector.
+    31	               y_ptr,  # *Pointer* to second input vector.
+    32	               output_ptr,  # *Pointer* to output vector.
+    33	               n_elements,  # Size of the vector.
+    34	               BLOCK_SIZE: tl.constexpr,  # Number of elements each program should process.
+    35	               # NOTE: `constexpr` so it can be used as a shape value.
+    36	               ):
+    37	    # There are multiple 'programs' processing different data. We identify which program
+    38	    # we are here:
+    39	    pid = tl.program_id(axis=0)  # We use a 1D launch grid so axis is 0.
+    40	    # This program will process inputs that are offset from the initial data.
+    41	    # For instance, if you had a vector of length 256 and block_size of 64, the programs
+    42	    # would each access the elements [0:64, 64:128, 128:192, 192:256].
+    43	    # Note that offsets is a list of pointers:
+    44	    block_start = pid * BLOCK_SIZE
+    45	    offsets = block_start + tl.arange(0, BLOCK_SIZE)
+    46	    # Create a mask to guard memory operations against out-of-bounds accesses.
+    47	    mask = offsets < n_elements
+    48	    # Load x and y from DRAM, masking out any extra elements in case the input is not a
+    49	    # multiple of the block size.
+    50	    x = tl.load(x_ptr + offsets, mask=mask)
+    51	    y = tl.load(y_ptr + offsets, mask=mask)
+    52	    output = x + y
+    53	    # Write x + y back to DRAM.
+    54	    tl.store(output_ptr + offsets, output, mask=mask)
+    55	
+    56	
+    57	# %%
+    58	# Let's also declare a helper function to (1) allocate the `z` tensor
+    59	# and (2) enqueue the above kernel with appropriate grid/block sizes:
+    60	
+    61	
+    62	def add(x: torch.Tensor, y: torch.Tensor):
+    63	    # We need to preallocate the output.
+    64	    output = torch.empty_like(x)
+    65	    assert x.device == DEVICE and y.device == DEVICE and output.device == DEVICE
+    66	    n_elements = output.numel()
+    67	    # The SPMD launch grid denotes the number of kernel instances that run in parallel.
+    68	    # It is analogous to CUDA launch grids. It can be either Tuple[int], or Callable(metaparameters) -> Tuple[int].
+    69	    # In this case, we use a 1D grid where the size is the number of blocks:
+    70	    grid = lambda meta: (triton.cdiv(n_elements, meta['BLOCK_SIZE']), )
+    71	    # NOTE:
+    72	    #  - Each torch.tensor object is implicitly converted into a pointer to its first element.
+    73	    #  - `triton.jit`'ed functions can be indexed with a launch grid to obtain a callable GPU kernel.
+    74	    #  - Don't forget to pass meta-parameters as keywords arguments.
+    75	    add_kernel[grid](x, y, output, n_elements, BLOCK_SIZE=1024)
+    76	    # We return a handle to z but, since `torch.cuda.synchronize()` hasn't been called, the kernel is still
+    77	    # running asynchronously at this point.
+    78	    return output
+    79	
+--- python/tutorials/03-matrix-multiplication.py lines 240-355 ---
+   240	        a_ptr, b_ptr, c_ptr,
+   241	        # Matrix dimensions
+   242	        M, N, K,
+   243	        # The stride variables represent how much to increase the ptr by when moving by 1
+   244	        # element in a particular dimension. E.g. `stride_am` is how much to increase `a_ptr`
+   245	        # by to get the element one row down (A has M rows).
+   246	        stride_am, stride_ak,  #
+   247	        stride_bk, stride_bn,  #
+   248	        stride_cm, stride_cn,
+   249	        # Meta-parameters
+   250	        BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr, BLOCK_SIZE_K: tl.constexpr,  #
+   251	        GROUP_SIZE_M: tl.constexpr,  #
+   252	        ACTIVATION: tl.constexpr  #
+   253	):
+   254	    """Kernel for computing the matmul C = A x B.
+   255	    A has shape (M, K), B has shape (K, N) and C has shape (M, N)
+   256	    """
+   257	    # -----------------------------------------------------------
+   258	    # Map program ids `pid` to the block of C it should compute.
+   259	    # This is done in a grouped ordering to promote L2 data reuse.
+   260	    # See above `L2 Cache Optimizations` section for details.
+   261	    pid = tl.program_id(axis=0)
+   262	    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+   263	    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+   264	    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+   265	    group_id = pid // num_pid_in_group
+   266	    first_pid_m = group_id * GROUP_SIZE_M
+   267	    group_size_m = min(num_pid_m - first_pid_m, GROUP_SIZE_M)
+   268	    pid_m = first_pid_m + ((pid % num_pid_in_group) % group_size_m)
+   269	    pid_n = (pid % num_pid_in_group) // group_size_m
+   270	
+   271	    # -----------------------------------------------------------
+   272	    # Add some integer bound assumptions.
+   273	    # This helps to guide integer analysis in the backend to optimize
+   274	    # load/store offset address calculation
+   275	    tl.assume(pid_m >= 0)
+   276	    tl.assume(pid_n >= 0)
+   277	    tl.assume(stride_am > 0)
+   278	    tl.assume(stride_ak > 0)
+   279	    tl.assume(stride_bn > 0)
+   280	    tl.assume(stride_bk > 0)
+   281	    tl.assume(stride_cm > 0)
+   282	    tl.assume(stride_cn > 0)
+   283	
+   284	    # ----------------------------------------------------------
+   285	    # Create pointers for the first blocks of A and B.
+   286	    # We will advance this pointer as we move in the K direction
+   287	    # and accumulate
+   288	    # `a_ptrs` is a block of [BLOCK_SIZE_M, BLOCK_SIZE_K] pointers
+   289	    # `b_ptrs` is a block of [BLOCK_SIZE_K, BLOCK_SIZE_N] pointers
+   290	    # See above `Pointer Arithmetic` section for details
+   291	    offs_am = (pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)) % M
+   292	    offs_bn = (pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)) % N
+   293	    offs_k = tl.arange(0, BLOCK_SIZE_K)
+   294	    a_ptrs = a_ptr + (offs_am[:, None] * stride_am + offs_k[None, :] * stride_ak)
+   295	    b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
+   296	
+   297	    # -----------------------------------------------------------
+   298	    # Iterate to compute a block of the C matrix.
+   299	    # We accumulate into a `[BLOCK_SIZE_M, BLOCK_SIZE_N]` block
+   300	    # of fp32 values for higher accuracy.
+   301	    # `accumulator` will be converted back to fp16 after the loop.
+   302	    accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+   303	    for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
+   304	        # Load the next block of A and B, generate a mask by checking the K dimension.
+   305	        # If it is out of bounds, set it to 0.
+   306	        a = tl.load(a_ptrs, mask=offs_k[None, :] < K - k * BLOCK_SIZE_K, other=0.0)
+   307	        b = tl.load(b_ptrs, mask=offs_k[:, None] < K - k * BLOCK_SIZE_K, other=0.0)
+   308	        # We accumulate along the K dimension.
+   309	        accumulator = tl.dot(a, b, accumulator)
+   310	        # Advance the ptrs to the next K block.
+   311	        a_ptrs += BLOCK_SIZE_K * stride_ak
+   312	        b_ptrs += BLOCK_SIZE_K * stride_bk
+   313	    # You can fuse arbitrary activation functions here
+   314	    # while the accumulator is still in FP32!
+   315	    if ACTIVATION == "leaky_relu":
+   316	        accumulator = leaky_relu(accumulator)
+   317	    c = accumulator.to(tl.float16)
+   318	
+   319	    # -----------------------------------------------------------
+   320	    # Write back the block of the output matrix C with masks.
+   321	    offs_cm = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
+   322	    offs_cn = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
+   323	    c_ptrs = c_ptr + stride_cm * offs_cm[:, None] + stride_cn * offs_cn[None, :]
+   324	    c_mask = (offs_cm[:, None] < M) & (offs_cn[None, :] < N)
+   325	    tl.store(c_ptrs, c, mask=c_mask)
+   326	
+   327	
+   328	# We can fuse `leaky_relu` by providing it as an `ACTIVATION` meta-parameter in `matmul_kernel`.
+   329	@triton.jit
+   330	def leaky_relu(x):
+   331	    return tl.where(x >= 0, x, 0.01 * x)
+   332	
+   333	
+   334	# %%
+   335	# We can now create a convenience wrapper function that only takes two input tensors,
+   336	# and (1) checks any shape constraint; (2) allocates the output; (3) launches the above kernel.
+   337	
+   338	
+   339	def matmul(a, b, activation=""):
+   340	    # Check constraints.
+   341	    assert a.shape[1] == b.shape[0], "Incompatible dimensions"
+   342	    assert a.is_contiguous(), "Matrix A must be contiguous"
+   343	    M, K = a.shape
+   344	    K, N = b.shape
+   345	    # Allocates output.
+   346	    c = torch.empty((M, N), device=a.device, dtype=torch.float16)
+   347	    # 1D launch kernel where each block gets its own program.
+   348	    grid = lambda META: (triton.cdiv(M, META['BLOCK_SIZE_M']) * triton.cdiv(N, META['BLOCK_SIZE_N']), )
+   349	    matmul_kernel[grid](
+   350	        a, b, c,  #
+   351	        M, N, K,  #
+   352	        a.stride(0), a.stride(1),  #
+   353	        b.stride(0), b.stride(1),  #
+   354	        c.stride(0), c.stride(1),  #
+   355	        ACTIVATION=activation  #
+--- python/tutorials/09-persistent-matmul.py lines 610-650 ---
+   610	    NUM_SMS: tl.constexpr,  #
+   611	    WARP_SPECIALIZE: tl.constexpr,  #
+   612	    FLATTEN: tl.constexpr,
+   613	):
+   614	    # Matmul using TMA and device-side descriptor creation
+   615	    dtype = c_ptr.dtype.element_ty
+   616	    start_pid = tl.program_id(axis=0)
+   617	    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+   618	    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+   619	    k_tiles = tl.cdiv(K, BLOCK_SIZE_K)
+   620	    num_tiles = num_pid_m * num_pid_n
+   621	
+   622	    a_desc = tl.make_tensor_descriptor(
+   623	        a_ptr,
+   624	        shape=[M, K],
+   625	        strides=[K, 1],
+   626	        block_shape=[BLOCK_SIZE_M, BLOCK_SIZE_K],
+   627	    )
+   628	    b_desc = tl.make_tensor_descriptor(
+   629	        b_ptr,
+   630	        shape=[N, K],
+   631	        strides=[K, 1],
+   632	        block_shape=[BLOCK_SIZE_N, BLOCK_SIZE_K],
+   633	    )
+   634	    c_desc = tl.make_tensor_descriptor(
+   635	        c_ptr,
+   636	        shape=[M, N],
+   637	        strides=[N, 1],
+   638	        block_shape=[BLOCK_SIZE_M, BLOCK_SIZE_N if not EPILOGUE_SUBTILE else BLOCK_SIZE_N // 2],
+   639	    )
+   640	
+   641	    # tile_id_c is used in the epilogue to break the dependency between
+   642	    # the prologue and the epilogue
+   643	    tile_id_c = start_pid - NUM_SMS
+   644	    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+   645	
+   646	    for tile_id in tl.range(start_pid, num_tiles, NUM_SMS, flatten=FLATTEN, warp_specialize=WARP_SPECIALIZE):
+   647	        pid_m, pid_n = _compute_pid(tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+   648	        offs_am = pid_m * BLOCK_SIZE_M
+   649	        offs_bn = pid_n * BLOCK_SIZE_N
+   650	
+--- python/triton/language/core.py lines 2532-2585 ---
+  2532	def make_block_ptr(base: tensor, shape, strides, offsets, block_shape, order, _semantic=None):
+  2533	    """
+  2534	    Block pointers have been removed. Use a tensor descriptor instead.
+  2535	    """
+  2536	    raise NotImplementedError("Block pointers have been removed in favor of the tensor descriptor API")
+  2537	
+  2538	
+  2539	@must_use_result(
+  2540	    "Note that tl.advance does not have any side effects. To move the block pointer, you need to assign the result of tl.advance to a variable."
+  2541	)
+  2542	@_tensor_member_fn
+  2543	@builtin
+  2544	def advance(base, offsets, _semantic=None):
+  2545	    """
+  2546	    Advance a block pointer
+  2547	
+  2548	    :param base: the block pointer to advance
+  2549	    :param offsets: the offsets to advance, a tuple by dimension
+  2550	    """
+  2551	    raise NotImplementedError("Block pointers have been removed in favor of the tensor descriptor API")
+  2552	
+  2553	
+  2554	@builtin
+  2555	def make_tensor_descriptor(
+  2556	    base: tensor,
+  2557	    shape: List[tensor],
+  2558	    strides: List[tensor],
+  2559	    block_shape: List[constexpr],
+  2560	    padding_option="zero",
+  2561	    fp6_format=None,
+  2562	    _semantic=None,
+  2563	) -> tensor_descriptor:
+  2564	    """Make a tensor descriptor object
+  2565	
+  2566	    :param base: the base pointer of the tensor, must be 16-byte aligned
+  2567	    :param shape: A list of non-negative integers representing the tensor shape
+  2568	    :param strides: A list of tensor strides. Leading dimensions must be multiples
+  2569	        of 16-byte strides and the last dimension must be contiguous.
+  2570	    :param block_shape: The shape of block to be loaded/stored from global memory
+  2571	    :param fp6_format: For packed FP6 TMA stores, use "e2m3" or "e3m2" with a uint8 base.
+  2572	        Shape and offsets count logical values. Outer strides count bytes. Each source uint8 holds one FP6 code.
+  2573	
+  2574	    Notes
+  2575	    *****
+  2576	    On NVIDIA GPUs with TMA support, this will result in a TMA descriptor object
+  2577	    and loads and stores from the descriptor will be backed by the TMA hardware.
+  2578	
+  2579	    Currently only 2-5 dimensional tensors are supported.
+  2580	
+  2581	    Example
+  2582	    *******
+  2583	    .. code-block:: python
+  2584	
+  2585	        @triton.jit

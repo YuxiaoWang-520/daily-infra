@@ -1,0 +1,111 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/_inductor/runtime/triton_heuristics.py (L2597-L2703)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/_inductor/runtime/triton_heuristics.py#L2597-L2703
+
+ 2597:     def _should_coordesc_tune(self) -> bool:
+ 2598:         """Whether this autotuner is eligible for coordinate descent tuning."""
+ 2599:         if self.heuristic_type in (
+ 2600:             HeuristicType.TEMPLATE,
+ 2601:             HeuristicType.USER_AUTOTUNE,
+ 2602:             HeuristicType.FIXED,
+ 2603:         ):
+ 2604:             return False
+ 2605:         # Deterministic mode (and strict numerics) forbid tuning RBLOCK / num_warps for
+ 2606:         # reductions because those knobs shift numerics.
+ 2607:         if (
+ 2608:             self.deterministic_mode or "strict_reduction_rblock" in self.inductor_meta
+ 2609:         ) and self.heuristic_type in (
+ 2610:             HeuristicType.REDUCTION,
+ 2611:             HeuristicType.PERSISTENT_REDUCTION,
+ 2612:             HeuristicType.SPLIT_SCAN,
+ 2613:         ):
+ 2614:             return False
+ 2615:         return True
+ 2616: 
+ 2617:     def coordinate_descent_tuning(self, launcher, *args, **kwargs):
+ 2618:         """
+ 2619:         Coordinate descent tuning can be run with or without max-autotune.
+ 2620: 
+ 2621:         The only difference between these two is the starting config for coordinate_descent tuning.
+ 2622:         E.g., assuming regular autotune only get one config C1; while max-autotune get 4 configs C1, C2, C3, C4
+ 2623:         and max-autotune figure out C3 is the best.
+ 2624: 
+ 2625:         Then if coordinate descent tuning is run with max-autotune disabled, it will start from C1;
+ 2626:         while if coordinate descent tuning is run with max-autotune enabled, it will start from C3.
+ 2627:         """
+ 2628:         if not self._should_coordesc_tune:
+ 2629:             return launcher
+ 2630: 
+ 2631:         with dynamo_timed(
+ 2632:             "CachingAutotuner.coordinate_descent_tuning",
+ 2633:             # These generate too many pt2_compile_event logs:
+ 2634:             log_pt2_compile_event=False,
+ 2635:             metadata={"kernel_name": self.inductor_meta.get("kernel_name")},
+ 2636:             dynamo_compile_column_us="runtime_triton_autotune_time_us",
+ 2637:             compile_id=self.compile_id,
+ 2638:             is_backward=self.is_backward,
+ 2639:             log_waitcounter=True,
+ 2640:             waitcounter_name_override="triton_autotuner",
+ 2641:         ):
+ 2642:             return self._coordinate_descent_tuning(launcher, *args, **kwargs)
+ 2643: 
+ 2644:     def _coordinate_descent_tuning(self, launcher, *args, **kwargs):
+ 2645:         config2launcher = {launcher.config: launcher}
+ 2646: 
+ 2647:         self._ensure_kernel_loaded()
+ 2648: 
+ 2649:         def benchmark_one_config(config):
+ 2650:             with self.lock:
+ 2651:                 launcher = self._precompile_config(config).make_launcher()
+ 2652:             config2launcher[config] = launcher
+ 2653: 
+ 2654:             out = self.bench(launcher, *args, **kwargs)
+ 2655:             counters["inductor"]["coordesc_tuning_bench"] += 1
+ 2656:             log.debug(
+ 2657:                 "COORDESC: %s: %f, nreg %d, nspill %d, #shared-mem %d",
+ 2658:                 launcher.config,
+ 2659:                 out,
+ 2660:                 launcher.n_regs,
+ 2661:                 launcher.n_spills,
+ 2662:                 launcher.shared,
+ 2663:             )
+ 2664:             return out
+ 2665: 
+ 2666:         if (
+ 2667:             self.heuristic_type == HeuristicType.PERSISTENT_REDUCTION
+ 2668:             and "R0_BLOCK" in launcher.config.kwargs
+ 2669:         ):
+ 2670:             raise AssertionError(
+ 2671:                 "Coordinate descent tuner relies on the assumption that persistent reduction's triton config does not have R0_BLOCK"
+ 2672:             )
+ 2673:         start_time = time.time_ns()
+ 2674:         best_config = self.coordesc_tuner.autotune(
+ 2675:             benchmark_one_config, launcher.config, None
+ 2676:         )
+ 2677:         coordesc_time_taken_ns = time.time_ns() - start_time
+ 2678:         best_config.found_by_coordesc = True
+ 2679: 
+ 2680:         if self.save_cache_hook:
+ 2681:             self.save_cache_hook(
+ 2682:                 best_config,
+ 2683:                 self.autotune_time_taken_ns + coordesc_time_taken_ns,
+ 2684:                 found_by_coordesc=True,
+ 2685:             )
+ 2686: 
+ 2687:         if best_config not in config2launcher:
+ 2688:             # On a Coordesc cache hit, we might not have loaded the launcher
+ 2689:             # This can happen because PyCodeCache saves CachingAutotuners in memory,
+ 2690:             # even for separate compile IDs (which can have different inputs without changing output code)
+ 2691:             config2launcher[best_config] = self._precompile_config(
+ 2692:                 best_config
+ 2693:             ).make_launcher()
+ 2694: 
+ 2695:         winner = config2launcher[best_config]
+ 2696:         TritonBundler.put_winner(winner.cache_hash)
+ 2697: 
+ 2698:         fn_hash = generate_lookup_hash_from_source_code(
+ 2699:             str(self.size_hints), self.fn.src
+ 2700:         )
+ 2701:         log.debug("Function hash %s has best config %s", fn_hash, best_config)
+ 2702:         return winner
+ 2703: 

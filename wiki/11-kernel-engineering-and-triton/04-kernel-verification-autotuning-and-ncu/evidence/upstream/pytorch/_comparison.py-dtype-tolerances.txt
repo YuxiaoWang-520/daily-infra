@@ -1,0 +1,85 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/testing/_comparison.py (L93-L173)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/testing/_comparison.py#L93-L173
+
+   93: # Some analysis of tolerance by logging tests from test_torch.py can be found in
+   94: # https://github.com/pytorch/pytorch/pull/32538.
+   95: # {dtype: (rtol, atol)}
+   96: _DTYPE_PRECISIONS = {
+   97:     torch.float16: (0.001, 1e-5),
+   98:     torch.bfloat16: (0.016, 1e-5),
+   99:     torch.float32: (1.3e-6, 1e-5),
+  100:     torch.float64: (1e-7, 1e-7),
+  101:     torch.complex32: (0.001, 1e-5),
+  102:     torch.complex64: (1.3e-6, 1e-5),
+  103:     torch.complex128: (1e-7, 1e-7),
+  104: }
+  105: # The default tolerances of torch.float32 are used for quantized dtypes, because quantized tensors are compared in
+  106: # their dequantized and floating point representation. For more details see `TensorLikePair._compare_quantized_values`
+  107: _DTYPE_PRECISIONS.update(
+  108:     dict.fromkeys(
+  109:         (torch.quint8, torch.quint2x4, torch.quint4x2, torch.qint8, torch.qint32),
+  110:         _DTYPE_PRECISIONS[torch.float32],
+  111:     )
+  112: )
+  113: 
+  114: 
+  115: def default_tolerances(
+  116:     *inputs: torch.Tensor | torch.dtype,
+  117:     dtype_precisions: dict[torch.dtype, tuple[float, float]] | None = None,
+  118: ) -> tuple[float, float]:
+  119:     """Returns the default absolute and relative testing tolerances for a set of inputs based on the dtype.
+  120: 
+  121:     See :func:`assert_close` for a table of the default tolerance for each dtype.
+  122: 
+  123:     Returns:
+  124:         (Tuple[float, float]): Loosest tolerances of all input dtypes.
+  125:     """
+  126:     dtypes = []
+  127:     for input in inputs:
+  128:         if isinstance(input, torch.Tensor):
+  129:             dtypes.append(input.dtype)
+  130:         elif isinstance(input, torch.dtype):
+  131:             dtypes.append(input)
+  132:         else:
+  133:             raise TypeError(
+  134:                 f"Expected a torch.Tensor or a torch.dtype, but got {type(input)} instead."
+  135:             )
+  136:     dtype_precisions = dtype_precisions or _DTYPE_PRECISIONS
+  137:     rtols, atols = zip(
+  138:         *[dtype_precisions.get(dtype, (0.0, 0.0)) for dtype in dtypes], strict=True
+  139:     )
+  140:     return max(rtols), max(atols)
+  141: 
+  142: 
+  143: def get_tolerances(
+  144:     *inputs: torch.Tensor | torch.dtype,
+  145:     rtol: float | None,
+  146:     atol: float | None,
+  147:     id: tuple[Any, ...] = (),
+  148: ) -> tuple[float, float]:
+  149:     """Gets absolute and relative tolerances to be used for numeric comparisons.
+  150: 
+  151:     If both ``rtol`` and ``atol`` are specified, this is a no-op. If both are not specified, the return value of
+  152:     :func:`default_tolerances` is used.
+  153: 
+  154:     Raises:
+  155:         ErrorMeta: With :class:`ValueError`, if only ``rtol`` or ``atol`` is specified.
+  156: 
+  157:     Returns:
+  158:         (Tuple[float, float]): Valid absolute and relative tolerances.
+  159:     """
+  160:     if (rtol is None) ^ (atol is None):
+  161:         # We require both tolerances to be omitted or specified, because specifying only one might lead to surprising
+  162:         # results. Imagine setting atol=0.0 and the tensors still match because rtol>0.0.
+  163:         raise ErrorMeta(
+  164:             ValueError,
+  165:             f"Both 'rtol' and 'atol' must be either specified or omitted, "
+  166:             f"but got no {'rtol' if rtol is None else 'atol'}.",
+  167:             id=id,
+  168:         )
+  169:     elif rtol is not None and atol is not None:
+  170:         return rtol, atol
+  171:     else:
+  172:         return default_tolerances(*inputs)
+  173: 

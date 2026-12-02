@@ -1,0 +1,34 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/gluon/05-wgmma.py#L435-L464
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 435-464
+
+   435	def find_configs(occupancy, dtype, num_buffers=1):
+   436	    dtype_bytes = torch.tensor([], dtype=dtype).element_size()
+   437	
+   438	    # Assume ~1 KB of smem used by mbarriers, compiler-generated code, etc.
+   439	    smem = 228 * 1024 // occupancy - 1024
+   440	
+   441	    configs = []
+   442	    BLOCK_MNK = [32, 64, 128, 256]
+   443	    for BLOCK_M, BLOCK_N, BLOCK_K, num_warps in itertools.product(BLOCK_MNK, BLOCK_MNK, BLOCK_MNK, [4, 8]):
+   444	        # Assume ~16 regs per thread of baseline usage.
+   445	        regs = 64 * 1024 // occupancy - 16 * num_warps * 32
+   446	
+   447	        a_smem = BLOCK_M * BLOCK_K * dtype_bytes
+   448	        b_smem = BLOCK_N * BLOCK_K * dtype_bytes
+   449	        acc_smem = BLOCK_M * BLOCK_N * dtype_bytes
+   450	        # SMEM for A and B does not coexist with C.
+   451	        if max((a_smem + b_smem) * num_buffers, acc_smem) > smem:
+   452	            continue
+   453	
+   454	        # The accumulator is the only in-memory tensor in f32.
+   455	        acc_regs = BLOCK_M * BLOCK_N
+   456	        # Max regs per thread is 256. Being near this can also cause spills.
+   457	        if acc_regs // num_warps // 32 >= 256:
+   458	            continue
+   459	        if acc_regs > regs:
+   460	            continue
+   461	
+   462	        instr_shape_n = get_instr_shape_n(BLOCK_M, BLOCK_N, num_warps)
+   463	        configs.append((BLOCK_M, BLOCK_N, BLOCK_K, num_warps, instr_shape_n, occupancy))
+   464	

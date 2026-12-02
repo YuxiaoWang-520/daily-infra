@@ -1,0 +1,83 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/gluon/08-warp-specialization.py#L404-L482
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 404-482
+
+   404	@gluon.aggregate
+   405	class Counter:
+   406	    index: gl.tensor
+   407	    phase: gl.tensor
+   408	    num_barriers: gl.constexpr
+   409	
+   410	    @gluon.jit
+   411	    def create(phase, num_barriers: gl.constexpr):
+   412	        return Counter(gl.to_tensor(0), gl.to_tensor(phase), num_barriers)
+   413	
+   414	    @gluon.must_use_result
+   415	    @gluon.jit
+   416	    def next(self, pred=True):
+   417	        incr = self.index + gl.where(pred, 1, 0)
+   418	        rollover = incr == self.num_barriers
+   419	        index = gl.where(rollover, 0, incr)
+   420	        phase = gl.where(rollover, self.phase ^ 1, self.phase)
+   421	        return Counter(index, phase, self.num_barriers)
+   422	
+   423	
+   424	@gluon.jit
+   425	def matmul_load_partition(p, SchedulerImpl: gl.constexpr):
+   426	    BLOCK_M: gl.constexpr = p.a_desc.block_type.shape[0]
+   427	    BLOCK_N: gl.constexpr = p.b_desc.block_type.shape[1]
+   428	    BLOCK_K: gl.constexpr = p.a_desc.block_type.shape[1]
+   429	    K = p.a_desc.shape[1]
+   430	
+   431	    empty_bars = p.load_empty_bars
+   432	    ready_bars = p.load_ready_bars
+   433	    state = Counter.create(1, empty_bars.shape[0])
+   434	
+   435	    # Just loop over all tiles and issue loads.
+   436	    scheduler = SchedulerImpl.initialize(p.c_desc.shape[0], p.c_desc.shape[1], BLOCK_M, BLOCK_N)
+   437	    for idx in range(scheduler.get_num_tiles()):
+   438	        pid_m, pid_n = scheduler.get_tile(idx)
+   439	        off_m = pid_m * BLOCK_M
+   440	        off_n = pid_n * BLOCK_N
+   441	        for k in range(0, K, BLOCK_K):
+   442	            # Acquire buffers, issue loads, and complete them asynchronously.
+   443	            bar = ready_bars.index(state.index)
+   444	            mbarrier.wait(empty_bars.index(state.index), state.phase)
+   445	            mbarrier.expect(bar, p.a_desc.block_type.nbytes + p.b_desc.block_type.nbytes)
+   446	            tma.async_load(p.a_desc, [off_m, k], bar, p.a_bufs.index(state.index))
+   447	            tma.async_load(p.b_desc, [k, off_n], bar, p.b_bufs.index(state.index))
+   448	            state = state.next()
+   449	
+   450	
+   451	@gluon.jit
+   452	def matmul_mma_partition(p, SchedulerImpl: gl.constexpr):
+   453	    BLOCK_M: gl.constexpr = p.a_desc.block_type.shape[0]
+   454	    BLOCK_N: gl.constexpr = p.b_desc.block_type.shape[1]
+   455	    BLOCK_K: gl.constexpr = p.a_desc.block_type.shape[1]
+   456	    K = p.a_desc.shape[1]
+   457	
+   458	    load_empty_bars = p.load_empty_bars
+   459	    load_ready_bars = p.load_ready_bars
+   460	    load_state = Counter.create(0, load_empty_bars.shape[0])
+   461	
+   462	    acc_empty_bars = p.acc_empty_bars
+   463	    acc_ready_bars = p.acc_ready_bars
+   464	    acc_state = Counter.create(1, p.acc_empty_bars.shape[0])
+   465	
+   466	    scheduler = SchedulerImpl.initialize(p.c_desc.shape[0], p.c_desc.shape[1], BLOCK_M, BLOCK_N)
+   467	    for _ in range(scheduler.get_num_tiles()):
+   468	        # Acquire the accumulator for the entire inner loop.
+   469	        mbarrier.wait(acc_empty_bars.index(acc_state.index), acc_state.phase)
+   470	        acc_buf = p.acc_bufs.index(acc_state.index)
+   471	        use_acc = False
+   472	        for k in range(0, K, BLOCK_K):
+   473	            # Acquire operands, issue MMA, and complete asynchronously.
+   474	            mbarrier.wait(load_ready_bars.index(load_state.index), load_state.phase)
+   475	            tcgen05_mma(p.a_bufs.index(load_state.index), p.b_bufs.index(load_state.index), acc_buf, use_acc=use_acc)
+   476	            tcgen05_commit(load_empty_bars.index(load_state.index))
+   477	            load_state = load_state.next()
+   478	            use_acc = True
+   479	        # Complete the accumulator asynchronously.
+   480	        tcgen05_commit(acc_ready_bars.index(acc_state.index))
+   481	        acc_state = acc_state.next()
+   482	

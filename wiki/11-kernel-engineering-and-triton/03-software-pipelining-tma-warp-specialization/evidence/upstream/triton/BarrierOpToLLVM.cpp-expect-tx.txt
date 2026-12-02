@@ -1,0 +1,17 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/third_party/nvidia/lib/TritonNVIDIAGPUToLLVM/BarrierOpToLLVM.cpp#L293-L305
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 293-305
+
+   293	    ::mlir::triton::PTXBuilder expectPtxBuilder;
+   294	    const std::string expectPtx =
+   295	        "@$0 mbarrier.arrive.expect_tx." +
+   296	        std::string(isCrossClusterBarrier ? "shared::cluster" : "shared::cta") +
+   297	        std::string(multicastMask ? ".multicast::cluster::32b" : "") +
+   298	        ".b64 _, [$1], " + std::to_string(size) +
+   299	        std::string(multicastMask ? ", $2" : "") + ";";
+   300	    auto &expectOp = *expectPtxBuilder.create(expectPtx);
+   301	    SmallVector<PTXBuilder::Operand *, 3> operands = {
+   302	        expectPtxBuilder.newOperand(pred, "b"),
+   303	        expectPtxBuilder.newOperand(barrierPtr, "r")};
+   304	    if (multicastMask)
+   305	      operands.push_back(expectPtxBuilder.newOperand(multicastMask, "r"));

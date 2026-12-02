@@ -7,6 +7,10 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | `11.04` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [自定义 Kernel 怎样做数值等价验收、Autotune 调参，以及看懂 Nsight Compute（Roofline／SOL／Warp Stall）精准定位瓶颈？](11-kernel-engineering-and-triton/04-kernel-verification-autotuning-and-ncu/README.md) |
+| 2026-12-02 | `11.03` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [软件流水线、多级双缓冲（num_stages）、TMA 异步拷贝与 Warp 分工（Warp Specialization）怎样隐藏访存延迟？](11-kernel-engineering-and-triton/03-software-pipelining-tma-warp-specialization/README.md) |
+| 2026-12-02 | `11.02` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [非 GEMM 访存密集算子（RMSNorm、RoPE、Fused Linear CrossEntropy）怎样用 Triton 融合消除中间 HBM 读写与巨型 Logits 显存墙？](11-kernel-engineering-and-triton/02-fused-rmsnorm-rope-crossentropy-kernels/README.md) |
+| 2026-12-02 | `11.01` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [Triton Block 级编程模型、内存指针算术与编译器 IR（TTIR → TTGIR → PTX）如何把 Python 变成 GPU Kernel？](11-kernel-engineering-and-triton/01-triton-block-programming-and-memory-pointers/README.md) |
 | 2026-12-02 | `10.04` | — | [第 10 章](10-post-training-and-rl-infra/README.md) | [为什么在线 RL 经常大部分时间卡在少数长尾样本生成，异步流水线与 off-policy 策略陈旧度如何权衡？](10-post-training-and-rl-infra/04-long-tail-rollout-async-rl-pipeline/README.md) |
 | 2026-12-02 | `10.03` | — | [第 10 章](10-post-training-and-rl-infra/README.md) | [每次参数更新后，训练引擎分片权重怎样高效同步给不同并行度的 Rollout 推理引擎？](10-post-training-and-rl-infra/03-weight-sync-resharding-training-to-rollout/README.md) |
 | 2026-12-02 | `10.02` | — | [第 10 章](10-post-training-and-rl-infra/README.md) | [RL 训练里 Rollout 推理引擎与训练引擎该共置（Colocate）还是分离，显存卸载与切换成本怎么算？](10-post-training-and-rl-infra/02-colocated-vs-disaggregated-offloading/README.md) |

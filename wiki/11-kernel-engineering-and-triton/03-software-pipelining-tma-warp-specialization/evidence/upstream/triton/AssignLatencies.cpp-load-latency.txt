@@ -1,0 +1,32 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/AssignLatencies.cpp#L106-L133
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 106-133
+
+   106	class AssignLoadLatencies {
+   107	public:
+   108	  AssignLoadLatencies(scf::ForOp forOp, int numStages,
+   109	                      DenseMap<Operation *, int> &opLatency)
+   110	      : forOp(forOp), numStages(numStages), opLatency(opLatency) {};
+   111	
+   112	  void run() {
+   113	    bool pipelineWithoutDot = forOp->hasAttr(mlir::triton::kNumStagesAttrName);
+   114	    ModuleOp moduleOp = forOp->getParentOfType<ModuleOp>();
+   115	    tt::ModuleAxisInfoAnalysis axisInfoAnalysis(moduleOp);
+   116	
+   117	    llvm::MapVector<Operation *, std::pair<int, Operation *>> loadOpToIndLevel =
+   118	        loadOpsToIndirectionLevel(forOp, pipelineWithoutDot, axisInfoAnalysis,
+   119	                                  numStages);
+   120	    if (loadOpToIndLevel.empty())
+   121	      return;
+   122	
+   123	    // Calculate the stage distance between applicable loads.
+   124	    int maxIndirectionLevel = 0;
+   125	    for (auto &[loadOp, info] : loadOpToIndLevel)
+   126	      maxIndirectionLevel = std::max(maxIndirectionLevel, info.first);
+   127	    unsigned loadLatency = (numStages - 1) / (maxIndirectionLevel + 1);
+   128	
+   129	    for (auto [loadOp, dist] : loadOpToIndLevel) {
+   130	      opLatency[loadOp] = loadLatency;
+   131	    }
+   132	  }
+   133	

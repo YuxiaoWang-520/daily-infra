@@ -1,0 +1,331 @@
+# Source: volcengine/verl @ 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# File: verl/utils/kernel/linear_cross_entropy/triton/lce_cuda.py (lines 790-818, 840-885, 978-1051, 1668-1843)
+--- lines 790-818 ---
+   790	@triton.jit
+   791	def _selected_logprob_grad(
+   792	    probs,
+   793	    labels,
+   794	    d_logprobs,
+   795	    labels_ptr,
+   796	    stride_labels,
+   797	    d_logprobs_ptr,
+   798	    stride_d_logprobs,
+   799	    offs_am,
+   800	    global_ids,
+   801	    num_tokens,
+   802	    TOPK: tl.constexpr,
+   803	    BLOCK_SIZE_M: tl.constexpr,
+   804	):
+   805	    mask = global_ids[None, :] == labels[:, None]
+   806	    d_logits = d_logprobs[:, None] * (probs - mask)
+   807	    if TOPK > 1:
+   808	        # Each repeated ID has its own upstream gradient.
+   809	        total_extra = tl.full((BLOCK_SIZE_M,), 0, tl.float32)
+   810	        for q in range(1, TOPK):
+   811	            label = tl.load(labels_ptr + offs_am * stride_labels + q, mask=offs_am < num_tokens, other=-1)
+   812	            grad = tl.load(d_logprobs_ptr + offs_am * stride_d_logprobs + q, mask=offs_am < num_tokens, other=0.0)
+   813	            total_extra += grad
+   814	            match = global_ids[None, :] == label[:, None]
+   815	            d_logits += tl.where(match, grad[:, None], 0.0)
+   816	        d_logits -= probs * total_extra[:, None]
+   817	    return d_logits
+   818	
+--- lines 840-885 ---
+   840	)
+   841	@triton.jit
+   842	def efficient_entropy_backward_kernel_general_mainloop_MN(
+   843	    num_tokens: int,
+   844	    hidden_size: int,
+   845	    vocab_size: int,
+   846	    rank: int,
+   847	    hidden_ptr,
+   848	    stride_hidden_m: tl.int64,
+   849	    stride_hidden_k,
+   850	    weight_ptr,
+   851	    stride_weight_n: tl.int64,
+   852	    stride_weight_k,
+   853	    labels_ptr,
+   854	    stride_labels,
+   855	    maximum_ptr,
+   856	    stride_maximum,
+   857	    accu_ptr,
+   858	    stride_accu,
+   859	    d_entropy_ptr,
+   860	    stride_d_entropy,
+   861	    d_logprobs_ptr,
+   862	    stride_d_logprobs,
+   863	    reduction: int,
+   864	    entropy_b_ptr,
+   865	    stride_entropy_b,
+   866	    d_hidden_ptr,
+   867	    stride_d_hidden_m: tl.int64,
+   868	    stride_d_hidden_k,
+   869	    d_weight_ptr,
+   870	    stride_d_weight_n: tl.int64,
+   871	    stride_d_weight_k,
+   872	    rcp_temperature: tl.float32,
+   873	    BLOCK_SIZE_M: tl.constexpr,
+   874	    BLOCK_SIZE_N: tl.constexpr,
+   875	    BLOCK_SIZE_K: tl.constexpr,
+   876	    GROUP_SIZE_M: tl.constexpr,
+   877	    USE_TMA: tl.constexpr,
+   878	    TOPK: tl.constexpr = 1,
+   879	):
+   880	    """
+   881	    backward mainloop, where d_logits & d_hidden & d_weight are fused
+   882	    """
+   883	    # block swizzling
+   884	    # pid = tl.program_id(axis=0)
+   885	    # num_pid_m = tl.cdiv(num_tokens, BLOCK_SIZE_M)
+--- lines 978-1051 ---
+   978	
+   979	    # scale logits by temperature
+   980	    logits *= rcp_temperature
+   981	
+   982	    exp_logits = tl.exp(logits - maximum[:, None])
+   983	
+   984	    d_logits = _selected_logprob_grad(
+   985	        exp_logits * accu_rcp[:, None],
+   986	        labels,
+   987	        d_logprobs,
+   988	        labels_ptr,
+   989	        stride_labels,
+   990	        d_logprobs_ptr,
+   991	        stride_d_logprobs,
+   992	        offs_am,
+   993	        offs_bn + rank * vocab_size,
+   994	        num_tokens,
+   995	        TOPK,
+   996	        BLOCK_SIZE_M,
+   997	    )
+   998	    d_logits += d_entropy[:, None] * (-exp_logits * accu_rcp[:, None]) * (logits - entropy_b[:, None])
+   999	
+  1000	    # scale d_logits by temperature
+  1001	    d_logits *= rcp_temperature
+  1002	
+  1003	    # loop for d_weight & d_hidden
+  1004	    for k in range(0, tl.cdiv(hidden_size, BLOCK_SIZE_K)):
+  1005	        start_offs_k = k * BLOCK_SIZE_K
+  1006	        if USE_TMA:
+  1007	            _hidden = hidden_desc.load([start_offs_am, start_offs_k])
+  1008	        else:
+  1009	            _hidden = tl.load(
+  1010	                hidden_ptrs,
+  1011	                mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K) & (offs_am[:, None] < num_tokens),
+  1012	                other=0.0,
+  1013	            )
+  1014	            # _d_weight = tl.dot(tl.trans(_hidden).to(tl.float32), d_logits)
+  1015	            # tl.atomic_add(d_weight_ptrs,
+  1016	            #               _d_weight,
+  1017	            #               mask=(offs_k[:, None] < hidden_size - k * BLOCK_SIZE_K) & (offs_bn[None, :] < vocab_size))
+  1018	        _d_weight = tl.dot(d_logits.trans(), _hidden.to(tl.float32))
+  1019	        tl.atomic_add(
+  1020	            d_weight_ptrs,
+  1021	            _d_weight,
+  1022	            mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K) & (offs_bn[:, None] < vocab_size),
+  1023	        )
+  1024	
+  1025	        if USE_TMA:
+  1026	            _weight = weight_desc.load([start_offs_bn, start_offs_k])
+  1027	        else:
+  1028	            # _weight = tl.load(
+  1029	            #     weight_ptrs,
+  1030	            #     mask=(offs_k[:, None] < hidden_size - k * BLOCK_SIZE_K) & (offs_bn[None, :] < vocab_size),
+  1031	            #     other=0.0
+  1032	            # )
+  1033	            # _d_hidden = tl.dot(d_logits, tl.trans(_weight).to(tl.float32))
+  1034	            _weight = tl.load(
+  1035	                weight_ptrs,
+  1036	                mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K) & (offs_bn[:, None] < vocab_size),
+  1037	                other=0.0,
+  1038	            )
+  1039	        _d_hidden = tl.dot(d_logits, _weight.to(tl.float32))
+  1040	        tl.atomic_add(
+  1041	            d_hidden_ptrs,
+  1042	            _d_hidden,
+  1043	            mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K) & (offs_am[:, None] < num_tokens),
+  1044	        )
+  1045	
+  1046	        if not USE_TMA:
+  1047	            hidden_ptrs += BLOCK_SIZE_K * stride_hidden_k
+  1048	            weight_ptrs += BLOCK_SIZE_K * stride_weight_k
+  1049	        d_hidden_ptrs += BLOCK_SIZE_K * stride_d_hidden_k
+  1050	        d_weight_ptrs += BLOCK_SIZE_K * stride_d_weight_k
+  1051	
+--- lines 1668-1843 ---
+  1668	    # Accumulate vocabulary-chunk contributions before rounding dHidden to the input dtype.
+  1669	    accumulate_chunks_fp32 = (
+  1670	        _config._backward == BackwardEnum._Split_Dlogits_N
+  1671	        and hidden.dtype in (torch.float16, torch.bfloat16)
+  1672	        and hidden.is_cuda
+  1673	    )
+  1674	    if _config._backward == BackwardEnum._Total_Fuse_MN or should_return_fp32_grad:
+  1675	        d_hidden = torch.zeros_like(hidden, dtype=torch.float32, device=hidden.device)
+  1676	        d_weight = torch.zeros_like(weight, dtype=torch.float32, device=weight.device)
+  1677	    else:
+  1678	        d_hidden = torch.zeros_like(hidden, dtype=torch.float32) if accumulate_chunks_fp32 else torch.empty_like(hidden)
+  1679	        d_weight = torch.empty_like(weight, dtype=hidden.dtype, device=weight.device)
+  1680	    assert d_hidden.is_contiguous() and d_weight.is_contiguous()
+  1681	
+  1682	    assert maximum.is_contiguous() and acc.is_contiguous()
+  1683	    assert maximum.device == hidden.device and acc.device == hidden.device
+  1684	    assert maximum.shape == (num_tokens,) == acc.shape
+  1685	    assert maximum.device.type != "cpu" and acc.device.type != "cpu"
+  1686	
+  1687	    vocab_per_split = 1024
+  1688	    assert vocab_per_split % 128 == 0
+  1689	    num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
+  1690	
+  1691	    assert entropy_b.is_contiguous() and entropy_b.device.type != "cpu"
+  1692	    assert entropy_b.shape == (num_tokens,)
+  1693	
+  1694	    if _config._backward == BackwardEnum._Total_Fuse_MN:
+  1695	        # --- Triton doesn't materialize d_logits at all. Split tiles at the perspective of d_logits.
+  1696	        def mainloop_grid(meta):
+  1697	            return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * triton.cdiv(vocab_size, meta["BLOCK_SIZE_N"]),)
+  1698	
+  1699	        efficient_entropy_backward_kernel_general_mainloop_MN[mainloop_grid](
+  1700	            num_tokens,
+  1701	            hidden_size,
+  1702	            vocab_size,
+  1703	            _rank,
+  1704	            hidden,
+  1705	            hidden.stride(0),
+  1706	            hidden.stride(1),
+  1707	            weight,
+  1708	            weight.stride(0),
+  1709	            weight.stride(1),
+  1710	            labels,
+  1711	            labels.stride(0),
+  1712	            maximum,
+  1713	            maximum.stride(0),
+  1714	            acc,
+  1715	            acc.stride(0),
+  1716	            dentropy,
+  1717	            dentropy.stride(0),
+  1718	            dlogprobs,
+  1719	            dlogprobs.stride(0) if REDUCTION == EntropyReductionEnum._None else 0,
+  1720	            REDUCTION,
+  1721	            entropy_b,
+  1722	            entropy_b.stride(0),
+  1723	            d_hidden,
+  1724	            d_hidden.stride(0),
+  1725	            d_hidden.stride(1),
+  1726	            d_weight,
+  1727	            d_weight.stride(0),
+  1728	            d_weight.stride(1),
+  1729	            1.0 / temperature,
+  1730	            USE_TMA=SUPPORT_CUDA_TMA and hidden.stride(1) == 1 and weight.stride(1) == 1,
+  1731	            TOPK=topk,
+  1732	        )
+  1733	
+  1734	    elif _config._backward == BackwardEnum._Total_Separate:
+  1735	        _d_logits = torch.empty((num_tokens, vocab_size), device=hidden.device, dtype=hidden.dtype).contiguous()
+  1736	        assert _d_logits.is_contiguous()
+  1737	
+  1738	        if _config._use_triton:
+  1739	
+  1740	            def d_logits_grid(meta):
+  1741	                return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * triton.cdiv(vocab_size, meta["BLOCK_SIZE_N"]),)
+  1742	
+  1743	            efficient_entropy_backward_kernel_general_d_logits[d_logits_grid](
+  1744	                num_tokens,
+  1745	                hidden_size,
+  1746	                vocab_size,
+  1747	                _rank,
+  1748	                hidden,
+  1749	                hidden.stride(0),
+  1750	                hidden.stride(1),
+  1751	                weight,
+  1752	                weight.stride(0),
+  1753	                weight.stride(1),
+  1754	                labels,
+  1755	                labels.stride(0),
+  1756	                maximum,
+  1757	                maximum.stride(0),
+  1758	                acc,
+  1759	                acc.stride(0),
+  1760	                dentropy,
+  1761	                dentropy.stride(0),
+  1762	                dlogprobs,
+  1763	                dlogprobs.stride(0) if REDUCTION == EntropyReductionEnum._None else 0,
+  1764	                REDUCTION,
+  1765	                entropy_b,
+  1766	                entropy_b.stride(0),
+  1767	                _d_logits,
+  1768	                _d_logits.stride(0),
+  1769	                _d_logits.stride(1),
+  1770	                1.0 / temperature,
+  1771	                USE_TMA=SUPPORT_CUDA_TMA and hidden.stride(1) == 1 and weight.stride(1) == 1,
+  1772	                TOPK=topk,
+  1773	            )
+  1774	
+  1775	            torch.matmul(_d_logits, weight, out=d_hidden)
+  1776	            torch.matmul(_d_logits.T, hidden, out=d_weight)
+  1777	        else:
+  1778	            raise AssertionError("Triton is required for efficient entropy kernel")
+  1779	
+  1780	    elif _config._backward == BackwardEnum._Split_Dlogits_N:
+  1781	        vocab_per_split = 9504
+  1782	        num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
+  1783	
+  1784	        _d_logits = torch.empty((num_tokens, vocab_per_split), device=hidden.device, dtype=hidden.dtype).contiguous()
+  1785	        assert _d_logits.is_contiguous()
+  1786	
+  1787	        def d_logits_grid(meta):
+  1788	            return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * triton.cdiv(vocab_per_split, meta["BLOCK_SIZE_N"]),)
+  1789	
+  1790	        for split_idx in range(num_splits):
+  1791	            efficient_entropy_backward_kernel_general_d_logits_split_N[d_logits_grid](
+  1792	                split_idx,
+  1793	                num_tokens,
+  1794	                hidden_size,
+  1795	                vocab_size,
+  1796	                vocab_per_split,
+  1797	                _rank,
+  1798	                hidden,
+  1799	                hidden.stride(0),
+  1800	                hidden.stride(1),
+  1801	                weight,
+  1802	                weight.stride(0),
+  1803	                weight.stride(1),
+  1804	                labels,
+  1805	                labels.stride(0),
+  1806	                maximum,
+  1807	                maximum.stride(0),
+  1808	                acc,
+  1809	                acc.stride(0),
+  1810	                dentropy,
+  1811	                dentropy.stride(0),
+  1812	                dlogprobs,
+  1813	                dlogprobs.stride(0) if REDUCTION == EntropyReductionEnum._None else 0,
+  1814	                REDUCTION,
+  1815	                entropy_b,
+  1816	                entropy_b.stride(0),
+  1817	                _d_logits,
+  1818	                _d_logits.stride(0),
+  1819	                _d_logits.stride(1),
+  1820	                1.0 / temperature,
+  1821	                USE_TMA=SUPPORT_CUDA_TMA and hidden.stride(1) == 1 and weight.stride(1) == 1,
+  1822	                TOPK=topk,
+  1823	            )
+  1824	
+  1825	            if split_idx == (num_splits - 1):
+  1826	                vocab_right_bound = min((split_idx + 1) * vocab_per_split, vocab_size) - split_idx * vocab_per_split
+  1827	                _d_logits = _d_logits[:, :vocab_right_bound].contiguous()
+  1828	
+  1829	            weight_slice = slice(split_idx * vocab_per_split, (split_idx + 1) * vocab_per_split)
+  1830	            if accumulate_chunks_fp32:
+  1831	                torch.addmm(d_hidden, _d_logits, weight[weight_slice], out_dtype=torch.float32, out=d_hidden)
+  1832	            elif split_idx == 0:
+  1833	                torch.matmul(_d_logits, weight[weight_slice], out=d_hidden)
+  1834	            else:
+  1835	                d_hidden += torch.matmul(_d_logits, weight[weight_slice])
+  1836	            torch.matmul(_d_logits.T, hidden, out=d_weight[weight_slice])
+  1837	        if accumulate_chunks_fp32:
+  1838	            d_hidden = d_hidden.to(hidden.dtype)
+  1839	
+  1840	    elif _config._backward == BackwardEnum._Split_Dlogits_M:
+  1841	        raise NotImplementedError("BackwardEnum._Split_Dlogits_M is not implemented yet")
+  1842	
+  1843	    return d_hidden, d_weight

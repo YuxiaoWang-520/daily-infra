@@ -1,0 +1,48 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/gluon/08-warp-specialization.py#L265-L308
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 265-308
+
+   265	    # `gl.warp_specialize` declares a warp-specialized section of the kernel.
+   266	    # It accepts arguments for the default partition function, which can include
+   267	    # tensors, and the default partition function. It takes arguments for all
+   268	    # the worker partitions, which cannot include tensors, and takes a list of
+   269	    # worker partition functions. The warps and register budget for each
+   270	    # partition are passed as lists.
+   271	    #
+   272	    # Note that warp and register allocation on NVIDIA GPUs is by warpgroup,
+   273	    # which are 4 consecutive warps. The number of warps used by a kernel is
+   274	    # rounded to the nearest multiple of 4. The compiler tries to organize the
+   275	    # warps to reduce the amount of registers allocated. The default partition
+   276	    # receives whatever registers are left over, based on `maxnreg` passed to
+   277	    # the kernel.
+   278	    gl.warp_specialize([
+   279	        (compute_partition, (barriers, buffers, ynumel, YBLOCK, layout)),
+   280	        (load_partition, (descs, barriers, buffers, xoff, numel, YBLOCK)),
+   281	        (store_partition, (descs, barriers, buffers, xoff, numel, YBLOCK)),
+   282	    ], [1, 1], [24, 24])
+   283	
+   284	
+   285	def elementwise_add_warp_specialized(a, b, c, XBLOCK=32, YBLOCK=64,  #
+   286	                                     num_load_buffers=2, num_store_buffers=2, num_warps=4):
+   287	    xnumel, ynumel = a.shape
+   288	    grid = (triton.cdiv(xnumel, XBLOCK), )
+   289	
+   290	    block_shape = [XBLOCK, YBLOCK]
+   291	    layout = gl.NVMMASharedLayout.get_default_for(block_shape, gl.float32)
+   292	    a_desc = TensorDescriptor.from_tensor(a, block_shape, layout)
+   293	    b_desc = TensorDescriptor.from_tensor(b, block_shape, layout)
+   294	    c_desc = TensorDescriptor.from_tensor(c, block_shape, layout)
+   295	
+   296	    # By default, a warp-specialized kernel assumes maxnreg=256, the maximum
+   297	    # allowed per thread, in order to determine how to reallocate registers.
+   298	    # We need to intentionally set the register limit. Since the kernel will
+   299	    # have `num_warps+4` warps total, register usage will be
+   300	    #
+   301	    #     maxnreg * (num_warps+4) * 32
+   302	    #
+   303	    # Keep this in mind when deciding how much occupancy you want.
+   304	    elementwise_add_warp_specialized_kernel[grid](  #
+   305	        a_desc, b_desc, c_desc, xnumel, ynumel,  #
+   306	        XBLOCK, YBLOCK, num_load_buffers, num_store_buffers,  #
+   307	        num_warps=num_warps, maxnreg=128)
+   308	

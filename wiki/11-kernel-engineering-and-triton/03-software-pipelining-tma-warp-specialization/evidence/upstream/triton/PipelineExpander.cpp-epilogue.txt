@@ -1,0 +1,63 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/PipelineExpander.cpp#L657-L715
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 657-715
+
+   657	LogicalResult
+   658	LoopPipelinerInternal::emitEpilogue(RewriterBase &rewriter,
+   659	                                    llvm::SmallVector<Value> &returnValues) {
+   660	  Location loc = forOp.getLoc();
+   661	  Type t = lb.getType();
+   662	  // Emit different versions of the induction variable. They will be
+   663	  // removed by dead code if not used.
+   664	
+   665	  auto createConst = [&](int v) {
+   666	    return arith::ConstantOp::create(rewriter, loc,
+   667	                                     rewriter.getIntegerAttr(t, v));
+   668	  };
+   669	
+   670	  // total_iterations = cdiv(range_diff, step);
+   671	  // - range_diff = ub - lb
+   672	  // - total_iterations = (range_diff + step + (step < 0 ? 1 : -1)) / step
+   673	  Value zero = createConst(0);
+   674	  Value one = createConst(1);
+   675	  Value stepLessZero = arith::CmpIOp::create(
+   676	      rewriter, loc, arith::CmpIPredicate::slt, step, zero);
+   677	  Value stepDecr = arith::SelectOp::create(rewriter, loc, stepLessZero, one,
+   678	                                           createConst(-1));
+   679	
+   680	  Value rangeDiff = arith::SubIOp::create(rewriter, loc, ub, lb);
+   681	  Value rangeIncrStep = arith::AddIOp::create(rewriter, loc, rangeDiff, step);
+   682	  Value rangeDecr =
+   683	      arith::AddIOp::create(rewriter, loc, rangeIncrStep, stepDecr);
+   684	  Value totalIterations =
+   685	      arith::DivSIOp::create(rewriter, loc, rangeDecr, step);
+   686	
+   687	  // If total_iters < max_stage, start the epilogue at zero to match the
+   688	  // ramp-up in the prologue.
+   689	  // start_iter = max(0, total_iters - max_stage)
+   690	  Value iterI = arith::SubIOp::create(rewriter, loc, totalIterations,
+   691	                                      createConst(maxStage));
+   692	  iterI = arith::MaxSIOp::create(rewriter, loc, zero, iterI);
+   693	
+   694	  // Capture predicates for dynamic loops.
+   695	  SmallVector<Value> predicates(maxStage + 1);
+   696	
+   697	  for (int64_t i = 1; i <= maxStage; i++) {
+   698	    // newLastIter = lb + step * iterI
+   699	    Value newlastIter = arith::AddIOp::create(
+   700	        rewriter, loc, lb, arith::MulIOp::create(rewriter, loc, step, iterI));
+   701	
+   702	    setValueMapping(forOp.getInductionVar(), newlastIter, i);
+   703	
+   704	    // increment to next iterI
+   705	    iterI = arith::AddIOp::create(rewriter, loc, iterI, one);
+   706	
+   707	    if (dynamicLoop) {
+   708	      // Disable stages when `i` is greater than total_iters.
+   709	      // pred = total_iters >= i
+   710	      predicates[i] =
+   711	          arith::CmpIOp::create(rewriter, loc, arith::CmpIPredicate::sge,
+   712	                                totalIterations, createConst(i));
+   713	    }
+   714	  }
+   715	

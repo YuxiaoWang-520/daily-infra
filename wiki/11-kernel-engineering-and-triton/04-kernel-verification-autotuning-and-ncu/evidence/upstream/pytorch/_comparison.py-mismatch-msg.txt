@@ -1,0 +1,85 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/testing/_comparison.py (L301-L381)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/testing/_comparison.py#L301-L381
+
+  301: def make_tensor_mismatch_msg(
+  302:     actual: torch.Tensor,
+  303:     expected: torch.Tensor,
+  304:     matches: torch.Tensor,
+  305:     *,
+  306:     rtol: float,
+  307:     atol: float,
+  308:     identifier: str | Callable[[str], str] | None = None,
+  309: ):
+  310:     """Makes a mismatch error message for tensors.
+  311: 
+  312:     Args:
+  313:         actual (torch.Tensor): Actual tensor.
+  314:         expected (torch.Tensor): Expected tensor.
+  315:         matches (torch.Tensor): Boolean mask of the same shape as ``actual`` and ``expected`` that indicates the
+  316:             location of matches.
+  317:         rtol (float): Relative tolerance.
+  318:         atol (float): Absolute tolerance.
+  319:         identifier (Optional[Union[str, Callable[[str], str]]]): Optional description for the tensors. Can be passed
+  320:             as callable in which case it will be called by the default value to create the description at runtime.
+  321:             Defaults to "Tensor-likes".
+  322:     """
+  323: 
+  324:     def unravel_flat_index(flat_index: int) -> tuple[int, ...]:
+  325:         if not matches.shape:
+  326:             return ()
+  327: 
+  328:         inverse_index = []
+  329:         for size in matches.shape[::-1]:
+  330:             div, mod = divmod(flat_index, size)
+  331:             flat_index = div
+  332:             inverse_index.append(mod)
+  333: 
+  334:         return tuple(inverse_index[::-1])
+  335: 
+  336:     number_of_elements = matches.numel()
+  337:     total_mismatches = number_of_elements - int(torch.sum(matches))
+  338:     extra = (
+  339:         f"Mismatched elements: {total_mismatches} / {number_of_elements} "
+  340:         f"({total_mismatches / number_of_elements:.1%})"
+  341:     )
+  342:     if actual.dtype.is_floating_point and actual.dtype.itemsize == 1:
+  343:         # skip checking for max_abs_diff and max_rel_diff for float8-like values
+  344:         first_mismatch_idx = tuple(torch.nonzero(~matches, as_tuple=False)[0].tolist())
+  345:         return _make_bitwise_mismatch_msg(
+  346:             default_identifier="Tensor-likes",
+  347:             identifier=identifier,
+  348:             extra=extra,
+  349:             first_mismatch_idx=first_mismatch_idx,
+  350:         )
+  351: 
+  352:     actual_flat = actual.flatten()
+  353:     expected_flat = expected.flatten()
+  354:     matches_flat = matches.flatten()
+  355: 
+  356:     if not actual.dtype.is_floating_point and not actual.dtype.is_complex:
+  357:         # TODO: Instead of always upcasting to int64, it would be sufficient to cast to the next higher dtype to avoid
+  358:         #  overflow
+  359:         actual_flat = actual_flat.to(torch.int64)
+  360:         expected_flat = expected_flat.to(torch.int64)
+  361: 
+  362:     abs_diff = torch.abs(actual_flat - expected_flat)
+  363:     # Ensure that only mismatches are used for the max_abs_diff computation
+  364:     abs_diff[matches_flat] = 0
+  365:     max_abs_diff, max_abs_diff_flat_idx = torch.max(abs_diff, 0)
+  366: 
+  367:     rel_diff = abs_diff / torch.abs(expected_flat)
+  368:     # Ensure that only mismatches are used for the max_rel_diff computation
+  369:     rel_diff[matches_flat] = 0
+  370:     max_rel_diff, max_rel_diff_flat_idx = torch.max(rel_diff, 0)
+  371:     return _make_mismatch_msg(
+  372:         default_identifier="Tensor-likes",
+  373:         identifier=identifier,
+  374:         extra=extra,
+  375:         abs_diff=max_abs_diff.item(),
+  376:         abs_diff_idx=unravel_flat_index(int(max_abs_diff_flat_idx)),
+  377:         atol=atol,
+  378:         rel_diff=max_rel_diff.item(),
+  379:         rel_diff_idx=unravel_flat_index(int(max_rel_diff_flat_idx)),
+  380:         rtol=rtol,
+  381:     )

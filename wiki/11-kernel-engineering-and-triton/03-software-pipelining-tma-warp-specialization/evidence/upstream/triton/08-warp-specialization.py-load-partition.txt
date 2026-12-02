@@ -1,0 +1,36 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/gluon/08-warp-specialization.py#L123-L154
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 123-154
+
+   123	@gluon.jit
+   124	def load_partition(descs, barriers, buffers, xoff, numel, YBLOCK: gl.constexpr):
+   125	    # Unpack the arguments.
+   126	    a_desc, b_desc, c_desc = descs
+   127	    load_empty_bars, load_ready_bars, c_empty_bars, c_ready_bars = barriers
+   128	    a_bufs, b_bufs, c_bufs = buffers
+   129	    xnumel, ynumel = numel
+   130	
+   131	    num_buffers: gl.constexpr = a_bufs.type.shape[0]
+   132	
+   133	    # All the partitions need to have the same number of inner loop iterations.
+   134	    for i in range(gl.cdiv(ynumel, YBLOCK)):
+   135	        index = i % num_buffers
+   136	        phase = i // num_buffers & 1
+   137	        a_buf = a_bufs.index(index)
+   138	        b_buf = b_bufs.index(index)
+   139	        load_empty_bar = load_empty_bars.index(index)
+   140	        load_ready_bar = load_ready_bars.index(index)
+   141	
+   142	        # Wait for the current buffers to be empty. Recall that mbarriers are
+   143	        # initialized to phase 1 complete, so we wait starting with phase 1 to
+   144	        # allow the producer to begin filling the pipeline.
+   145	        mbarrier.wait(load_empty_bar, phase ^ 1)
+   146	
+   147	        # Okay, a_buf and b_buf are empty. Issue the TMA loads, and have them
+   148	        # signal the operand buffers as ready when they complete.
+   149	        yoff = i * YBLOCK
+   150	        mbarrier.expect(load_ready_bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+   151	        tma.async_load(a_desc, [xoff, yoff], load_ready_bar, a_buf)
+   152	        tma.async_load(b_desc, [xoff, yoff], load_ready_bar, b_buf)
+   153	
+   154	

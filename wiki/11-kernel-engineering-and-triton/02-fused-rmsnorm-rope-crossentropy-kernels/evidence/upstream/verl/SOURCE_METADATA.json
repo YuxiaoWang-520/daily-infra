@@ -1,0 +1,17 @@
+{
+  "repository": "volcengine/verl",
+  "remote_url": "https://github.com/volcengine/verl.git",
+  "branch": "origin/main",
+  "commit_sha": "60340a1e25d2069f6ab47cbc46ea1bce79cbee66",
+  "version_file": "0.10.0.dev",
+  "commit_date": "2026-12-02T13:18:39+08:00",
+  "verified_at": "2026-12-02T17:24:00+08:00",
+  "license": "Apache-2.0",
+  "cache_path": ".cache/upstream/verl (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot (0.10.0.dev); verified Triton LinearCrossEntropy autograd wrapper (lce_kernel.py) and tiled online LogSumExp / backward dispatch modes (_Split_Dlogits_N default vs _Total_Fuse_MN vs _Total_Separate in lce_cuda.py).",
+  "extracted_snippets": [
+    "lce_kernel.py-autograd.txt",
+    "lce_cuda.py-fwd-online-lse.txt",
+    "lce_cuda.py-bwd-modes.txt"
+  ]
+}

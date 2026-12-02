@@ -1,0 +1,46 @@
+flowchart TD
+    Start["新写或修改自定义 Kernel"] --> NumGate["阶段一：数值等价验收（黄金三元组 + 对抗用例）"]
+
+    subgraph Verify["数值验收门禁（先正确，再调优）"]
+        NumGate --> Triplet["FP64 参考 vs PyTorch 基线 vs 自定义 Kernel"]
+        Triplet --> Higham["按 Higham 误差界与 dtype 设定容差（rtol / atol / CosSim / ULP）"]
+        Higham --> Adv["对抗向量：非 2 的幂尾部、非连续转置、离群值、次正规与 NaN/Inf"]
+        Adv --> NumOK{"全部用例通过？"}
+    end
+
+    NumOK -- "否：定位掩码、步长、累加精度或 NaN 传播缺陷" --> FixBug["修复正确性缺陷"]
+    FixBug --> NumGate
+
+    NumOK -- "是" --> BenchTune["阶段二：可信计时与 Autotune 调参"]
+
+    subgraph Tune["基准测量与配置搜索"]
+        BenchTune --> Guard["防污染保护：reset_to_zero / restore_value + key 维度校验"]
+        Guard --> Prune["早剪枝：SMEM 上限、寄存器溢出、尾部浪费去重 + perf_model top_k"]
+        Prune --> Flush["冷 L2 基准（256 MB clear_cache）或 Proton CUDA Graph 测量"]
+        Flush --> BestCfg["锁定最优配置并落盘缓存"]
+    end
+
+    BestCfg --> NCU["阶段三：Nsight Compute（NCU）瓶颈定位"]
+
+    subgraph Profile["NCU 外科手术决策树"]
+        NCU --> LaunchCheck{"Host Launch >= Kernel 耗时且时长 < 20 us？"}
+        LaunchCheck -- "是" --> RLaunch["Launch 开销受限：CUDA Graph 或算子融合"]
+        LaunchCheck -- "否" --> SOLCheck{"查看 SOL：Compute % 与 DRAM %"}
+
+        SOLCheck -- "Compute >= 65% 且 math_pipe_throttle 主导" --> RComp["Compute SOL 受限：切换 Tensor Core / FP8 或降 FLOPs"]
+        SOLCheck -- "DRAM >= 60% 或 Memory 高" --> CoalCheck{"检查 sectors/request 合并效率"}
+        CoalCheck -- "合并效率 < 50%（如 32/4）" --> RUncoal["非合并访存：调整布局、向量化 LDG.128 或 SMEM 转置"]
+        CoalCheck -- "合并效率正常（接近 4/4）" --> RMem["HBM 带宽受限：算子融合降读写遍数或提高片上复用"]
+
+        SOLCheck -- "Compute 与 DRAM 均 < 60%" --> StallCheck{"检查 Occupancy 与主导 Warp Stall"}
+        StallCheck -- "mio_throttle 高且 SMEM wavefront 比 >= 2" --> RBank["SMEM Bank Conflict：加 Padding 或 Swizzle 布局"]
+        StallCheck -- "低 Occupancy、高寄存器、波量化或 stall_barrier 高" --> RLat["延迟／占用率受限：控 maxnreg、缩 Tile、Split-K 或均衡 Warp"]
+    end
+
+    RLaunch --> Iter["定向改写 Kernel"]
+    RComp --> Iter
+    RUncoal --> Iter
+    RMem --> Iter
+    RBank --> Iter
+    RLat --> Iter
+    Iter --> NumGate

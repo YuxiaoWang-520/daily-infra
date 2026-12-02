@@ -1,0 +1,77 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/kernels/triton/fused_pre_fc_norms.py (lines 1-75)
+     1	# SPDX-License-Identifier: Apache-2.0
+     2	# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+     3	import torch
+     4	
+     5	from vllm.platforms import current_platform
+     6	from vllm.triton_utils import tl, triton
+     7	
+     8	
+     9	@triton.jit
+    10	def _gemma_rms_norm(x, w, eps, HIDDEN_SIZE: tl.constexpr):
+    11	    x = x.to(tl.float32)
+    12	    mean_sq = tl.sum(x * x, axis=0) / HIDDEN_SIZE
+    13	    rrms = tl.rsqrt(mean_sq + eps)
+    14	    w = w.to(tl.float32) + 1.0
+    15	    return (x * rrms) * w
+    16	
+    17	
+    18	@triton.jit
+    19	def _fused_pre_fc_norms_kernel(
+    20	    embeds_ptr,
+    21	    embeds_stride,
+    22	    hidden_ptr,
+    23	    hidden_stride,
+    24	    emb_w_ptr,
+    25	    hid_w_ptr,
+    26	    eps,
+    27	    out_ptr,
+    28	    out_stride,
+    29	    H: tl.constexpr,
+    30	    BLOCK: tl.constexpr,
+    31	):
+    32	    tok = tl.program_id(0)
+    33	    off = tl.arange(0, BLOCK)
+    34	    mask = off < H
+    35	
+    36	    e = tl.load(embeds_ptr + tok * embeds_stride + off, mask=mask, other=0.0)
+    37	    ew = tl.load(emb_w_ptr + off, mask=mask)
+    38	    e_normed = _gemma_rms_norm(e, ew, eps, H)
+    39	    tl.store(out_ptr + tok * out_stride + off, e_normed, mask=mask)
+    40	
+    41	    h = tl.load(hidden_ptr + tok * hidden_stride + off, mask=mask, other=0.0)
+    42	    hw = tl.load(hid_w_ptr + off, mask=mask)
+    43	    h_normed = _gemma_rms_norm(h, hw, eps, H)
+    44	    tl.store(out_ptr + tok * out_stride + H + off, h_normed, mask=mask)
+    45	
+    46	
+    47	def fused_pre_fc_norms(
+    48	    inputs_embeds: torch.Tensor,
+    49	    hidden_states: torch.Tensor,
+    50	    emb_weight: torch.Tensor,
+    51	    hid_weight: torch.Tensor,
+    52	    eps: float,
+    53	) -> torch.Tensor:
+    54	    """Returns cat([norm_e(inputs_embeds), norm_h(hidden_states)]) -> [N, 2H].
+    55	
+    56	    Both norms are Gemma-style RMSNorm (scale by `1 + weight`, fp32
+    57	    accumulation, multiply in fp32 before the cast back to the input dtype).
+    58	    """
+    59	    n, h = inputs_embeds.shape
+    60	    out = torch.empty(n, 2 * h, dtype=inputs_embeds.dtype, device=inputs_embeds.device)
+    61	    _fused_pre_fc_norms_kernel[(n,)](
+    62	        inputs_embeds,
+    63	        inputs_embeds.stride(0),
+    64	        hidden_states,
+    65	        hidden_states.stride(0),
+    66	        emb_weight,
+    67	        hid_weight,
+    68	        eps,
+    69	        out,
+    70	        out.stride(0),
+    71	        h,
+    72	        triton.next_power_of_2(h),
+    73	    )
+    74	    return out
+    75	

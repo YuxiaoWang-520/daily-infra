@@ -1,0 +1,22 @@
+test_blocked_layout_ownership_row_major_and_col_major_order (test_answers.TestExercise1BlockedLayoutAndCoalescing.test_blocked_layout_ownership_row_major_and_col_major_order) ... ok
+test_coalescing_aligned_vs_unaligned_and_validation (test_answers.TestExercise1BlockedLayoutAndCoalescing.test_coalescing_aligned_vs_unaligned_and_validation) ... ok
+test_column_major_ldg128_and_multi_dtype_vectorization (test_answers.TestExercise1BlockedLayoutAndCoalescing.test_column_major_ldg128_and_multi_dtype_vectorization) ... ok
+test_l2_swizzle_8x8_and_9x9_tutorial_exact_counts (test_answers.TestExercise1SwizzleAndMatmul.test_l2_swizzle_8x8_and_9x9_tutorial_exact_counts) ... ok
+test_matmul_input_validation (test_answers.TestExercise1SwizzleAndMatmul.test_matmul_input_validation) ... ok
+test_strided_masked_matmul_and_nonzero_other (test_answers.TestExercise1SwizzleAndMatmul.test_strided_masked_matmul_and_nonzero_other) ... ok
+test_swizzled_pid_bijection_groups_and_tail (test_answers.TestExercise1SwizzleAndMatmul.test_swizzled_pid_bijection_groups_and_tail) ... ok
+test_unmasked_oob_read_and_unmasked_oob_store (test_answers.TestExercise1SwizzleAndMatmul.test_unmasked_oob_read_and_unmasked_oob_store) ... ok
+test_const_tensor_negative_divisibility_and_launch_options_sequence (test_answers.TestExercise2JitAndLaunchGeometry.test_const_tensor_negative_divisibility_and_launch_options_sequence) ... ok
+test_constexpr_typed_non_collision_and_nested_nonfinite_rejection (test_answers.TestExercise2JitAndLaunchGeometry.test_constexpr_typed_non_collision_and_nested_nonfinite_rejection) ... ok
+test_cta_warp_cap_sm_subpartitions_and_cta_smem_cap (test_answers.TestExercise2JitAndLaunchGeometry.test_cta_warp_cap_sm_subpartitions_and_cta_smem_cap) ... ok
+test_recompilation_trace_and_validation_edges (test_answers.TestExercise2JitAndLaunchGeometry.test_recompilation_trace_and_validation_edges) ... ok
+test_all_eight_starter_stubs_raise_not_implemented (test_answers.TestPublicInterfaceParity.test_all_eight_starter_stubs_raise_not_implemented) ... ok
+test_function_signatures_and_docstrings_match (test_answers.TestPublicInterfaceParity.test_function_signatures_and_docstrings_match) ... ok
+test_shared_dataclasses_and_constants_identity (test_answers.TestPublicInterfaceParity.test_shared_dataclasses_and_constants_identity) ... ok
+test_cli_rejects_empty_traversal_symlinks_broken_symlink_and_file_ancestor (test_answers.TestRunAnswersCliSecurity.test_cli_rejects_empty_traversal_symlinks_broken_symlink_and_file_ancestor) ... ok
+test_cli_subprocess_writes_json_and_refuses_overwrite (test_answers.TestRunAnswersCliSecurity.test_cli_subprocess_writes_json_and_refuses_overwrite) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.110s
+
+OK

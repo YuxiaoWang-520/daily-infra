@@ -1,0 +1,139 @@
+# Source: volcengine/verl @ 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# File: verl/utils/kernel/linear_cross_entropy/triton/lce_kernel.py (lines 50-195)
+    50	class LinearCrossEntropy(torch.autograd.Function):
+    51	    @staticmethod
+    52	    def forward(
+    53	        ctx,
+    54	        hidden: torch.Tensor,
+    55	        weight: torch.Tensor,
+    56	        labels: torch.Tensor,
+    57	        temperature: float = 1.0,
+    58	        reduction: str = "none",
+    59	        dist_process_group: typing.Optional[dist.ProcessGroup] = None,
+    60	    ) -> tuple[torch.Tensor, torch.Tensor]:
+    61	        """Return selected log probabilities matching ``labels.shape`` and per-token entropy."""
+    62	        if isinstance(temperature, bool) or not isinstance(temperature, int | float) or temperature <= 0.0:
+    63	            raise ValueError(f"temperature must be a positive float, but got {temperature!r}")
+    64	        if not isinstance(reduction, str):
+    65	            raise TypeError(f"reduction must be a str, but got {type(reduction)}")
+    66	        if hidden.ndim < 2 or weight.ndim != 2 or hidden.shape[-1] != weight.shape[-1]:
+    67	            raise ValueError(
+    68	                "hidden and weight must have shapes [..., K] and [N, K], "
+    69	                f"got {tuple(hidden.shape)} and {tuple(weight.shape)}"
+    70	            )
+    71	        if labels.dtype not in (torch.int32, torch.int64):
+    72	            raise ValueError(f"labels must have dtype torch.int32 or torch.int64, got {labels.dtype}")
+    73	
+    74	        temperature = float(temperature)
+    75	        reduction = reduction.lower()
+    76	        original_hidden_shape = hidden.shape
+    77	        original_labels_shape = labels.shape
+    78	        num_tokens = hidden.numel() // hidden.shape[-1]
+    79	        valid_labels_shape = (
+    80	            original_labels_shape == original_hidden_shape[:-1]
+    81	            or (labels.ndim == hidden.ndim and original_labels_shape[:-1] == original_hidden_shape[:-1])
+    82	            or (labels.ndim == 1 and labels.numel() == num_tokens)
+    83	        )
+    84	        if not valid_labels_shape:
+    85	            raise ValueError(
+    86	                f"labels shape {tuple(original_labels_shape)} is incompatible with "
+    87	                f"hidden shape {tuple(original_hidden_shape)}"
+    88	            )
+    89	
+    90	        with get_platform().nvtx_range("LinearCrossEntropy-forward"):
+    91	            backend_kernels = _get_backend_kernels(hidden.device.type)
+    92	            reduction_enum = backend_kernels.get_entropy_reduction_enum_number(reduction)
+    93	
+    94	            hidden = hidden.reshape(num_tokens, hidden.shape[-1]).contiguous()
+    95	            weight = weight.contiguous()
+    96	            labels = labels.reshape(num_tokens, -1).contiguous()
+    97	            if num_tokens == 0 or weight.shape[0] == 0 or labels.shape[1] == 0:
+    98	                raise ValueError("M, N, and topk must be positive")
+    99	            if labels.shape[1] > 1 and reduction != "none":
+   100	                raise ValueError("multi-label queries require reduction='none'")
+   101	
+   102	            logprobs, entropy, maximum, accumulate, entropy_b = backend_kernels.efficient_entropy_forward(
+   103	                hidden,
+   104	                weight,
+   105	                labels,
+   106	                reduction_enum,
+   107	                temperature,
+   108	                dist_process_group,
+   109	            )
+   110	
+   111	            ctx.set_materialize_grads(False)
+   112	            ctx.save_for_backward(hidden, weight, labels, maximum, accumulate, entropy_b)
+   113	            ctx.original_hidden_shape = original_hidden_shape
+   114	            ctx.original_labels_shape = original_labels_shape
+   115	            ctx.reduction_enum = reduction_enum
+   116	            ctx.reduction = reduction
+   117	            ctx.dist_process_group = dist_process_group
+   118	            ctx.should_return_fp32_grad = False
+   119	            ctx.temperature = temperature
+   120	
+   121	        entropy = entropy.reshape(original_hidden_shape[:-1])
+   122	        if reduction == "none":
+   123	            logprobs = logprobs.reshape(original_labels_shape)
+   124	        return logprobs, entropy
+   125	
+   126	    @staticmethod
+   127	    def backward(
+   128	        ctx,
+   129	        dlogprobs: typing.Optional[torch.Tensor],
+   130	        dentropy: typing.Optional[torch.Tensor],
+   131	    ) -> tuple[typing.Optional[torch.Tensor], typing.Optional[torch.Tensor], None, None, None, None]:
+   132	        if dlogprobs is None and dentropy is None:
+   133	            return (None, None, None, None, None, None)
+   134	
+   135	        with get_platform().nvtx_range("LinearCrossEntropy-backward"):
+   136	            hidden, weight, labels, maximum, accumulate, entropy_b = ctx.saved_tensors
+   137	            backend_kernels = _get_backend_kernels(hidden.device.type)
+   138	
+   139	            if dlogprobs is None:
+   140	                dlogprobs_arg = torch.zeros(
+   141	                    labels.shape if ctx.reduction == "none" else (),
+   142	                    dtype=torch.float32,
+   143	                    device=hidden.device,
+   144	                )
+   145	            elif ctx.reduction == "none":
+   146	                if dlogprobs.shape != ctx.original_labels_shape:
+   147	                    raise ValueError(
+   148	                        f"dlogprobs must have shape {tuple(ctx.original_labels_shape)}, got {tuple(dlogprobs.shape)}"
+   149	                    )
+   150	                dlogprobs_arg = dlogprobs.reshape_as(labels).contiguous()
+   151	            else:
+   152	                if dlogprobs.ndim != 0:
+   153	                    raise ValueError(
+   154	                        f"dlogprobs must be a 0D scalar when reduction={ctx.reduction!r}, got {tuple(dlogprobs.shape)}"
+   155	                    )
+   156	                dlogprobs_arg = dlogprobs.contiguous()
+   157	
+   158	            if dentropy is None:
+   159	                dentropy_arg = torch.zeros((hidden.shape[0],), dtype=torch.float32, device=hidden.device)
+   160	            else:
+   161	                if dentropy.shape != ctx.original_hidden_shape[:-1]:
+   162	                    raise ValueError(
+   163	                        f"dentropy must have shape {tuple(ctx.original_hidden_shape[:-1])}, got {tuple(dentropy.shape)}"
+   164	                    )
+   165	                dentropy_arg = dentropy.reshape(-1).contiguous()
+   166	
+   167	            d_hidden, d_weight = backend_kernels.efficient_entropy_backward(
+   168	                dlogprobs_arg,
+   169	                dentropy_arg,
+   170	                hidden,
+   171	                weight,
+   172	                labels,
+   173	                maximum,
+   174	                accumulate,
+   175	                entropy_b,
+   176	                ctx.reduction_enum,
+   177	                ctx.should_return_fp32_grad,
+   178	                ctx.temperature,
+   179	                ctx.dist_process_group,
+   180	            )
+   181	            d_hidden = d_hidden.view(ctx.original_hidden_shape)
+   182	
+   183	        return (d_hidden, d_weight, None, None, None, None)
+   184	
+   185	
+   186	linear_cross_entropy = LinearCrossEntropy.apply

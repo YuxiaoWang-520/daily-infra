@@ -1,0 +1,264 @@
+# Source: volcengine/verl @ 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# File: verl/utils/kernel/linear_cross_entropy/triton/lce_cuda.py (lines 145-190, 267-362, 377-465, 634-660)
+--- lines 145-190 ---
+   145	@dataclass
+   146	class BackwardEnum:
+   147	    """
+   148	    Enum for the backward method.
+   149	    """
+   150	
+   151	    _Total_Fuse_MN = (
+   152	        0  # Fuse d_logits & d_hidden & d_weight, no intermediate storage, requires fp32 for d_hidden & d_weight
+   153	    )
+   154	    _Total_Separate = 1  # Store d_logits, no special requirements for d_hidden & d_weight
+   155	    _Split_Dlogits_N = 2  # split d_logits along its N dimension, aka. vocab_size
+   156	    _Split_Dlogits_M = 3  # split d_logits along its M dimension, aka. num_tokens
+   157	
+   158	
+   159	@dataclass
+   160	class Config:
+   161	    """Configuration for efficient entropy kernel operations.
+   162	
+   163	    Args:
+   164	        _backward (BackwardEnum): Backward computation method. Defaults to BackwardEnum._Split_Dlogits_N.
+   165	        _use_triton (bool): Whether to use Triton kernels for computation. Defaults to True.
+   166	    """
+   167	
+   168	    _backward: BackwardEnum = BackwardEnum._Split_Dlogits_N
+   169	    _use_triton: bool = True
+   170	
+   171	
+   172	_config = Config()
+   173	
+   174	
+   175	def set_backward_method(backward_method: BackwardEnum):
+   176	    """
+   177	    Set the backward method.
+   178	    """
+   179	    global _config
+   180	    _config._backward = backward_method
+   181	
+   182	
+   183	# The inner strides are deliberately left unannotated so that Triton specializes them to 1 and can prove
+   184	# contiguity (an annotated int argument is never specialized). The outer strides keep `tl.int64` for 64-bit
+   185	# address arithmetic.
+   186	@triton.autotune(
+   187	    configs=[triton.Config({"BLOCK_SIZE_M": 128, "BLOCK_SIZE_N": 256, "BLOCK_SIZE_K": 32}, num_stages=3, num_warps=8)],
+   188	    key=["num_tokens", "hidden_size", "vocab_size"],
+   189	)
+   190	@triton.jit
+--- lines 267-362 ---
+   267	    # traverse over N dimension
+   268	    # _max = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+   269	    _max = tl.full((BLOCK_SIZE_M,), -float("inf"), dtype=tl.float32)
+   270	    _accu = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+   271	    _entropy_b = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+   272	    _logprobs = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+   273	    vocab_bound = min((pid_n + 1) * vocab_per_split, vocab_size)
+   274	    for n in range(0, num_pid_n):
+   275	        start_offs_bn = pid_n * vocab_per_split + n * BLOCK_SIZE_N
+   276	        offs_bn = start_offs_bn + tl.arange(0, BLOCK_SIZE_N)
+   277	
+   278	        logits = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+   279	        if not USE_TMA:
+   280	            # weight_ptrs = weight_ptr + (offs_k[:, None] * stride_weight_k + offs_bn[None, :] * stride_weight_n)
+   281	            weight_ptrs = weight_ptr + (offs_bn[:, None] * stride_weight_n + offs_k[None, :] * stride_weight_k)
+   282	
+   283	        # iterate over K dimension
+   284	        for k in range(0, tl.cdiv(hidden_size, BLOCK_SIZE_K)):
+   285	            if USE_TMA:
+   286	                # load the next block of hidden and weight
+   287	                start_offs_k = k * BLOCK_SIZE_K
+   288	                _hidden = hidden_desc.load([start_offs_am, start_offs_k])
+   289	                _weight = weight_desc.load([start_offs_bn, start_offs_k])
+   290	            else:
+   291	                # load the next block of hidden and weight
+   292	                _hidden = tl.load(
+   293	                    hidden_ptrs,
+   294	                    mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K) & (offs_am[:, None] < num_tokens),
+   295	                    other=0.0,
+   296	                )
+   297	
+   298	                _weight = tl.load(
+   299	                    weight_ptrs,
+   300	                    mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K)
+   301	                    & (offs_bn[:, None] < (min((pid_n + 1) * vocab_per_split, vocab_size))),
+   302	                    other=0.0,
+   303	                )
+   304	
+   305	                # advance the ptrs to the next K block
+   306	                hidden_ptrs += BLOCK_SIZE_K * stride_hidden_k
+   307	                weight_ptrs += BLOCK_SIZE_K * stride_weight_k
+   308	
+   309	            # GEMM
+   310	            logits = tl.dot(_hidden, _weight.trans(), logits)
+   311	
+   312	        if not USE_TMA:
+   313	            # reset hidden_ptrs for next iteration
+   314	            hidden_ptrs -= hidden_size * stride_hidden_k
+   315	
+   316	        # scale logits by temperature
+   317	        logits *= rcp_temperature
+   318	
+   319	        logits_for_lse = tl.where(offs_bn[None, :] < vocab_bound, logits, float("-inf"))
+   320	
+   321	        # update global maximum
+   322	        _max_old = _max
+   323	        m_pid_n = tl.max(logits_for_lse, axis=1)
+   324	        _max = tl.maximum(_max_old, m_pid_n)
+   325	
+   326	        exp_logits = tl.exp(logits_for_lse - _max[:, None])
+   327	        coeff = tl.exp(_max_old - _max)
+   328	        _accu = coeff * _accu + tl.sum(exp_logits, axis=1)
+   329	
+   330	        _entropy_b = _entropy_b * coeff + tl.sum(logits * exp_logits, axis=1)
+   331	
+   332	        if TOPK == 1:
+   333	            label_mask = (offs_bn + rank * vocab_size)[None, :] == labels[:, None]
+   334	            _logprobs += tl.sum(logits * label_mask, axis=1)
+   335	        else:
+   336	            indices = local_ids - start_offs_bn
+   337	            selected = tl.gather(logits, (indices & (BLOCK_SIZE_N - 1)).to(tl.int32), axis=1)
+   338	            owned = (indices >= 0) & (indices < BLOCK_SIZE_N) & (local_ids < vocab_bound)
+   339	            tl.store(global_logprobs_ptr + query_offsets, selected, mask=query_mask & owned)
+   340	
+   341	    # store maximum
+   342	    offs_max_m = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
+   343	    offs_max_n = pid_n
+   344	    maximum_ptrs = max_ptr + offs_max_n * stride_max_n + offs_max_m * stride_max_m
+   345	    tl.store(maximum_ptrs, _max, mask=(offs_max_m < num_tokens) & (offs_max_n < num_splits))
+   346	
+   347	    # store entropy
+   348	    accu_ptrs = accu_ptr + offs_max_n * stride_accu_n + offs_max_m * stride_accu_m
+   349	    tl.store(accu_ptrs, _accu, mask=(offs_max_m < num_tokens) & (offs_max_n[None] < num_splits))
+   350	    entropy_b_ptrs = entropy_b_ptr + offs_max_n * stride_entropy_b_n + offs_max_m * stride_entropy_b_m
+   351	    tl.store(entropy_b_ptrs, _entropy_b, mask=(offs_max_m < num_tokens) & (offs_max_n < num_splits))
+   352	    # store logprobs
+   353	    if TOPK == 1:
+   354	        vocab_left_idx = pid_n * vocab_per_split + rank * vocab_size
+   355	        vocab_right_idx = min((pid_n + 1) * vocab_per_split, vocab_size) + rank * vocab_size
+   356	        mask = (labels >= vocab_left_idx) & (labels < vocab_right_idx)
+   357	        mask &= offs_am < num_tokens
+   358	        global_logprobs_ptrs = global_logprobs_ptr + offs_am * stride_global_logprobs
+   359	        # tl.atomic_add(global_logprobs_ptrs, _logprobs, mask=mask)
+   360	        tl.store(global_logprobs_ptrs, _logprobs, mask=mask)
+   361	
+   362	
+--- lines 377-465 ---
+   377	@triton.autotune(configs=[triton.Config({"BLOCK_SIZE_M": 16, "BLOCK_SIZE_N": 64})], key=["num_tokens", "num_splits"])
+   378	@triton.jit
+   379	def efficient_entropy_triton_kernel_epilogue(
+   380	    max_ptr,
+   381	    stride_max_m: tl.int64,
+   382	    stride_max_n,
+   383	    num_tokens,
+   384	    num_splits,
+   385	    global_max_ptr,
+   386	    stride_global_max,
+   387	    accu_ptr,
+   388	    stride_accu_m: tl.int64,
+   389	    stride_accu_n,
+   390	    global_accu_ptr,
+   391	    stride_global_accu,
+   392	    entropy_b_ptr,
+   393	    stride_entropy_b_m: tl.int64,
+   394	    stride_entropy_b_n,
+   395	    global_entropy_b_ptr,
+   396	    stride_global_entropy_b,
+   397	    global_entropy_ptr,
+   398	    stride_global_entropy,
+   399	    global_logprobs_ptr,
+   400	    stride_global_logprobs,
+   401	    global_logprobs_scalar_ptr,
+   402	    reduction: int,
+   403	    BLOCK_SIZE_M: tl.constexpr,
+   404	    BLOCK_SIZE_N: tl.constexpr,
+   405	    TOPK: tl.constexpr = 1,
+   406	):
+   407	    """
+   408	    foward epilogue
+   409	    """
+   410	    pid_m = tl.program_id(axis=0)
+   411	
+   412	    offs_m = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
+   413	    global_max = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+   414	    global_accu = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+   415	    global_entropy_b = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+   416	    for pid_n in range(0, tl.cdiv(num_splits, BLOCK_SIZE_N)):
+   417	        offs_n = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
+   418	        max_ptrs = max_ptr + offs_m[:, None] * stride_max_m + offs_n[None, :] * stride_max_n
+   419	
+   420	        _max = tl.load(max_ptrs, mask=(offs_m[:, None] < num_tokens) & (offs_n[None, :] < num_splits), other=0.0)
+   421	
+   422	        accu_ptrs = accu_ptr + offs_m[:, None] * stride_accu_m + offs_n[None, :] * stride_accu_n
+   423	        _accu = tl.load(accu_ptrs, mask=(offs_m[:, None] < num_tokens) & (offs_n[None, :] < num_splits), other=0.0)
+   424	
+   425	        entropy_b_ptrs = entropy_b_ptr + offs_m[:, None] * stride_entropy_b_m + offs_n[None, :] * stride_entropy_b_n
+   426	        _entropy_b = tl.load(
+   427	            entropy_b_ptrs, mask=(offs_m[:, None] < num_tokens) & (offs_n[None, :] < num_splits), other=0.0
+   428	        )
+   429	
+   430	        # local reduction
+   431	        _max_old = global_max
+   432	        _local_max = tl.max(_max, axis=1)
+   433	        global_max = tl.maximum(global_max, _local_max)
+   434	
+   435	        _scale = tl.exp(_max - global_max[:, None])
+   436	        _coeff = tl.exp(_max_old - global_max)
+   437	        global_accu = _coeff * global_accu + tl.sum(_scale * _accu, axis=1)
+   438	        global_entropy_b = _coeff * global_entropy_b + tl.sum(_scale * _entropy_b, axis=1)
+   439	
+   440	    # store
+   441	    maximum_ptrs = global_max_ptr + offs_m * stride_global_max
+   442	    tl.store(maximum_ptrs, global_max, mask=offs_m < num_tokens)
+   443	
+   444	    # store entropy_b
+   445	    global_entropy_b = tl.fdiv(global_entropy_b, global_accu)  # entropy_b
+   446	    tl.store(global_entropy_b_ptr + offs_m * stride_global_entropy_b, global_entropy_b, mask=offs_m < num_tokens)
+   447	
+   448	    # store entropy
+   449	    global_accu_ptrs = global_accu_ptr + offs_m * stride_global_accu
+   450	    tl.store(global_accu_ptrs, global_accu, mask=offs_m < num_tokens)
+   451	    global_entropy = tl.log(global_accu) + global_max - global_entropy_b  # entropy_a
+   452	    global_entropy_ptrs = global_entropy_ptr + offs_m * stride_global_entropy
+   453	    tl.store(global_entropy_ptrs, global_entropy, mask=offs_m < num_tokens)
+   454	    _store_selected_logprobs(
+   455	        global_logprobs_ptr,
+   456	        stride_global_logprobs,
+   457	        global_logprobs_scalar_ptr,
+   458	        offs_m,
+   459	        num_tokens,
+   460	        global_max + tl.log(global_accu),
+   461	        reduction,
+   462	        TOPK,
+   463	    )
+   464	
+   465	
+--- lines 634-660 ---
+   634	    entropy = torch.empty((num_tokens,), device=hidden.device, dtype=torch.float32)
+   635	    assert logprobs.is_contiguous() and entropy.is_contiguous()
+   636	
+   637	    maximum = torch.empty_like(entropy)
+   638	    accumulate_and_entropy_b = torch.empty((num_tokens * 2,), device=hidden.device, dtype=torch.float32)
+   639	    accumulate_and_entropy_b_view = accumulate_and_entropy_b.view(2, num_tokens)
+   640	    accumulate = accumulate_and_entropy_b_view[0, :]
+   641	    entropy_b = accumulate_and_entropy_b_view[1, :]
+   642	    assert maximum.is_contiguous() and accumulate.is_contiguous() and entropy_b.is_contiguous()
+   643	
+   644	    vocab_per_split = 1024
+   645	    assert vocab_per_split % 128 == 0
+   646	    num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
+   647	
+   648	    _max = torch.empty((num_tokens, num_splits), device=hidden.device, dtype=torch.float32)
+   649	    _accu = torch.empty((num_tokens, num_splits), device=hidden.device, dtype=torch.float32)
+   650	    _entropy_b = torch.empty((num_tokens, num_splits), device=hidden.device, dtype=torch.float32)
+   651	
+   652	    if REDUCTION == EntropyReductionEnum._None:
+   653	        _logprobs = logprobs
+   654	    else:
+   655	        _logprobs = torch.empty((num_tokens,), device=hidden.device, dtype=torch.float32)
+   656	
+   657	    assert _accu.is_contiguous() and _entropy_b.is_contiguous() and _max.is_contiguous()
+   658	    assert _accu.device.type != "cpu" and _entropy_b.device.type != "cpu" and _max.device.type != "cpu"
+   659	
+   660	    if _config._use_triton:

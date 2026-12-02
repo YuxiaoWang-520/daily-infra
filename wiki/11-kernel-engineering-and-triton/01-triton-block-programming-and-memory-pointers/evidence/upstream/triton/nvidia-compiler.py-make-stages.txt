@@ -1,0 +1,378 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: third_party/nvidia/backend/compiler.py (lines 119-181, 291-394, 423-475, 527-678)
+--- lines 119-181 ---
+   119	@dataclass(frozen=True)
+   120	class CUDAOptions:
+   121	    num_warps: int = 4
+   122	    num_ctas: int = 1
+   123	    num_stages: int = 3
+   124	    warp_size: int = 32
+   125	    # maxnreg corresponds to the ptx parameter .maxnreg, which controls the
+   126	    # maximum number of 32-bit registers used by one thread.
+   127	    maxnreg: Optional[int] = None
+   128	    # Limit resident CTAs per SM by reserving shared memory at launch time.
+   129	    # Other resource limits can reduce occupancy further. None adds no limit.
+   130	    max_occupancy: Optional[int] = None
+   131	    ptx_version: int = None
+   132	    ptx_options: Optional[str] = knobs.nvidia.ptxas_options
+   133	    ir_override: Optional[str] = None  # filename of a user-defined IR (*.{ttir|ttgir|llir|ptx})
+   134	    enable_fp_fusion: bool = False
+   135	    sched4reg: bool = False
+   136	    # Disable LLVM loop strength reduction for this kernel's code generation.
+   137	    disable_lsr: bool = False
+   138	    enable_reflect_ftz: bool = True  # ftz in libdevice
+   139	    launch_cooperative_grid: bool = False
+   140	    launch_pdl: bool = False
+   141	    clc: bool = False
+   142	    supported_fp8_dtypes: Tuple[str] = ("fp8e5", "fp8e4b15")
+   143	    deprecated_fp8_dot_operand_dtypes: Tuple[str] = ()
+   144	    default_dot_input_precision: str = "tf32"
+   145	    allowed_dot_input_precisions: Tuple[str] = ("tf32", "tf32x3", "ieee", 'bf16x3', 'bf16x6')
+   146	    max_num_imprecise_acc_default: bool = None
+   147	    extern_libs: dict = None
+   148	    debug: bool = False
+   149	    backend_name: str = 'cuda'
+   150	    sanitize_overflow: bool = True
+   151	    arch: str = None
+   152	    instrumentation_mode: str = ""
+   153	    fpsan_homomorphic_casts: bool = False
+   154	
+   155	    def __post_init__(self):
+   156	        if self.max_occupancy is not None and (type(self.max_occupancy) is not int or self.max_occupancy <= 0):
+   157	            raise ValueError("max_occupancy must be a positive integer or None")
+   158	        default_libdir = Path(__file__).parent / 'lib'
+   159	        extern_libs = {} if self.extern_libs is None else dict(self.extern_libs)
+   160	        if not extern_libs.get('libdevice', None):
+   161	            extern_libs['libdevice'] = knobs.nvidia.libdevice_path or str(default_libdir / 'libdevice.10.bc')
+   162	        profiling = is_enabled(self, "gsan-profile")
+   163	        if profiling and self.instrumentation_mode.strip() != "gsan-profile":
+   164	            raise ValueError("gsan-profile must run separately from other instrumentation")
+   165	        if is_enabled(self, "gsan") or profiling:
+   166	            gsan_lib = default_libdir / ("gsan-profile.ll" if profiling else "gsan.ll")
+   167	            if not gsan_lib.exists():
+   168	                raise FileNotFoundError(f"GSan runtime is missing at {gsan_lib}. "
+   169	                                        "Rebuild Triton to generate it.")
+   170	            extern_libs['gsan'] = str(gsan_lib)
+   171	
+   172	        object.__setattr__(self, 'extern_libs', tuple(extern_libs.items()))
+   173	        assert is_power_of_two(self.num_warps), "num_warps must be a power of 2"
+   174	        assert is_power_of_two(self.num_ctas), "num_ctas must be a power of 2"
+   175	
+   176	    def hash(self):
+   177	        hash_dict = dict(self.__dict__)
+   178	        hash_dict["extern_libs"] = tuple((k, file_hash(v)) for k, v in sorted(hash_dict["extern_libs"]))
+   179	        key = "_".join([f"{name}-{val}" for name, val in sorted(hash_dict.items())])
+   180	        return hashlib.sha256(key.encode("utf-8")).hexdigest()
+   181	
+--- lines 291-394 ---
+   291	    @staticmethod
+   292	    def make_ttir(mod, metadata, opt, capability):
+   293	        pm = ir.pass_manager(mod.context)
+   294	        pm.enable_debug()
+   295	        passes.common.add_inliner(pm)
+   296	        if capability // 10 < 9:
+   297	            passes.ttir.add_rewrite_tensor_descriptor_to_pointer(pm)
+   298	        passes.common.add_canonicalizer(pm)
+   299	        passes.ttir.add_combine(pm)
+   300	        passes.ttir.add_reorder_broadcast(pm)
+   301	        passes.common.add_cse(pm)
+   302	        passes.common.add_symbol_dce(pm)
+   303	        passes.ttir.add_loop_unroll(pm)
+   304	        pm.run(mod, 'make_ttir')
+   305	        return mod
+   306	
+   307	    @staticmethod
+   308	    def make_ttgir(mod, metadata, opt, capability):
+   309	        # Set maxnreg on all kernels, if it was provided.
+   310	        if opt.maxnreg is not None:
+   311	            mod.set_attr("ttg.maxnreg", ir.builder(mod.context).get_int32_attr(opt.maxnreg))
+   312	
+   313	        pm = ir.pass_manager(mod.context)
+   314	        dump_enabled = pm.enable_debug()
+   315	        emuTF32 = (capability // 10 >= 8)
+   316	        passes.ttir.add_convert_to_ttgpuir(pm, f"cuda:{capability}", opt.num_warps, 32, opt.num_ctas)
+   317	        if opt.clc:
+   318	            nvidia.passes.ttnvgpuir.add_to_clc(pm)
+   319	        # optimize TTGIR
+   320	        passes.ttgpuir.add_coalesce(pm)
+   321	        passes.ttgpuir.add_f32_dot_tc(pm, emuTF32)
+   322	        nvidia.passes.ttnvgpuir.add_assign_cga_layouts(pm)
+   323	        passes.ttgpuir.add_remove_layout_conversions(pm)
+   324	        nvidia.passes.ttnvgpuir.add_optimize_cta_locality(pm)
+   325	        passes.ttgpuir.add_remove_layout_conversions(pm)
+   326	        passes.ttgpuir.add_optimize_thread_locality(pm)
+   327	        passes.ttgpuir.add_accelerate_matmul(pm)
+   328	        nvidia.passes.ttnvgpuir.add_check_matmul_two_cta(pm)
+   329	        passes.ttgpuir.add_remove_layout_conversions(pm)
+   330	        passes.ttgpuir.add_optimize_dot_operands(pm, capability >= 80)
+   331	        nvidia.passes.ttnvgpuir.add_optimize_descriptor_encoding(pm)
+   332	        passes.ttir.add_loop_aware_cse(pm)
+   333	        if capability // 10 in [8, 9]:
+   334	            passes.ttgpuir.add_fuse_nested_loops(pm)
+   335	            passes.common.add_canonicalizer(pm)
+   336	            passes.ttir.add_triton_licm(pm)
+   337	            passes.common.add_canonicalizer(pm)
+   338	            passes.ttgpuir.add_combine_tensor_select_and_if(pm)
+   339	            nvidia.passes.hopper.add_hopper_warpspec(pm, opt.num_stages, dump_enabled)
+   340	            passes.ttgpuir.add_assign_latencies(pm, opt.num_stages)
+   341	            passes.ttgpuir.add_schedule_loops(pm)
+   342	            passes.ttgpuir.add_pipeline(pm, opt.num_stages, dump_enabled)
+   343	        elif capability // 10 >= 10:
+   344	            passes.ttgpuir.add_fuse_nested_loops(pm)
+   345	            passes.common.add_canonicalizer(pm)
+   346	            passes.ttir.add_triton_licm(pm)
+   347	            passes.ttgpuir.add_optimize_accumulator_init(pm)
+   348	            passes.ttgpuir.add_hoist_tmem_alloc(pm, False)
+   349	            nvidia.passes.ttnvgpuir.add_promote_lhs_to_tmem(pm)
+   350	            passes.ttgpuir.add_assign_latencies(pm, opt.num_stages)
+   351	            passes.ttgpuir.add_schedule_loops(pm)
+   352	            passes.ttgpuir.add_warp_specialize(pm, opt.num_stages)
+   353	            passes.ttgpuir.add_pipeline(pm, opt.num_stages, dump_enabled)
+   354	            passes.ttgpuir.add_optimize_partition_warps(pm)
+   355	            passes.ttgpuir.add_combine_tensor_select_and_if(pm)
+   356	            # hoist again and allow hoisting out of if statements
+   357	            passes.ttgpuir.add_hoist_tmem_alloc(pm, True)
+   358	            nvidia.passes.ttnvgpuir.add_remove_tmem_tokens(pm)
+   359	        else:
+   360	            passes.ttir.add_triton_licm(pm)
+   361	        passes.common.add_canonicalizer(pm)
+   362	        passes.ttir.add_loop_aware_cse(pm)
+   363	        if capability // 10 == 8:
+   364	            passes.ttgpuir.add_prefetch(pm)
+   365	        passes.ttgpuir.add_optimize_dot_operands(pm, capability >= 80)
+   366	        passes.ttgpuir.add_coalesce_async_copy(pm)
+   367	        nvidia.passes.ttnvgpuir.add_optimize_tmem_layouts(pm)
+   368	        nvidia.passes.ttnvgpuir.add_tmem_load_reduce(pm)
+   369	        if capability // 10 >= 9:
+   370	            nvidia.passes.ttnvgpuir.add_tma_lowering(pm)
+   371	        if capability // 10 >= 10:
+   372	            nvidia.passes.ttnvgpuir.add_lower_clc(pm)
+   373	        passes.ttgpuir.add_remove_layout_conversions(pm)
+   374	        nvidia.passes.ttnvgpuir.add_interleave_tmem(pm)
+   375	        passes.ttgpuir.add_reduce_data_duplication(pm)
+   376	        passes.ttgpuir.add_reorder_instructions(pm)
+   377	        passes.ttir.add_loop_aware_cse(pm)
+   378	        passes.common.add_symbol_dce(pm)
+   379	        nvidia.passes.ttnvgpuir.add_lower_mma(pm)
+   380	        nvidia.passes.ttnvgpuir.add_hoist_mbarrier_lifecycle(pm, capability)
+   381	        passes.common.add_sccp(pm)
+   382	        passes.common.add_cse(pm)
+   383	        passes.common.add_canonicalizer(pm)
+   384	        if is_enabled(opt, "fpsan"):
+   385	            passes.ttgpuir.add_fp_sanitizer(pm, opt.fpsan_homomorphic_casts)
+   386	            passes.ttgpuir.add_remove_layout_conversions(pm, True)
+   387	            passes.common.add_canonicalizer(pm)
+   388	            passes.common.add_cse(pm)
+   389	
+   390	        nvidia.passes.ttnvgpuir.add_insert_remote_shared_store_barriers(pm, capability)
+   391	        pm.run(mod, 'make_ttgir')
+   392	        metadata["tensordesc_meta"] = mod.get_tensordesc_metadata()
+   393	        return mod
+   394	
+--- lines 423-475 ---
+   423	    def make_llir(self, src, metadata, options, capability):
+   424	        ptx_version = get_ptx_version_from_options(options, self.target.arch)
+   425	
+   426	        consan = is_enabled(options, "consan")
+   427	        mod = src
+   428	        # TritonGPU -> LLVM-IR (MLIR)
+   429	        pm = ir.pass_manager(mod.context)
+   430	        pm.enable_debug()
+   431	
+   432	        if is_enabled(options, "gsan") or is_enabled(options, "gsan-profile"):
+   433	            # GSan introduces layout conversions, so it must run before shared-memory allocation.
+   434	            passes.ttgpuir.add_global_sanitizer(pm)
+   435	
+   436	        passes.ttgpuir.add_combine_tensor_select_and_if(pm)
+   437	        passes.ttgpuir.add_allocate_warp_groups(pm, consan)
+   438	        if not consan and not is_enabled(options, "gsan"):
+   439	            passes.ttgpuir.add_optimize_thread_regions(pm)
+   440	        passes.convert.add_scf_to_cf(pm)
+   441	        if consan:
+   442	            passes.ttgpuir.add_prepare_consan_captures(pm, "nvidia")
+   443	        passes.gluon.add_inliner(pm)
+   444	        nvidia.passes.ttgpuir.add_allocate_shared_memory_nv(pm, capability, ptx_version)
+   445	        nvidia.passes.ttnvgpuir.add_allocate_tensor_memory(pm)
+   446	        # Instrumentation point here so an extension can override IRs above (e.g., ttir and ttgir).
+   447	        instrument(pm, point="ttgpuir-to-llvmir", context=mod.context)
+   448	        nvidia.passes.ttnvgpuir.add_proxy_fence_insertion(pm, capability)
+   449	        nvidia.passes.ttgpuir.add_membar(pm, capability, ptx_version)
+   450	        if consan:
+   451	            passes.ttgpuir.add_concurrency_sanitizer(pm)
+   452	            passes.gluon.add_canonicalizer(pm)
+   453	            passes.common.add_cse(pm)
+   454	        nvidia.passes.ttnvgpuir.add_cluster_barrier_mbar_allocator(pm)
+   455	        passes.ttgpuir.add_allocate_global_scratch_memory(pm)
+   456	        nvidia.passes.ttgpuir.add_to_llvmir(pm, capability, ptx_version, consan)
+   457	        nvidia.passes.ttnvgpuir.add_initialize_ws_cluster_barriers(pm, capability, ptx_version)
+   458	        passes.ttgpuir.add_canonicalize_llvm_ir(pm, consan)
+   459	        passes.common.add_cse(pm)
+   460	        # Lower Proton segment values before warp specialization captures partition operands.
+   461	        instrument(pm, point="llvmir-to-llvm", context=mod.context)
+   462	        nvidia.passes.ttnvgpuir.add_warp_specialize_to_llvm(pm)
+   463	        nvidia.passes.ttnvgpuir.add_nvgpu_to_llvm(pm, consan)
+   464	        passes.common.add_canonicalizer(pm)
+   465	        passes.common.add_cse(pm)
+   466	        passes.common.add_symbol_dce(pm)
+   467	        passes.convert.add_nvvm_to_llvm(pm)
+   468	
+   469	        if not knobs.compilation.disable_line_info and not knobs.compilation.dump_ir_extract_di_local_variables:
+   470	            passes.llvmir.add_di_scope(pm)
+   471	
+   472	        pm.run(mod, 'make_llir')
+   473	
+   474	        if knobs.compilation.dump_ir_extract_di_local_variables:
+   475	            # comments below on why separate it
+--- lines 527-678 ---
+   527	        # Get some metadata
+   528	        # warp-specialization mutates num_warps
+   529	        total_num_warps = src.get_int_attr("ttg.total-num-warps")
+   530	        if total_num_warps is not None:
+   531	            metadata["num_warps"] = total_num_warps
+   532	        metadata["shared"] = src.get_int_attr("ttg.shared")
+   533	        metadata["tmem_size"] = src.get_int_attr("ttg.tensor_memory_size")
+   534	        metadata["global_scratch_size"] = src.get_int_attr("ttg.global_scratch_memory_size") or 0
+   535	        metadata["global_scratch_align"] = src.get_int_attr("ttg.global_scratch_memory_alignment") or 1
+   536	        metadata["profile_scratch_size"] = src.get_int_attr("ttg.profile_scratch_memory_size") or 0
+   537	        metadata["profile_scratch_align"] = src.get_int_attr("ttg.profile_scratch_memory_alignment") or 1
+   538	
+   539	        # Add Triton and LLVM versions to the dumped IR.
+   540	        if knobs.compilation.dump_ir:
+   541	            llvm.add_version_info(llvm_mod)
+   542	        ret = str(llvm_mod)
+   543	        del llvm_mod
+   544	        del context
+   545	        return ret
+   546	
+   547	    def make_ptx(self, src, metadata, opt, capability):
+   548	        ptx_version = get_ptx_version_from_options(opt, self.target.arch)
+   549	
+   550	        triple = 'nvptx64-nvidia-cuda'
+   551	
+   552	        proc = sm_arch_from_capability(capability)
+   553	        features = get_features(opt, capability)
+   554	        flags = get_llvm_flags()
+   555	        enable_fpsan = is_enabled(opt, "fpsan")
+   556	        ret = llvm.translate_to_asm(src, triple, proc, features, flags, opt.enable_fp_fusion, False, enable_fpsan,
+   557	                                    sched4reg=opt.sched4reg, enable_fpsan=enable_fpsan, disable_lsr=opt.disable_lsr,
+   558	                                    abi="shortptr")
+   559	        # Find kernel names (there should only be one)
+   560	        names = re.findall(r".visible .entry ([a-zA-Z_][a-zA-Z0-9_]*)", ret)
+   561	        assert len(names) == 1
+   562	        metadata["name"] = names[0]
+   563	        # post-process
+   564	        ptx_version = f'{ptx_version//10}.{ptx_version%10}'
+   565	        ret = re.sub(r'\.version \d+\.\d+', f'.version {ptx_version}', ret, flags=re.MULTILINE)
+   566	        ret = re.sub(r'\.target sm_\d+', f'.target sm_{capability}', ret, flags=re.MULTILINE)
+   567	        if not knobs.compilation.dump_ir_extract_di_local_variables:
+   568	            # Remove the debug flag that prevents ptxas from optimizing the code
+   569	            # Note: if this flag is removed, the source var name and type info will be lost when ptx was compiled into cubin
+   570	            #           and we may not be able to see them in cuda-gdb
+   571	            ret = re.sub(r",\s*debug|debug,\s*", "", ret)
+   572	        if knobs.nvidia.dump_nvptx:
+   573	            print("// -----// NVPTX Dump //----- //")
+   574	            print(ret)
+   575	        return ret
+   576	
+   577	    def make_cubin(self, src, metadata, opt, capability):
+   578	        ptxas = get_ptxas(self.target.arch).path
+   579	        with tempfile.NamedTemporaryFile(delete=False, mode='w', suffix='.ptx') as fsrc, \
+   580	            tempfile.NamedTemporaryFile(delete=False, mode='r', suffix='.log') as flog:
+   581	            fsrc.write(src)
+   582	            fsrc.flush()
+   583	            fbin = fsrc.name + '.o'
+   584	
+   585	            debug_info = []
+   586	            if knobs.compilation.disable_line_info:
+   587	                # This option is ignored if used without -lineinfo
+   588	                debug_info += ["-lineinfo", "-suppress-debug-info"]
+   589	            elif knobs.nvidia.disable_ptxas_opt:
+   590	                # Synthesize complete debug info
+   591	                debug_info += ["-g"]
+   592	            else:
+   593	                # Only emit line info
+   594	                debug_info += ["-lineinfo"]
+   595	
+   596	            fmad = [] if opt.enable_fp_fusion else ["--fmad=false"]
+   597	            arch = sm_arch_from_capability(capability)
+   598	
+   599	            # Disable ptxas optimizations if requested
+   600	            disable_opt = ['--opt-level', '0'] if knobs.nvidia.disable_ptxas_opt else []
+   601	
+   602	            # Accept more ptxas options if provided
+   603	            ptx_extra_options = opt.ptx_options.split(" ") if opt.ptx_options else []
+   604	
+   605	            # -Ofc mid miscompiles some large ConSan kernels into invalid global
+   606	            # accesses; -O1 keeps compile time reasonable without that ptxas bug.
+   607	            if (not knobs.nvidia.disable_ptxas_opt and any(is_enabled(opt, mode) for mode in ["consan", "fpsan"])):
+   608	                ptx_extra_options += ["--opt-level", "1"]
+   609	
+   610	            # Add --regAllocOptLevel=2 to work around ptxas 13.x bug
+   611	            reg_alloc = ['--regAllocOptLevel=2']
+   612	
+   613	            ptxas_cmd = [
+   614	                ptxas, *debug_info, *fmad, '-v', *disable_opt, *reg_alloc, *ptx_extra_options, f'--gpu-name={arch}',
+   615	                fsrc.name, '-o', fbin
+   616	            ]
+   617	            try:
+   618	                subprocess.run(ptxas_cmd, check=True, close_fds=False, stderr=flog)
+   619	                if knobs.nvidia.dump_ptxas_log:
+   620	                    with open(flog.name) as log_file:
+   621	                        print(log_file.read())
+   622	
+   623	                if os.path.exists(fsrc.name):
+   624	                    os.remove(fsrc.name)
+   625	                if os.path.exists(flog.name):
+   626	                    os.remove(flog.name)
+   627	            except subprocess.CalledProcessError as e:
+   628	                with open(flog.name) as log_file:
+   629	                    log = log_file.read()
+   630	                if os.path.exists(flog.name):
+   631	                    os.remove(flog.name)
+   632	
+   633	                if e.returncode == 255:
+   634	                    error = 'Internal Triton PTX codegen error'
+   635	                elif e.returncode == 128 + signal.SIGSEGV:
+   636	                    error = '`ptxas` raised SIGSEGV'
+   637	                else:
+   638	                    error = f'`ptxas` failed with error code {e.returncode}'
+   639	
+   640	                error = (f"{error}\n"
+   641	                         f"`ptxas` stderr:\n{log}\n"
+   642	                         f'Repro command: {" ".join(ptxas_cmd)}\n')
+   643	
+   644	                print(f"""
+   645	
+   646	================================================================
+   647	{error}
+   648	
+   649	{src}
+   650	================================================================
+   651	please share the reproducer above with Triton project.
+   652	""")
+   653	                raise PTXASError(error)
+   654	
+   655	            with open(fbin, 'rb') as f:
+   656	                cubin = f.read()
+   657	            if os.path.exists(fbin):
+   658	                os.remove(fbin)
+   659	        return cubin
+   660	
+   661	    def add_stages(self, stages, options, language):
+   662	        capability = self._parse_arch(options.arch)
+   663	        if language == Language.TRITON:
+   664	            stages["ttir"] = lambda src, metadata: self.make_ttir(src, metadata, options, capability)
+   665	            stages["ttgir"] = lambda src, metadata: self.make_ttgir(src, metadata, options, capability)
+   666	        elif language == Language.GLUON:
+   667	            stages["glir"] = lambda src, metadata: src
+   668	            stages["ttgir"] = lambda src, metadata: self.gluon_to_ttgir(src, metadata, options, capability)
+   669	        stages["llir"] = lambda src, metadata: self.make_llir(src, metadata, options, capability)
+   670	        stages["ptx"] = lambda src, metadata: self.make_ptx(src, metadata, options, self.target.arch)
+   671	        stages["cubin"] = lambda src, metadata: self.make_cubin(src, metadata, options, self.target.arch)
+   672	        if knobs.runtime.add_stages_inspection_hook is not None:
+   673	            knobs.runtime.add_stages_inspection_hook(self, stages, options, language, capability)
+   674	
+   675	    @functools.lru_cache()
+   676	    def hash(self):
+   677	        version = get_ptxas_version(self.target.arch)
+   678	        return f'{version}-{self.target.arch}'

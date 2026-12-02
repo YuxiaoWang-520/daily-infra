@@ -1,0 +1,77 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/ScheduleLoops.cpp#L154-L226
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 154-226
+
+   154	CoarseSchedule scheduleKeyOps(scf::ForOp forOp,
+   155	                              const DenseMap<Operation *, int> &opLatency) {
+   156	  llvm::MapVector<Operation *, int> opToStage;
+   157	  // Find terminator for later reference
+   158	  auto terminator = cast<scf::YieldOp>(forOp.getBody()->getTerminator());
+   159	  // Determine all operations that have a non-zero latency
+   160	  SmallVector<Operation *> latOps;
+   161	  for (auto &op : forOp.getBody()->without_terminator()) {
+   162	    if (opLatency.contains(&op))
+   163	      latOps.push_back(&op);
+   164	  }
+   165	  // If no latency ops, nothing to schedule
+   166	  if (latOps.empty())
+   167	    return CoarseSchedule(0);
+   168	
+   169	  DominanceInfo domInfo(forOp);
+   170	  // Compute the longest path to the yield for each operation reachable
+   171	  // from any latency operation.
+   172	  DenseMap<Operation *, int> distance;
+   173	  std::function<int(Operation *)> computeDistance = [&](Operation *op) -> int {
+   174	    auto it = distance.find(op);
+   175	    if (it != distance.end())
+   176	      return it->second;
+   177	    // Compute max distance among all users that are inside the loop body
+   178	    int maxDist = -1;
+   179	    for (Operation *user : op->getUsers()) {
+   180	      // Only consider users inside the same block and not the terminator
+   181	      Operation *inBlockUser = forOp.getBody()->findAncestorOpInBlock(*user);
+   182	      if (!inBlockUser || inBlockUser == terminator)
+   183	        continue;
+   184	      int distUser = computeDistance(inBlockUser);
+   185	      if (distUser > maxDist)
+   186	        maxDist = distUser;
+   187	    }
+   188	    int lat = 0;
+   189	    if (opLatency.contains(op))
+   190	      lat = opLatency.lookup(op);
+   191	    // If an op has no users (maxDist == -1) but has latency, we include its
+   192	    // latency otherwise it contributes 0 to the distance.
+   193	    int d = lat + (maxDist < 0 ? 0 : maxDist);
+   194	    distance[op] = d;
+   195	    return d;
+   196	  };
+   197	
+   198	  // Compute distances for all latency-starting ops
+   199	  int maxDistance = 0;
+   200	  for (Operation *latOp : latOps) {
+   201	    int d = computeDistance(latOp);
+   202	    if (d > maxDistance)
+   203	      maxDistance = d;
+   204	  }
+   205	
+   206	  // Assign stage to each op reachable from a latency op
+   207	  for (auto [op, dist] : distance) {
+   208	    // We only schedule ops that are downstream of a latency op
+   209	    // (had a non-negative distance due to a latency op).
+   210	    if (dist >= 0)
+   211	      opToStage[op] = maxDistance - dist;
+   212	  }
+   213	
+   214	  auto stages = llvm::make_second_range(opToStage);
+   215	  int maxStage = *llvm::max_element(stages);
+   216	  CoarseSchedule schedule(maxStage + 1);
+   217	  SmallVector<CoarseSchedule::Cluster> clusters(maxStage + 1);
+   218	  for (int i = 0; i <= maxStage; i++) {
+   219	    clusters[i] = schedule.clusters.newAtBack();
+   220	  }
+   221	  // Assign ops to the clusters in reverse-stage order;
+   222	  // ops with higher stage numbers are assigned first. This way we will
+   223	  // end up with roughly reverse program order in the clusters.
+   224	  for (auto [op, stage] : opToStage)
+   225	    schedule.insert(op, stage, clusters[maxStage - stage]);
+   226	

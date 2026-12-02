@@ -1,0 +1,76 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/testing.py (L288-L359)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/triton/testing.py#L288-L359
+
+  288: def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_mode="mean"):
+  289:     """
+  290:     Benchmark the runtime of the provided function. By default, returns the mean runtime (in milliseconds) of :code:`fn` as a single float.
+  291: 
+  292:     :param fn: Function to benchmark
+  293:     :type fn: Callable
+  294:     :param warmup: Warmup time (in ms). Controls how long the function is run before timing begins.
+  295:     :type warmup: int
+  296:     :param rep: Repetition time (in ms). Controls the total duration of the timed runs.
+  297:     :type rep: int
+  298:     :param grad_to_none: Reset the gradient of the provided tensors to None before each run,
+  299:         to avoid gradient accumulation affecting timing.
+  300:     :type grad_to_none: list[torch.Tensor], optional
+  301:     :param quantiles: If provided, return these quantiles of the runtime distribution instead
+  302:         of a summary statistic. For example, ``[0.2, 0.5, 0.8]`` returns the 20th, 50th, and
+  303:         80th percentile runtimes in ms. When set, ``return_mode`` is ignored.
+  304:     :type quantiles: list[float], optional
+  305:     :param return_mode: The summary statistic to return when ``quantiles`` is not set.
+  306:         ``"mean"`` and ``"median"`` return a single float. ``"min"`` and ``"max"`` return
+  307:         the fastest and slowest run respectively. ``"all"`` returns the raw list of
+  308:         per-run timings in ms. Default is ``"mean"``.
+  309:     :type return_mode: str
+  310:     :return: The runtime(s) in milliseconds: a single float for a scalar ``return_mode``, or a list of floats if ``quantiles`` is set or ``return_mode="all"``.
+  311:     :rtype: float | list[float]
+  312:     """
+  313:     assert return_mode in ["min", "max", "mean", "median", "all"]
+  314: 
+  315:     di = runtime.driver.active.get_device_interface()
+  316: 
+  317:     fn()
+  318:     di.synchronize()
+  319: 
+  320:     cache = runtime.driver.active.get_empty_cache_for_benchmark()
+  321: 
+  322:     # Estimate the runtime of the function
+  323:     start_event = di.Event(enable_timing=True)
+  324:     end_event = di.Event(enable_timing=True)
+  325:     start_event.record()
+  326:     for _ in range(5):
+  327:         runtime.driver.active.clear_cache(cache)
+  328:         fn()
+  329:     end_event.record()
+  330:     di.synchronize()
+  331:     estimate_ms = start_event.elapsed_time(end_event) / 5
+  332: 
+  333:     # compute number of warmup and repeat
+  334:     n_warmup = max(1, int(warmup / estimate_ms))
+  335:     n_repeat = max(1, int(rep / estimate_ms))
+  336:     start_event = [di.Event(enable_timing=True) for i in range(n_repeat)]
+  337:     end_event = [di.Event(enable_timing=True) for i in range(n_repeat)]
+  338:     # Warm-up
+  339:     for _ in range(n_warmup):
+  340:         fn()
+  341:     # Benchmark
+  342:     for i in range(n_repeat):
+  343:         # we don't want `fn` to accumulate gradient values
+  344:         # if it contains a backward pass. So we clear the
+  345:         # provided gradients
+  346:         if grad_to_none is not None:
+  347:             for x in grad_to_none:
+  348:                 x.grad = None
+  349:         # we clear the L2 cache before each run
+  350:         runtime.driver.active.clear_cache(cache)
+  351:         # record time of `fn`
+  352:         start_event[i].record()
+  353:         fn()
+  354:         end_event[i].record()
+  355:     # Record clocks
+  356:     di.synchronize()
+  357:     times = [s.elapsed_time(e) for s, e in zip(start_event, end_event)]
+  358:     return _summarize_statistics(times, quantiles, return_mode)
+  359: 

@@ -1,0 +1,82 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/gluon/03-async-copy.py#L257-L334
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 257-334
+
+   257	@gluon.jit
+   258	def issue_loads(copy_idx, a_smem, b_smem, a_ptrs, ystride_a, b_ptrs, xmask, ynumel, y_idx, ystride_b,
+   259	                YBLOCK: gl.constexpr, num_buffers: gl.constexpr):
+   260	    # Masking the loads by yoffs < ynumel will handle the case where there
+   261	    # are fewer blocks to copy than `num_buffers-1`.
+   262	    yoffs = copy_idx * YBLOCK + y_idx
+   263	    mask = xmask & (yoffs < ynumel)[None, :]
+   264	    cp.async_load(a_smem.index(copy_idx % num_buffers),  #
+   265	                  a_ptrs + ystride_a * yoffs[None, :], mask)
+   266	    cp.async_load(b_smem.index(copy_idx % num_buffers),  #
+   267	                  b_ptrs + ystride_b * yoffs[None, :], mask)
+   268	    cp.commit_group()
+   269	    return copy_idx + 1
+   270	
+   271	
+   272	@gluon.jit
+   273	def perform_add(read_idx, a_smem, b_smem, c_ptrs, ynumel, ystride_c, y_idx, xmask, YBLOCK: gl.constexpr,
+   274	                num_buffers: gl.constexpr, layout: gl.constexpr):
+   275	    a_val = a_smem.index(read_idx % num_buffers).load(layout)
+   276	    b_val = b_smem.index(read_idx % num_buffers).load(layout)
+   277	    c_val = a_val + b_val
+   278	    yoffs = read_idx * YBLOCK + y_idx
+   279	    mask = xmask & (yoffs < ynumel)[None, :]
+   280	    gl.store(c_ptrs + ystride_c * yoffs[None, :], c_val, mask=mask)
+   281	    return read_idx + 1
+   282	
+   283	
+   284	@gluon.jit
+   285	def elementwise_add_pipelined_kernel(  #
+   286	        a_ptr, b_ptr, c_ptr, xnumel, ynumel,  #
+   287	        xstride_a, ystride_a, xstride_b, ystride_b, xstride_c, ystride_c,  #
+   288	        XBLOCK: gl.constexpr, YBLOCK: gl.constexpr,  #
+   289	        smem_layout: gl.constexpr, num_buffers: gl.constexpr,  #
+   290	):
+   291	    pid = gl.program_id(0)
+   292	    layout: gl.constexpr = gl.BlockedLayout([1, 1], [1, 32], [1, 4], [1, 0])
+   293	    xoffs = pid * XBLOCK + gl.arange(0, XBLOCK, gl.SliceLayout(1, layout))
+   294	    a_ptrs = a_ptr + xstride_a * xoffs[:, None]
+   295	    b_ptrs = b_ptr + xstride_b * xoffs[:, None]
+   296	    c_ptrs = c_ptr + xstride_c * xoffs[:, None]
+   297	
+   298	    y_idx = gl.arange(0, YBLOCK, gl.SliceLayout(0, layout))
+   299	    xmask = (xoffs < xnumel)[:, None]
+   300	
+   301	    # New: declare multi-buffered shared memory by adding a pipelining dimension
+   302	    # to the descriptors.
+   303	    dtype: gl.constexpr = a_ptr.dtype.element_ty
+   304	    a_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], layout=smem_layout)
+   305	    b_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], layout=smem_layout)
+   306	    copy_idx = 0
+   307	    read_idx = 0
+   308	
+   309	    # Peel the `num_buffers-1` iterations from the inner loop to prefetch the
+   310	    # first set of copies, filling our pipeline.
+   311	    for _ in gl.static_range(num_buffers - 1):
+   312	        copy_idx = issue_loads(copy_idx, a_smem, b_smem, a_ptrs, ystride_a, b_ptrs, xmask, ynumel, y_idx, ystride_b,
+   313	                               YBLOCK, num_buffers)
+   314	
+   315	    # Inner loop iterations with overlapped copies and compute. This is the
+   316	    # steady state of the pipeline.
+   317	    for _ in range(gl.cdiv(ynumel, YBLOCK) - (num_buffers - 1)):
+   318	        # Issue the overlapped copy.
+   319	        copy_idx = issue_loads(copy_idx, a_smem, b_smem, a_ptrs, ystride_a, b_ptrs, xmask, ynumel, y_idx, ystride_b,
+   320	                               YBLOCK, num_buffers)
+   321	
+   322	        # Wait for `num_buffers-1` copies to complete, which is the last issued
+   323	        # copy. We can process that buffer.
+   324	        cp.wait_group(num_buffers - 1)
+   325	        read_idx = perform_add(read_idx, a_smem, b_smem, c_ptrs, ynumel, ystride_c, y_idx, xmask, YBLOCK, num_buffers,
+   326	                               layout)
+   327	
+   328	    # Peeled iterations to drain the pipeline.
+   329	    for i in gl.static_range(num_buffers - 1):
+   330	        cp.wait_group(num_buffers - 2 - i)
+   331	        read_idx = perform_add(read_idx, a_smem, b_smem, c_ptrs, ynumel, ystride_c, y_idx, xmask, YBLOCK, num_buffers,
+   332	                               layout)
+   333	
+   334	

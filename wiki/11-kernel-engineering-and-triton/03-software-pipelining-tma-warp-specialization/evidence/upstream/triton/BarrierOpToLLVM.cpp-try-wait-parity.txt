@@ -1,0 +1,26 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/third_party/nvidia/lib/TritonNVIDIAGPUToLLVM/BarrierOpToLLVM.cpp#L366-L387
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 366-387
+
+   366	      if (!predicated) {
+   367	        ptx = R"(
+   368	{
+   369		.reg .pred complete;
+   370		waitLoop:
+   371		mbarrier.try_wait.parity.shared::cta.b64 complete, [$0], $1;
+   372		@!complete bra.uni waitLoop;
+   373	}
+   374	)";
+   375	      } else {
+   376	        ptx = R"(
+   377	{
+   378		@!$2 bra.uni skipWait;
+   379		.reg .pred complete;
+   380		waitLoop:
+   381		mbarrier.try_wait.parity.shared::cta.b64 complete, [$0], $1;
+   382		@!complete bra.uni waitLoop;
+   383		skipWait:
+   384	}
+   385	)";
+   386	      }
+   387	    }

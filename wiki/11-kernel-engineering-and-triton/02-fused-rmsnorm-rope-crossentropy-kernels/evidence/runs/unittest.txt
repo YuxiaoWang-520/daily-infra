@@ -1,0 +1,29 @@
+test_all_ignored_targets_and_mixed_all_ignored_chunk_no_nan (test_answers.TestExercise1LinearCrossEntropy.test_all_ignored_targets_and_mixed_all_ignored_chunk_no_nan) ... ok
+test_all_reductions_temperature_and_transposed_weight_match_autograd (test_answers.TestExercise1LinearCrossEntropy.test_all_reductions_temperature_and_transposed_weight_match_autograd) ... ok
+test_edge_cases_compute_grads_false_int32_ignore_zero_unit_shape_fp16_fp64 (test_answers.TestExercise1LinearCrossEntropy.test_edge_cases_compute_grads_false_int32_ignore_zero_unit_shape_fp16_fp64) ... ok
+test_extreme_logit_magnitudes_remain_numerically_stable (test_answers.TestExercise1LinearCrossEntropy.test_extreme_logit_magnitudes_remain_numerically_stable) ... ok
+test_linear_ce_validation_errors (test_answers.TestExercise1LinearCrossEntropy.test_linear_ce_validation_errors) ... ok
+test_requires_grad_inputs_retain_zero_autograd_saved_tensors (test_answers.TestExercise1LinearCrossEntropy.test_requires_grad_inputs_retain_zero_autograd_saved_tensors) ... ok
+test_bf16_and_fp16_forward_and_backward_bounds (test_answers.TestExercise1RMSNorm.test_bf16_and_fp16_forward_and_backward_bounds) ... ok
+test_fp32_forward_and_backward_match_autograd_3d (test_answers.TestExercise1RMSNorm.test_fp32_forward_and_backward_match_autograd_3d) ... ok
+test_fp64_large_magnitude_avoids_fp32_overflow (test_answers.TestExercise1RMSNorm.test_fp64_large_magnitude_avoids_fp32_overflow) ... ok
+test_rmsnorm_validation_errors (test_answers.TestExercise1RMSNorm.test_rmsnorm_validation_errors) ... ok
+test_hand_worked_4dim_vector_both_layouts (test_answers.TestExercise1RoPE.test_hand_worked_4dim_vector_both_layouts) ... ok
+test_independent_4d_reference_gqa_partial_and_non_contiguous_qkv (test_answers.TestExercise1RoPE.test_independent_4d_reference_gqa_partial_and_non_contiguous_qkv) ... ok
+test_rope_fp16_bf16_and_fp64_large_magnitude (test_answers.TestExercise1RoPE.test_rope_fp16_bf16_and_fp64_large_magnitude) ... ok
+test_rope_validation_errors (test_answers.TestExercise1RoPE.test_rope_validation_errors) ... ok
+test_qwen_scale_linear_ce_logits_wall_and_verl_liger_hbm (test_answers.TestExercise2AnalyticalModels.test_qwen_scale_linear_ce_logits_wall_and_verl_liger_hbm) ... ok
+test_qwen_scale_rmsnorm_byte_ledger_and_variants (test_answers.TestExercise2AnalyticalModels.test_qwen_scale_rmsnorm_byte_ledger_and_variants) ... ok
+test_qwen_scale_rope_byte_ledger_and_partial_rotary (test_answers.TestExercise2AnalyticalModels.test_qwen_scale_rope_byte_ledger_and_partial_rotary) ... ok
+test_vocab_sweep_returns_expected_matrix (test_answers.TestExercise2AnalyticalModels.test_vocab_sweep_returns_expected_matrix) ... ok
+test_dataclass_identity_and_field_parity (test_answers.TestExerciseParity.test_dataclass_identity_and_field_parity) ... ok
+test_function_signature_parity_and_not_implemented (test_answers.TestExerciseParity.test_function_signature_parity_and_not_implemented) ... ok
+test_runner_cli_subprocess_without_bytecode (test_answers.TestRunnerSafety.test_runner_cli_subprocess_without_bytecode) ... ok
+test_runner_rejects_empty_traversal_symlink_ancestor_and_dangling_target (test_answers.TestRunnerSafety.test_runner_rejects_empty_traversal_symlink_ancestor_and_dangling_target) ... ok
+test_runner_writes_valid_json_and_refuses_existing_file (test_answers.TestRunnerSafety.test_runner_writes_valid_json_and_refuses_existing_file) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 0.828s
+
+OK
+Saved /private/var/folders/p8/mmqst5cd44b1_qqggms3w5th0000gn/T/tmp_15orjb7/run_out/results.json from CPU experiments and analytical models.

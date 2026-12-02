@@ -1,0 +1,131 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/testing.py (L160-L286)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/triton/testing.py#L160-L286
+
+  160:         # warmup
+  161:         fn()
+  162:         if grad_to_none is not None:
+  163:             for x in grad_to_none:
+  164:                 x.detach_()
+  165:                 x.requires_grad_(True)
+  166:                 x.grad = None
+  167:         # step 1 - we estimate the amount of time the kernel call takes
+  168:         # NOTE: this estimate isn't super accurate because the GPU isn't warmed up at this point
+  169:         #       but it is probably good enough
+  170:         # NOTE: we don't use a graph to estimate the runtime because creating a graph is expensive,
+  171:         #       ~300ms on A100, so we default to the same method used in `do_bench` (minus the L2
+  172:         #       cache flush).
+  173:         start_event = torch.cuda.Event(enable_timing=True)
+  174:         end_event = torch.cuda.Event(enable_timing=True)
+  175:         start_event.record()
+  176:         for _ in range(5):
+  177:             fn()
+  178:         end_event.record()
+  179:         torch.cuda.synchronize()
+  180:         estimate_ms = start_event.elapsed_time(end_event) / 5
+  181:         # Rewrite to avoid possible division by 0 issues with fast benchmarks
+  182:         if estimate_ms == 0:
+  183:             n_repeat = 1000
+  184:         else:
+  185:             n_repeat = max(1, int(rep / estimate_ms))
+  186:         # step 2 - construct a cuda graph with `n_repeat` unrolled function calls to minimize
+  187:         # host overhead
+  188:         g = torch.cuda.CUDAGraph()
+  189:         with cuda_graph_without_gc(g):
+  190:             for _ in range(n_repeat):
+  191:                 if grad_to_none is not None:
+  192:                     for x in grad_to_none:
+  193:                         x.grad = None
+  194:                 fn()
+  195:         torch.cuda.synchronize()
+  196:         # measure time and return
+  197:         ret = []
+  198:         n_retries = 10
+  199:         for _ in range(n_retries):
+  200:             start_event = torch.cuda.Event(enable_timing=True)
+  201:             end_event = torch.cuda.Event(enable_timing=True)
+  202:             start_event.record()
+  203:             g.replay()
+  204:             end_event.record()
+  205:             torch.cuda.synchronize()
+  206:             ret += [start_event.elapsed_time(end_event) / n_repeat]
+  207:         return _summarize_statistics(ret, quantiles, return_mode)
+  208: 
+  209: 
+  210: def do_bench_cudagraph_proton(fn, rep=20, grad_to_none=None, quantiles=None, return_mode="mean"):
+  211:     """
+  212:     Benchmark the runtime of kernels invoked by the provided function using the Proton profiler and CUDA graphs.
+  213:     This function is similar to `do_bench_cudagraph` that avoids CPU overhead by replaying a CUDA graph with multiple iterations of the provided function,
+  214:     but it uses the Proton profiler to measure the runtime of each kernel in the graph instead of using CUDA events to measure the total runtime of the graph.
+  215:     This allows us to get more fine-grained measurements of the kernel runtimes and to exclude cache flushes from the measurement.
+  216:     Note that this function has several constraints compared to `do_bench_cudagraph`:
+  217:     - It does not measure GPU operations other than kernels (e.g., memory copies, synchronization, etc.).
+  218:     - It supports only the NVIDIA GPU. AMD GPU is a TODO.
+  219: 
+  220:     :param fn: Function to benchmark
+  221:     :type fn: Callable
+  222:     :param rep: Repetition time (in ms)
+  223:     :type rep: int
+  224:     :param grad_to_none: Reset the gradient of the provided tensor to None
+  225:     :type grad_to_none: torch.tensor, optional
+  226:     :param return_mode: The statistical measure to return. Options are "min", "max", "mean", "median", or "all". Default is "mean".
+  227:     :type return_mode: str
+  228:     :return: The runtime(s) in milliseconds: a single float for a scalar ``return_mode``, or a list of floats if ``quantiles`` is set or ``return_mode="all"``.
+  229:     :rtype: float | list[float]
+  230:     """
+  231:     assert return_mode in ["min", "max", "mean", "median", "all"]
+  232: 
+  233:     target = runtime.driver.active.get_current_target()
+  234:     if target.backend != "cuda":
+  235:         raise RuntimeError("do_bench_cudagraph_proton requires the NVIDIA backend because Proton does not reliably "
+  236:                            "attribute CUDA graph replay launches to scopes on HIP.")
+  237: 
+  238:     import torch
+  239: 
+  240:     with torch.cuda.stream(torch.cuda.Stream()):
+  241:         fn()
+  242:         if grad_to_none is not None:
+  243:             for x in grad_to_none:
+  244:                 x.detach_()
+  245:                 x.requires_grad_(True)
+  246:                 x.grad = None
+  247: 
+  248:         start_event = torch.cuda.Event(enable_timing=True)
+  249:         end_event = torch.cuda.Event(enable_timing=True)
+  250:         start_event.record()
+  251:         for _ in range(5):
+  252:             fn()
+  253:         end_event.record()
+  254:         torch.cuda.synchronize()
+  255:         estimate_ms = start_event.elapsed_time(end_event) / 5
+  256:         n_repeat = 1000 if estimate_ms == 0 else max(1, int(rep / estimate_ms))
+  257: 
+  258:         with _proton_bench_session() as (proton, session):
+  259:             if session is None:
+  260:                 raise RuntimeError(
+  261:                     "Proton profiler session could not be created. Make sure you are running on a supported GPU and "
+  262:                     "that the Proton profiler is properly installed.")
+  263:             cache = runtime.driver.active.get_empty_cache_for_benchmark()
+  264:             g = torch.cuda.CUDAGraph()
+  265:             scope_prefix = f"proton.{uuid.uuid4().hex}."
+  266:             with cuda_graph_without_gc(g):
+  267:                 for i in range(n_repeat):
+  268:                     if grad_to_none is not None:
+  269:                         for x in grad_to_none:
+  270:                             x.grad = None
+  271:                     runtime.driver.active.clear_cache(cache)
+  272:                     with proton.scope(f"{scope_prefix}{i:08d}"):
+  273:                         fn()
+  274:             torch.cuda.synchronize()
+  275:             n_retries = 10
+  276:             try:
+  277:                 for i in range(n_retries):
+  278:                     g.replay()
+  279:                 torch.cuda.synchronize()
+  280:             finally:
+  281:                 proton.deactivate(session, flushing=True)
+  282: 
+  283:             times = [t / n_retries for t in _collect_proton_scope_times(proton.data.get(session), scope_prefix)]
+  284: 
+  285:         return _summarize_statistics(times, quantiles, return_mode)
+  286: 

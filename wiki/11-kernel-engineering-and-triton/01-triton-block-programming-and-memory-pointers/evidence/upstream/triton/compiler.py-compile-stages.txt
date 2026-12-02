@@ -1,0 +1,200 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/compiler/compiler.py (lines 53-87, 227-387)
+--- lines 53-87 ---
+    53	class ASTSource:
+    54	
+    55	    def __init__(self, fn, signature, constexprs=None, attrs=None) -> None:
+    56	        self.fn = fn
+    57	        self.language = Language.TRITON
+    58	        self.ext = "ttir"
+    59	        self.name = fn.__name__
+    60	        self.signature = signature
+    61	        self.constants = dict()
+    62	        if constexprs is not None:
+    63	            for k, v in constexprs.items():
+    64	                k = (fn.arg_names.index(k), ) if isinstance(k, str) else k
+    65	                assert isinstance(k, tuple)
+    66	                self.constants[k] = v
+    67	        self.attrs = attrs or dict()
+    68	        for k in self.signature.keys():
+    69	            if not isinstance(k, str):
+    70	                raise TypeError("Signature keys must be string")
+    71	
+    72	    def hash(self):
+    73	        sorted_sig = [v for k, v in sorted(self.signature.items())]
+    74	        get_key = lambda x: x.cache_key if hasattr(x, 'cache_key') else str(x)
+    75	        constants_key = '-'.join([get_key(v) for k, v in sorted(self.constants.items())])
+    76	        key = f"{self.fn.cache_key}-{str(self.attrs)}-{sorted_sig}-{constants_key}"
+    77	        return hashlib.sha256(key.encode("utf-8")).hexdigest()
+    78	
+    79	    def make_ir(self, target: GPUTarget, options, codegen_fns, module_map, context):
+    80	        from .code_generator import ast_to_ttir
+    81	        return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+    82	                           module_map=module_map)
+    83	
+    84	    def parse_options(self):
+    85	        return dict()
+    86	
+    87	
+--- lines 227-387 ---
+   227	def compile(src, target=None, options=None, _env_vars=None):
+   228	    with ExitStack() as build_stack:
+   229	        return _compile(src, target, options, _env_vars, build_stack)
+   230	
+   231	
+   232	def _compile(src, target, options, _env_vars, build_stack):
+   233	    compilation_listener = knobs.compilation.listener
+   234	    if compilation_listener:
+   235	        timer = CompileTimer()
+   236	
+   237	    if target is None:
+   238	        target = driver.active.get_current_target()
+   239	    assert isinstance(target, GPUTarget), "target must be of GPUTarget type"
+   240	    backend = make_backend(target)
+   241	    ir_source = not isinstance(src, ASTSource)
+   242	    # create backend
+   243	    if ir_source:
+   244	        assert isinstance(src, str), "source must be either AST or a filepath"
+   245	        context = ir.context()
+   246	        src = IRSource(src, context, backend)
+   247	
+   248	    extra_options = src.parse_options()
+   249	    options = backend.parse_options(dict(options or dict(), **extra_options))
+   250	    # create cache manager
+   251	    env_vars = get_cache_invalidating_env_vars() if _env_vars is None else _env_vars
+   252	    key = get_cache_key(src, backend, options, env_vars=env_vars)
+   253	    if knobs.runtime.add_stages_inspection_hook is not None:
+   254	        inspect_stages_key, inspect_stages_hash = knobs.runtime.add_stages_inspection_hook()
+   255	        key += inspect_stages_key
+   256	    hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
+   257	    fn_cache_manager = get_cache_manager(hash)
+   258	    # For dumping/overriding only hash the source as we want it to be independent of triton
+   259	    # core changes to make it easier to track kernels by hash.
+   260	    enable_override = knobs.compilation.override
+   261	    enable_ir_dump = knobs.compilation.dump_ir
+   262	    store_only_binary = knobs.compilation.store_binary_only
+   263	    fn_override_manager = get_override_manager(src.hash()) if enable_override else None
+   264	    fn_dump_manager = get_dump_manager(src.hash()) if enable_ir_dump else None
+   265	    # Pre-truncate the file name here to avoid hitting the 255 character limit on common platforms.
+   266	    # The final file name in the cache will have a format of f"{filename}.{ext}.tmp.pid_{pid}_{uuid}".
+   267	    # A PID string can be 5-character long. A UUID string has typically 36 characters. Let's truncate
+   268	    # the file name to 150 characters to be safe.
+   269	    file_name = src.name[:150]
+   270	    metadata_filename = f"{file_name}.json"
+   271	    metadata_group = fn_cache_manager.get_group(metadata_filename) or {}
+   272	    metadata_path = metadata_group.get(metadata_filename)
+   273	    always_compile = knobs.compilation.always_compile
+   274	    if (metadata_path is None and not always_compile and type(fn_cache_manager) is FileCacheManager
+   275	            and not enable_override and not enable_ir_dump and knobs.runtime.add_stages_inspection_hook is None):
+   276	        # Concurrent JIT callers can miss the same group before its owner has
+   277	        # published it. Recheck the exact group once the builder releases it.
+   278	        build_stack.enter_context(fn_cache_manager._lock_compile(metadata_filename))
+   279	        metadata_group = fn_cache_manager.get_group(metadata_filename) or {}
+   280	        metadata_path = metadata_group.get(metadata_filename)
+   281	    if not always_compile and metadata_path is not None:
+   282	        build_stack.close()
+   283	        # cache hit!
+   284	        res = CompiledKernel(src, metadata_group, hash)
+   285	        if compilation_listener:
+   286	            compilation_listener(
+   287	                src=src,
+   288	                metadata=res.metadata._asdict(),
+   289	                metadata_group=metadata_group,
+   290	                times=timer.end(),
+   291	                cache_hit=True,
+   292	            )
+   293	        return res
+   294	
+   295	    # initialize metadata
+   296	    metadata = {
+   297	        "hash": hash,
+   298	        "target": target,
+   299	        **options.__dict__,
+   300	        **env_vars,
+   301	    }
+   302	    metadata["triton_version"] = __version__
+   303	    # run compilation pipeline  and populate metadata
+   304	    stages = dict()
+   305	    backend.add_stages(stages, options, src.language)
+   306	    first_stage = list(stages.keys()).index(src.ext)
+   307	    # when the source is an IR file, don't apply the passes related to this stage. This makes it easier to write IR level tests.
+   308	    if ir_source:
+   309	        first_stage += 1
+   310	
+   311	    # For IRSource, we have already grabbed the context + called both
+   312	    # ir.load_dialects and backend.load_dialects.
+   313	    if not isinstance(src, IRSource):
+   314	        context = ir.context()
+   315	        ir.load_dialects(context)
+   316	        backend.load_dialects(context)
+   317	
+   318	    codegen_fns = backend.get_codegen_implementation(options)
+   319	    module_map = backend.get_module_map()
+   320	    try:
+   321	        module = src.make_ir(target, options, codegen_fns, module_map, context)
+   322	    except Exception as e:
+   323	        filter_traceback(e)
+   324	        raise
+   325	
+   326	    if ir_source:
+   327	        ir_filename = f"{file_name}.{src.ext}"
+   328	        metadata_group[ir_filename] = fn_cache_manager.put(module, ir_filename)
+   329	    else:
+   330	        ir_filename = f"{file_name}.source"
+   331	        metadata_group[ir_filename] = fn_cache_manager.put(module, ir_filename)
+   332	
+   333	    use_ir_loc = knobs.compilation.use_ir_loc
+   334	    if ir_source and use_ir_loc:
+   335	        module.create_location_snapshot(src.path)
+   336	        print(f"Creating new locations for {src.path}")
+   337	
+   338	    if compilation_listener:
+   339	        timer.finished_ir_initialization()
+   340	    for ext, compile_ir in list(stages.items())[first_stage:]:
+   341	        next_module = compile_ir(module, metadata)
+   342	        ir_filename = f"{file_name}.{ext}"
+   343	        if fn_override_manager is None:
+   344	            # Users can override kernels at scale by setting `ir_override` in autotune config
+   345	            # without TRITON_KERNEL_OVERRIDE
+   346	            if (ir_override := metadata.get("ir_override", None)) and ir_override.endswith(f".{ext}"):
+   347	                next_module = parse(ir_override, ext, context)
+   348	        elif full_name := fn_override_manager.get_file(ir_filename):
+   349	            print(f"\nOverriding kernel with file {full_name}")
+   350	            next_module = parse(full_name, ext, context)
+   351	        # If TRITON_STORE_BINARY_ONLY is 1, only store cubin/hsaco/json
+   352	        if (not store_only_binary) or (ext in ("cubin", "hsaco", "json")):
+   353	            metadata_group[ir_filename] = fn_cache_manager.put(next_module, ir_filename)
+   354	        if fn_dump_manager is not None:
+   355	            fn_dump_manager.put(next_module, ir_filename)
+   356	            if ext == "cubin":
+   357	                sass = get_sass(next_module)
+   358	                fn_dump_manager.put(sass, file_name + ".sass")
+   359	        # use an env variable to parse ir from file
+   360	        if use_ir_loc == ext:
+   361	            ir_full_name = fn_cache_manager.get_file(ir_filename)
+   362	            next_module.create_location_snapshot(ir_full_name)
+   363	            print(f"Creating new locations for {ir_full_name}")
+   364	        module = next_module
+   365	        if compilation_listener:
+   366	            timer.stage_finished(ext)
+   367	    # write-back metadata
+   368	    metadata_group[metadata_filename] = fn_cache_manager.put(json.dumps(metadata, default=vars), metadata_filename,
+   369	                                                             binary=False)
+   370	    fn_cache_manager.put_group(metadata_filename, metadata_group)
+   371	    build_stack.close()
+   372	
+   373	    # notify any listener
+   374	    if compilation_listener:
+   375	        compilation_listener(src=src, metadata=metadata, metadata_group=metadata_group, times=timer.end(),
+   376	                             cache_hit=False)
+   377	    # return handle to compiled kernel
+   378	    return CompiledKernel(src, metadata_group, hash)
+   379	
+   380	
+   381	def make_backend(target: GPUTarget) -> BaseBackend:
+   382	    actives = [x.compiler for x in backends.values() if x.compiler.supports_target(target)]
+   383	    if len(actives) != 1:
+   384	        raise RuntimeError(
+   385	            f"{len(actives)} compatible backends for target ({target.backend}) ({actives}). There should only be one.")
+   386	    return actives[0](target)
+   387	

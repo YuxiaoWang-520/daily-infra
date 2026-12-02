@@ -1,0 +1,89 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/PipelineExpander.cpp#L296-L380
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 296-380
+
+   296	LogicalResult LoopPipelinerInternal::emitPrologue(RewriterBase &rewriter) {
+   297	  // Initialize the iteration argument to the loop initiale values.
+   298	  for (auto [arg, operand] :
+   299	       llvm::zip(forOp.getRegionIterArgs(), forOp.getInitsMutable())) {
+   300	    setValueMapping(arg, operand.get(), 0);
+   301	  }
+   302	
+   303	  // If the incoming value to an iter arg from the loop yield is defined outside
+   304	  // the loop, then that means the iter arg takes that value for all stages
+   305	  // after the first stage.
+   306	  auto yield = cast<scf::YieldOp>(forOp.getBody()->getTerminator());
+   307	  for (auto [arg, operand] :
+   308	       llvm::zip(forOp.getRegionIterArgs(), yield->getOpOperands())) {
+   309	    if (forOp.getBodyRegion().isAncestor(operand.get().getParentRegion()))
+   310	      continue;
+   311	    for (int64_t i = 1; i < maxStage; ++i)
+   312	      setValueMapping(arg, operand.get(), i);
+   313	  }
+   314	
+   315	  Location loc = forOp.getLoc();
+   316	  SmallVector<Value> predicates(maxStage);
+   317	  for (int64_t i = 0; i < maxStage; i++) {
+   318	    // special handling for induction variable as the increment is implicit.
+   319	    // iv = lb + i * step
+   320	    Type t = lb.getType();
+   321	    Value iv = arith::AddIOp::create(
+   322	        rewriter, loc, lb,
+   323	        arith::MulIOp::create(
+   324	            rewriter, loc, step,
+   325	            arith::ConstantOp::create(rewriter, loc,
+   326	                                      rewriter.getIntegerAttr(t, i))));
+   327	    setValueMapping(forOp.getInductionVar(), iv, i);
+   328	
+   329	    if (dynamicLoop) {
+   330	      // pred = ub > lb + (i * step)
+   331	      predicates[i] = arith::CmpIOp::create(rewriter, loc,
+   332	                                            arith::CmpIPredicate::slt, iv, ub);
+   333	    }
+   334	
+   335	    for (Operation *op : opOrder) {
+   336	      if (stages[op] > i)
+   337	        continue;
+   338	      Operation *newOp =
+   339	          cloneAndUpdateOperands(rewriter, op, [&](OpOperand *newOperand) {
+   340	            auto it = valueMapping.find(newOperand->get());
+   341	            if (it != valueMapping.end()) {
+   342	              Value replacement = it->second[i - stages[op]];
+   343	              newOperand->set(replacement);
+   344	            }
+   345	          });
+   346	      int predicateIdx = i - stages[op];
+   347	      if (predicates[predicateIdx]) {
+   348	        OpBuilder::InsertionGuard insertGuard(rewriter);
+   349	        newOp = predicateFn(rewriter, newOp, predicates[predicateIdx]);
+   350	        if (newOp == nullptr)
+   351	          return failure();
+   352	      }
+   353	      if (annotateFn)
+   354	        annotateFn(newOp, triton::PipeliningOption::PipelinerPart::Prologue, i);
+   355	      for (unsigned destId : llvm::seq(unsigned(0), op->getNumResults())) {
+   356	        Value source = newOp->getResult(destId);
+   357	        // If the value is a loop carried dependency update the loop argument
+   358	        for (OpOperand &operand : yield->getOpOperands()) {
+   359	          if (operand.get() != op->getResult(destId))
+   360	            continue;
+   361	          if (predicates[predicateIdx] &&
+   362	              !forOp.getResult(operand.getOperandNumber()).use_empty()) {
+   363	            // If the value is used outside the loop, we need to make sure we
+   364	            // return the correct version of it.
+   365	            Value prevValue = valueMapping
+   366	                [forOp.getRegionIterArgs()[operand.getOperandNumber()]]
+   367	                [i - stages[op]];
+   368	            source = arith::SelectOp::create(
+   369	                rewriter, loc, predicates[predicateIdx], source, prevValue);
+   370	          }
+   371	          setValueMapping(forOp.getRegionIterArgs()[operand.getOperandNumber()],
+   372	                          source, i - stages[op] + 1);
+   373	        }
+   374	        setValueMapping(op->getResult(destId), newOp->getResult(destId),
+   375	                        i - stages[op]);
+   376	      }
+   377	    }
+   378	  }
+   379	  return success();
+   380	}

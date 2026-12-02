@@ -1,0 +1,236 @@
+{
+  "at": "2026-12-02T18:11:21.988014+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "torch": "2.15.0",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "device": "cpu"
+  },
+  "exercise1": {
+    "evidence_type": "cpu_pytorch_numerical_and_autograd_verification",
+    "rmsnorm_fp32": {
+      "norm_out_max_abs_err": 0.0,
+      "d_x_max_abs_err": 4.76837158203125e-07,
+      "d_residual_max_abs_err": 4.76837158203125e-07,
+      "d_weight_max_abs_err": 0.0
+    },
+    "rmsnorm_bf16": {
+      "norm_out_max_abs_err": 0.015381336212158203,
+      "d_x_max_abs_err": 0.008007287979125977,
+      "d_weight_max_abs_err": 0.04023456573486328
+    },
+    "rope_fp32": {
+      "neox": {
+        "d_query_max_abs_err": 0.0,
+        "d_key_max_abs_err": 0.0,
+        "l2_norm_preservation_max_err": 9.5367431640625e-07
+      },
+      "interleaved": {
+        "d_query_max_abs_err": 0.0,
+        "d_key_max_abs_err": 0.0,
+        "l2_norm_preservation_max_err": 9.5367431640625e-07
+      }
+    },
+    "linear_cross_entropy_fp32": {
+      "loss_value": 6.596400260925293,
+      "loss_max_abs_err": 0.0,
+      "d_hidden_max_abs_err": 1.3969838619232178e-08,
+      "d_weight_max_abs_err": 9.313225746154785e-09,
+      "valid_tokens": 62,
+      "peak_logits_tile_bytes": 4096,
+      "full_logits_bytes": 86800,
+      "tile_memory_reduction_x": 21.19
+    },
+    "linear_cross_entropy_bf16": {
+      "loss_max_abs_err": 0.0,
+      "d_hidden_max_abs_err": 6.083585321903229e-05,
+      "d_weight_max_abs_err": 6.086006760597229e-05
+    }
+  },
+  "exercise2": {
+    "evidence_type": "analytical_model_only",
+    "hardware_reference_parameters": {
+      "reference_gpu": "NVIDIA H100 SXM5 (analytical datasheet spec, not live GPU benchmark)",
+      "peak_hbm3_bandwidth_gbps": 3350.0,
+      "peak_bf16_tensor_tflops": 989.0,
+      "peak_fp32_vector_tflops": 67.0
+    },
+    "qwen_scale_rmsnorm": {
+      "operator": "Residual + RMSNorm (Forward)",
+      "unfused_total_mb": 805.45,
+      "unfused_eager_fp32_cast_mb": 2013.41,
+      "fused_total_mb": 536.94,
+      "unfused_peak_intermediate_mb": 134.28,
+      "fused_peak_intermediate_mb": 0.0,
+      "bandwidth_traffic_reduction_x": 1.5,
+      "eager_fp32_cast_traffic_reduction_x": 3.75,
+      "fused_arithmetic_intensity": 0.625,
+      "is_memory_bound_fused": true,
+      "unfused_ideal_time_ms": 0.2404,
+      "fused_ideal_time_ms": 0.1603
+    },
+    "qwen_scale_rope": {
+      "operator": "In-Place Fused Q+K RoPE (Forward)",
+      "unfused_total_mb": 1518.34,
+      "unfused_eager_fp32_cast_mb": 2524.97,
+      "fused_total_mb": 339.74,
+      "unfused_peak_intermediate_mb": 671.09,
+      "fused_peak_intermediate_mb": 0.0,
+      "bandwidth_traffic_reduction_x": 4.469,
+      "eager_fp32_cast_traffic_reduction_x": 7.432,
+      "fused_arithmetic_intensity": 0.7407,
+      "is_memory_bound_fused": true,
+      "unfused_ideal_time_ms": 0.4532,
+      "fused_ideal_time_ms": 0.1014
+    },
+    "qwen_scale_linear_ce": {
+      "unfused_fwd_logits_gb": 9.9657,
+      "unfused_fwd_logits_gib": 9.2812,
+      "unfused_fwd_bwd_peak_gb": 19.9313,
+      "unfused_fwd_bwd_peak_gib": 18.5625,
+      "liger_token_chunk_peak_mb": 622.85,
+      "verl_split_dlogits_n_peak_mb": 311.43,
+      "online_tiled_scratch_mb": 16.78,
+      "online_sram_scalar_state_kb": 196.61,
+      "unfused_total_hbm_gb": 63.934,
+      "liger_chunked_total_hbm_gb": 113.762,
+      "verl_split_n_total_hbm_gb": 33.68,
+      "fully_fused_total_hbm_gb": 5.52,
+      "liger_memory_reduction_vs_fwd_bwd_x": 32.0,
+      "verl_memory_reduction_vs_fwd_bwd_x": 64.0,
+      "online_tile_memory_reduction_vs_fwd_bwd_x": 1188.0,
+      "online_sram_memory_reduction_vs_fwd_bwd_x": 101376.0,
+      "recompute_flop_overhead_ratio": 0.3333,
+      "unfused_logits_stream_time_ms": 17.849,
+      "recompute_extra_gemm_time_ms": 20.637
+    },
+    "vocab_sweep": [
+      {
+        "model_family": "Llama-2 (32K)",
+        "num_tokens": 4096,
+        "hidden_size": 4096,
+        "vocab_size": 32000,
+        "unfused_fwd_logits_gb": 0.5243,
+        "unfused_fwd_logits_gib": 0.4883,
+        "unfused_fwd_bwd_peak_gb": 1.0486,
+        "unfused_fwd_bwd_peak_gib": 0.9766,
+        "liger_chunk_peak_mb": 131.07,
+        "verl_split_n_peak_mb": 77.86,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 62.5
+      },
+      {
+        "model_family": "Llama-2 (32K)",
+        "num_tokens": 16384,
+        "hidden_size": 4096,
+        "vocab_size": 32000,
+        "unfused_fwd_logits_gb": 2.0972,
+        "unfused_fwd_logits_gib": 1.9531,
+        "unfused_fwd_bwd_peak_gb": 4.1943,
+        "unfused_fwd_bwd_peak_gib": 3.9062,
+        "liger_chunk_peak_mb": 131.07,
+        "verl_split_n_peak_mb": 311.43,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 250.0
+      },
+      {
+        "model_family": "Llama-2 (32K)",
+        "num_tokens": 32768,
+        "hidden_size": 4096,
+        "vocab_size": 32000,
+        "unfused_fwd_logits_gb": 4.1943,
+        "unfused_fwd_logits_gib": 3.9062,
+        "unfused_fwd_bwd_peak_gb": 8.3886,
+        "unfused_fwd_bwd_peak_gib": 7.8125,
+        "liger_chunk_peak_mb": 131.07,
+        "verl_split_n_peak_mb": 622.85,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 500.0
+      },
+      {
+        "model_family": "Llama-3 (128K)",
+        "num_tokens": 4096,
+        "hidden_size": 4096,
+        "vocab_size": 128256,
+        "unfused_fwd_logits_gb": 2.1013,
+        "unfused_fwd_logits_gib": 1.957,
+        "unfused_fwd_bwd_peak_gb": 4.2027,
+        "unfused_fwd_bwd_peak_gib": 3.9141,
+        "liger_chunk_peak_mb": 525.34,
+        "verl_split_n_peak_mb": 77.86,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 250.5
+      },
+      {
+        "model_family": "Llama-3 (128K)",
+        "num_tokens": 16384,
+        "hidden_size": 4096,
+        "vocab_size": 128256,
+        "unfused_fwd_logits_gb": 8.4054,
+        "unfused_fwd_logits_gib": 7.8281,
+        "unfused_fwd_bwd_peak_gb": 16.8108,
+        "unfused_fwd_bwd_peak_gib": 15.6562,
+        "liger_chunk_peak_mb": 525.34,
+        "verl_split_n_peak_mb": 311.43,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 1002.0
+      },
+      {
+        "model_family": "Llama-3 (128K)",
+        "num_tokens": 32768,
+        "hidden_size": 4096,
+        "vocab_size": 128256,
+        "unfused_fwd_logits_gb": 16.8108,
+        "unfused_fwd_logits_gib": 15.6562,
+        "unfused_fwd_bwd_peak_gb": 33.6215,
+        "unfused_fwd_bwd_peak_gib": 31.3125,
+        "liger_chunk_peak_mb": 525.34,
+        "verl_split_n_peak_mb": 622.85,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 2004.0
+      },
+      {
+        "model_family": "Qwen2.5/3 (152K)",
+        "num_tokens": 4096,
+        "hidden_size": 4096,
+        "vocab_size": 152064,
+        "unfused_fwd_logits_gb": 2.4914,
+        "unfused_fwd_logits_gib": 2.3203,
+        "unfused_fwd_bwd_peak_gb": 4.9828,
+        "unfused_fwd_bwd_peak_gib": 4.6406,
+        "liger_chunk_peak_mb": 622.85,
+        "verl_split_n_peak_mb": 77.86,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 297.0
+      },
+      {
+        "model_family": "Qwen2.5/3 (152K)",
+        "num_tokens": 16384,
+        "hidden_size": 4096,
+        "vocab_size": 152064,
+        "unfused_fwd_logits_gb": 9.9657,
+        "unfused_fwd_logits_gib": 9.2812,
+        "unfused_fwd_bwd_peak_gb": 19.9313,
+        "unfused_fwd_bwd_peak_gib": 18.5625,
+        "liger_chunk_peak_mb": 622.85,
+        "verl_split_n_peak_mb": 311.43,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 1188.0
+      },
+      {
+        "model_family": "Qwen2.5/3 (152K)",
+        "num_tokens": 32768,
+        "hidden_size": 4096,
+        "vocab_size": 152064,
+        "unfused_fwd_logits_gb": 19.9313,
+        "unfused_fwd_logits_gib": 18.5625,
+        "unfused_fwd_bwd_peak_gb": 39.8627,
+        "unfused_fwd_bwd_peak_gib": 37.125,
+        "liger_chunk_peak_mb": 622.85,
+        "verl_split_n_peak_mb": 622.85,
+        "online_tile_peak_mb": 16.78,
+        "online_tile_reduction_vs_fwd_bwd_x": 2376.0
+      }
+    ]
+  }
+}

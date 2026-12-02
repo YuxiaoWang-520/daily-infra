@@ -1,0 +1,251 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/tutorials/05-layer-norm.py (lines 50-298)
+    50	    X,  # pointer to the input
+    51	    Y,  # pointer to the output
+    52	    W,  # pointer to the weights
+    53	    B,  # pointer to the biases
+    54	    Mean,  # pointer to the mean
+    55	    Rstd,  # pointer to the 1/std
+    56	    stride,  # how much to increase the pointer when moving by 1 row
+    57	    N,  # number of columns in X
+    58	    eps,  # epsilon to avoid division by zero
+    59	    BLOCK_SIZE: tl.constexpr,
+    60	):
+    61	    # Map the program id to the row of X and Y it should compute.
+    62	    row = tl.program_id(0)
+    63	    Y += row * stride
+    64	    X += row * stride
+    65	    # Compute mean
+    66	    mean = 0
+    67	    _mean = tl.zeros([BLOCK_SIZE], dtype=tl.float32)
+    68	    for off in range(0, N, BLOCK_SIZE):
+    69	        cols = off + tl.arange(0, BLOCK_SIZE)
+    70	        a = tl.load(X + cols, mask=cols < N, other=0.).to(tl.float32)
+    71	        _mean += a
+    72	    mean = tl.sum(_mean, axis=0) / N
+    73	    # Compute variance
+    74	    _var = tl.zeros([BLOCK_SIZE], dtype=tl.float32)
+    75	    for off in range(0, N, BLOCK_SIZE):
+    76	        cols = off + tl.arange(0, BLOCK_SIZE)
+    77	        x = tl.load(X + cols, mask=cols < N, other=0.).to(tl.float32)
+    78	        x = tl.where(cols < N, x - mean, 0.)
+    79	        _var += x * x
+    80	    var = tl.sum(_var, axis=0) / N
+    81	    rstd = 1 / tl.sqrt(var + eps)
+    82	    # Write mean / rstd
+    83	    tl.store(Mean + row, mean)
+    84	    tl.store(Rstd + row, rstd)
+    85	    # Normalize and apply linear transformation
+    86	    for off in range(0, N, BLOCK_SIZE):
+    87	        cols = off + tl.arange(0, BLOCK_SIZE)
+    88	        mask = cols < N
+    89	        w = tl.load(W + cols, mask=mask)
+    90	        b = tl.load(B + cols, mask=mask)
+    91	        x = tl.load(X + cols, mask=mask, other=0.).to(tl.float32)
+    92	        x_hat = (x - mean) * rstd
+    93	        y = x_hat * w + b
+    94	        # Write output
+    95	        tl.store(Y + cols, y, mask=mask)
+    96	
+    97	
+    98	# %%
+    99	# Backward pass
+   100	# -------------
+   101	#
+   102	# The backward pass for the layer normalization operator is a bit more involved than the forward pass.
+   103	# Let :math:`\hat{x}` be the normalized inputs :math:`\frac{ x - \text{E}[x] }{ \sqrt{\text{Var}(x) + \epsilon} }` before the linear transformation,
+   104	# the Vector-Jacobian Products (VJP) :math:`\nabla_{x}` of :math:`x` are given by:
+   105	#
+   106	# .. math::
+   107	#    \nabla_{x} = \frac{1}{\sigma}\Big( \nabla_{y} \odot w - \underbrace{ \big( \frac{1}{N} \hat{x} \cdot (\nabla_{y} \odot w) \big) }_{c_1} \odot \hat{x} - \underbrace{ \frac{1}{N} \nabla_{y} \cdot w }_{c_2} \Big)
+   108	#
+   109	# where :math:`\odot` denotes the element-wise multiplication, :math:`\cdot` denotes the dot product, and :math:`\sigma` is the standard deviation.
+   110	# :math:`c_1` and :math:`c_2` are intermediate constants that improve the readability of the following implementation.
+   111	#
+   112	# For the weights :math:`w` and biases :math:`b`, the VJPs :math:`\nabla_{w}` and :math:`\nabla_{b}` are more straightforward:
+   113	#
+   114	# .. math::
+   115	#    \nabla_{w} = \nabla_{y} \odot \hat{x} \quad \text{and} \quad \nabla_{b} = \nabla_{y}
+   116	#
+   117	# Since the same weights :math:`w` and biases :math:`b` are used for all rows in the same batch, their gradients need to sum up.
+   118	# To perform this step efficiently, we use a parallel reduction strategy: each kernel instance accumulates
+   119	# partial :math:`\nabla_{w}` and :math:`\nabla_{b}` across certain rows into one of :math:`\text{GROUP\_SIZE\_M}` independent buffers.
+   120	# These buffers stay in the L2 cache and then are further reduced by another function to compute the actual :math:`\nabla_{w}` and :math:`\nabla_{b}`.
+   121	#
+   122	# Let the number of input rows :math:`M = 4` and :math:`\text{GROUP\_SIZE\_M} = 2`,
+   123	# here's a diagram of the parallel reduction strategy for :math:`\nabla_{w}` (:math:`\nabla_{b}` is omitted for brevity):
+   124	#
+   125	#   .. image:: parallel_reduction.png
+   126	#
+   127	# In Stage 1, the rows of X that have the same color share the same buffer and thus a lock is used to ensure that only one kernel instance writes to the buffer at a time.
+   128	# In Stage 2, the buffers are further reduced to compute the final :math:`\nabla_{w}` and :math:`\nabla_{b}`.
+   129	# In the following implementation, Stage 1 is implemented by the function :code:`_layer_norm_bwd_dx_fused` and Stage 2 is implemented by the function :code:`_layer_norm_bwd_dwdb`.
+   130	
+   131	
+   132	@triton.jit
+   133	def _layer_norm_bwd_dx_fused(DX,  # pointer to the input gradient
+   134	                             DY,  # pointer to the output gradient
+   135	                             DW,  # pointer to the partial sum of weights gradient
+   136	                             DB,  # pointer to the partial sum of biases gradient
+   137	                             X,  # pointer to the input
+   138	                             W,  # pointer to the weights
+   139	                             Mean,  # pointer to the mean
+   140	                             Rstd,  # pointer to the 1/std
+   141	                             Lock,  # pointer to the lock
+   142	                             stride,  # how much to increase the pointer when moving by 1 row
+   143	                             N,  # number of columns in X
+   144	                             GROUP_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr):
+   145	    # Map the program id to the elements of X, DX, and DY it should compute.
+   146	    row = tl.program_id(0)
+   147	    cols = tl.arange(0, BLOCK_SIZE_N)
+   148	    mask = cols < N
+   149	    X += row * stride
+   150	    DY += row * stride
+   151	    DX += row * stride
+   152	    # Offset locks and weights/biases gradient pointer for parallel reduction
+   153	    lock_id = row % GROUP_SIZE_M
+   154	    Lock += lock_id
+   155	    Count = Lock + GROUP_SIZE_M
+   156	    DW = DW + lock_id * N + cols
+   157	    DB = DB + lock_id * N + cols
+   158	    # Load data to SRAM
+   159	    x = tl.load(X + cols, mask=mask, other=0).to(tl.float32)
+   160	    dy = tl.load(DY + cols, mask=mask, other=0).to(tl.float32)
+   161	    w = tl.load(W + cols, mask=mask).to(tl.float32)
+   162	    mean = tl.load(Mean + row)
+   163	    rstd = tl.load(Rstd + row)
+   164	    # Compute dx
+   165	    xhat = (x - mean) * rstd
+   166	    wdy = w * dy
+   167	    xhat = tl.where(mask, xhat, 0.)
+   168	    wdy = tl.where(mask, wdy, 0.)
+   169	    c1 = tl.sum(xhat * wdy, axis=0) / N
+   170	    c2 = tl.sum(wdy, axis=0) / N
+   171	    dx = (wdy - (xhat * c1 + c2)) * rstd
+   172	    # Write dx
+   173	    tl.store(DX + cols, dx, mask=mask)
+   174	    # Accumulate partial sums for dw/db
+   175	    partial_dw = (dy * xhat).to(w.dtype)
+   176	    partial_db = (dy).to(w.dtype)
+   177	    while tl.atomic_cas(Lock, 0, 1) == 1:
+   178	        pass
+   179	    count = tl.load(Count)
+   180	    # First store doesn't accumulate
+   181	    if count == 0:
+   182	        tl.atomic_xchg(Count, 1)
+   183	    else:
+   184	        partial_dw += tl.load(DW, mask=mask)
+   185	        partial_db += tl.load(DB, mask=mask)
+   186	    tl.store(DW, partial_dw, mask=mask)
+   187	    tl.store(DB, partial_db, mask=mask)
+   188	
+   189	    # need a barrier to ensure all threads finished before
+   190	    # releasing the lock
+   191	    tl.debug_barrier()
+   192	
+   193	    # Release the lock
+   194	    tl.atomic_xchg(Lock, 0)
+   195	
+   196	
+   197	@triton.jit
+   198	def _layer_norm_bwd_dwdb(DW,  # pointer to the partial sum of weights gradient
+   199	                         DB,  # pointer to the partial sum of biases gradient
+   200	                         FINAL_DW,  # pointer to the weights gradient
+   201	                         FINAL_DB,  # pointer to the biases gradient
+   202	                         M,  # GROUP_SIZE_M
+   203	                         N,  # number of columns
+   204	                         BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr):
+   205	    # Map the program id to the elements of DW and DB it should compute.
+   206	    pid = tl.program_id(0)
+   207	    cols = pid * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
+   208	    dw = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+   209	    db = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+   210	    # Iterate through the rows of DW and DB to sum the partial sums.
+   211	    for i in range(0, M, BLOCK_SIZE_M):
+   212	        rows = i + tl.arange(0, BLOCK_SIZE_M)
+   213	        mask = (rows[:, None] < M) & (cols[None, :] < N)
+   214	        offs = rows[:, None] * N + cols[None, :]
+   215	        dw += tl.load(DW + offs, mask=mask, other=0.)
+   216	        db += tl.load(DB + offs, mask=mask, other=0.)
+   217	    # Write the final sum to the output.
+   218	    sum_dw = tl.sum(dw, axis=0)
+   219	    sum_db = tl.sum(db, axis=0)
+   220	    tl.store(FINAL_DW + cols, sum_dw, mask=cols < N)
+   221	    tl.store(FINAL_DB + cols, sum_db, mask=cols < N)
+   222	
+   223	
+   224	# %%
+   225	# Benchmark
+   226	# ---------
+   227	#
+   228	# We can now compare the performance of our kernel against that of PyTorch.
+   229	# Here we focus on inputs that have Less than 64KB per feature.
+   230	# Specifically, one can set :code:`'mode': 'backward'` to benchmark the backward pass.
+   231	
+   232	
+   233	class LayerNorm(torch.autograd.Function):
+   234	
+   235	    @staticmethod
+   236	    def forward(ctx, x, normalized_shape, weight, bias, eps):
+   237	        # allocate output
+   238	        y = torch.empty_like(x)
+   239	        # reshape input data into 2D tensor
+   240	        x_arg = x.reshape(-1, x.shape[-1])
+   241	        M, N = x_arg.shape
+   242	        mean = torch.empty((M, ), dtype=torch.float32, device=x.device)
+   243	        rstd = torch.empty((M, ), dtype=torch.float32, device=x.device)
+   244	        # Less than 64KB per feature: enqueue fused kernel
+   245	        MAX_FUSED_SIZE = 65536 // x.element_size()
+   246	        BLOCK_SIZE = min(MAX_FUSED_SIZE, triton.next_power_of_2(N))
+   247	        if N > BLOCK_SIZE:
+   248	            raise RuntimeError("This layer norm doesn't support feature dim >= 64KB.")
+   249	        # heuristics for number of warps
+   250	        num_warps = min(max(BLOCK_SIZE // 256, 1), 8)
+   251	        # enqueue kernel
+   252	        _layer_norm_fwd_fused[(M, )](  #
+   253	            x_arg, y, weight, bias, mean, rstd,  #
+   254	            x_arg.stride(0), N, eps,  #
+   255	            BLOCK_SIZE=BLOCK_SIZE, num_warps=num_warps, num_ctas=1)
+   256	        ctx.save_for_backward(x, weight, bias, mean, rstd)
+   257	        ctx.BLOCK_SIZE = BLOCK_SIZE
+   258	        ctx.num_warps = num_warps
+   259	        ctx.eps = eps
+   260	        return y
+   261	
+   262	    @staticmethod
+   263	    def backward(ctx, dy):
+   264	        x, w, b, m, v = ctx.saved_tensors
+   265	        # heuristics for amount of parallel reduction stream for DW/DB
+   266	        N = w.shape[0]
+   267	        GROUP_SIZE_M = 64
+   268	        if N <= 8192: GROUP_SIZE_M = 96
+   269	        if N <= 4096: GROUP_SIZE_M = 128
+   270	        if N <= 1024: GROUP_SIZE_M = 256
+   271	        # allocate output
+   272	        locks = torch.zeros(2 * GROUP_SIZE_M, dtype=torch.int32, device=w.device)
+   273	        _dw = torch.zeros((GROUP_SIZE_M, N), dtype=x.dtype, device=w.device)
+   274	        _db = torch.zeros((GROUP_SIZE_M, N), dtype=x.dtype, device=w.device)
+   275	        dw = torch.empty((N, ), dtype=w.dtype, device=w.device)
+   276	        db = torch.empty((N, ), dtype=w.dtype, device=w.device)
+   277	        dx = torch.empty_like(dy)
+   278	        # enqueue kernel using forward pass heuristics
+   279	        # also compute partial sums for DW and DB
+   280	        x_arg = x.reshape(-1, x.shape[-1])
+   281	        M, N = x_arg.shape
+   282	        _layer_norm_bwd_dx_fused[(M, )](  #
+   283	            dx, dy, _dw, _db, x, w, m, v, locks,  #
+   284	            x_arg.stride(0), N,  #
+   285	            BLOCK_SIZE_N=ctx.BLOCK_SIZE,  #
+   286	            GROUP_SIZE_M=GROUP_SIZE_M,  #
+   287	            num_warps=ctx.num_warps)
+   288	        grid = lambda meta: (triton.cdiv(N, meta['BLOCK_SIZE_N']), )
+   289	        # accumulate partial sums in separate kernel
+   290	        _layer_norm_bwd_dwdb[grid](
+   291	            _dw, _db, dw, db, min(GROUP_SIZE_M, M), N,  #
+   292	            BLOCK_SIZE_M=32,  #
+   293	            BLOCK_SIZE_N=128, num_ctas=1)
+   294	        return dx, None, dw, db, None
+   295	
+   296	
+   297	layer_norm = LayerNorm.apply
+   298	

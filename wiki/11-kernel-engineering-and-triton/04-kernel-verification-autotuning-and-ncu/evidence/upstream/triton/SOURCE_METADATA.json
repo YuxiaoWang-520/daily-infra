@@ -1,0 +1,22 @@
+{
+  "repository": "triton-lang/triton",
+  "remote_url": "https://github.com/triton-lang/triton.git",
+  "branch": "origin/main",
+  "commit_sha": "34bdf98639681467f02cc723f771cc6c7c3c37eb",
+  "version": "3.9.0",
+  "commit_date": "2026-12-01T21:56:09-05:00",
+  "verified_at": "2026-12-02T17:23:52+08:00",
+  "license": "MIT",
+  "cache_path": ".cache/upstream/triton (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot (__version__ = '3.9.0'); Autotuner, Config, do_bench, do_bench_cudagraph, assert_close, and NVIDIA 256 MB L2 cache flush verified directly from this commit.",
+  "extracted_snippets": [
+    "autotuner.py-init-hooks.txt",
+    "autotuner.py-bench-and-cache.txt",
+    "autotuner.py-run-and-prune.txt",
+    "autotuner.py-config.txt",
+    "testing.py-do-bench-cudagraph.txt",
+    "testing.py-do-bench.txt",
+    "testing.py-assert-close.txt",
+    "driver.py-l2-cache-flush.txt"
+  ]
+}

@@ -1,0 +1,135 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/testing/_comparison.py (L1415-L1545)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/testing/_comparison.py#L1415-L1545
+
+ 1415: def assert_close(
+ 1416:     actual: Any,
+ 1417:     expected: Any,
+ 1418:     *,
+ 1419:     allow_subclasses: bool = True,
+ 1420:     rtol: float | None = None,
+ 1421:     atol: float | None = None,
+ 1422:     equal_nan: bool = False,
+ 1423:     check_device: bool = True,
+ 1424:     check_dtype: bool = True,
+ 1425:     check_layout: bool = True,
+ 1426:     check_stride: bool = False,
+ 1427:     msg: str | Callable[[str], str] | None = None,
+ 1428: ):
+ 1429:     r"""Asserts that ``actual`` and ``expected`` are close.
+ 1430: 
+ 1431:     If ``actual`` and ``expected`` are strided, non-quantized, real-valued, and finite, they are considered close if
+ 1432: 
+ 1433:     .. math::
+ 1434: 
+ 1435:         \lvert \text{actual} - \text{expected} \rvert \le \texttt{atol} + \texttt{rtol} \cdot \lvert \text{expected} \rvert
+ 1436: 
+ 1437:     Non-finite values (``-inf`` and ``inf``) are only considered close if and only if they are equal. ``NaN``'s are
+ 1438:     only considered equal to each other if ``equal_nan`` is ``True``.
+ 1439: 
+ 1440:     In addition, they are only considered close if they have the same
+ 1441: 
+ 1442:     - :attr:`~torch.Tensor.device` (if ``check_device`` is ``True``),
+ 1443:     - ``dtype`` (if ``check_dtype`` is ``True``),
+ 1444:     - ``layout`` (if ``check_layout`` is ``True``), and
+ 1445:     - stride (if ``check_stride`` is ``True``).
+ 1446: 
+ 1447:     If either ``actual`` or ``expected`` is a meta tensor, only the attribute checks will be performed.
+ 1448: 
+ 1449:     If ``actual`` and ``expected`` are sparse (either having COO, CSR, CSC, BSR, or BSC layout), their strided members are
+ 1450:     checked individually. Indices, namely ``indices`` for COO, ``crow_indices`` and ``col_indices`` for CSR and BSR,
+ 1451:     or ``ccol_indices``  and ``row_indices`` for CSC and BSC layouts, respectively,
+ 1452:     are always checked for equality whereas the values are checked for closeness according to the definition above.
+ 1453: 
+ 1454:     If ``actual`` and ``expected`` are quantized, they are considered close if they have the same
+ 1455:     :meth:`~torch.Tensor.qscheme` and the result of :meth:`~torch.Tensor.dequantize` is close according to the
+ 1456:     definition above.
+ 1457: 
+ 1458:     ``actual`` and ``expected`` can be :class:`~torch.Tensor`'s or any tensor-or-scalar-likes from which
+ 1459:     :class:`torch.Tensor`'s can be constructed with :func:`torch.as_tensor`. Except for Python scalars the input types
+ 1460:     have to be directly related. In addition, ``actual`` and ``expected`` can be :class:`~collections.abc.Sequence`'s
+ 1461:     or :class:`~collections.abc.Mapping`'s in which case they are considered close if their structure matches and all
+ 1462:     their elements are considered close according to the above definition.
+ 1463: 
+ 1464:     .. note::
+ 1465: 
+ 1466:         Python scalars are an exception to the type relation requirement, because their :func:`type`, i.e.
+ 1467:         :class:`int`, :class:`float`, and :class:`complex`, is equivalent to the ``dtype`` of a tensor-like. Thus,
+ 1468:         Python scalars of different types can be checked, but require ``check_dtype=False``.
+ 1469: 
+ 1470:     Args:
+ 1471:         actual (Any): Actual input.
+ 1472:         expected (Any): Expected input.
+ 1473:         allow_subclasses (bool): If ``True`` (default) and except for Python scalars, inputs of directly related types
+ 1474:             are allowed. Otherwise type equality is required.
+ 1475:         rtol (Optional[float]): Relative tolerance. If specified ``atol`` must also be specified. If omitted, default
+ 1476:             values based on the :attr:`~torch.Tensor.dtype` are selected with the below table.
+ 1477:         atol (Optional[float]): Absolute tolerance. If specified ``rtol`` must also be specified. If omitted, default
+ 1478:             values based on the :attr:`~torch.Tensor.dtype` are selected with the below table.
+ 1479:         equal_nan (Union[bool, str]): If ``True``, two ``NaN`` values will be considered equal.
+ 1480:         check_device (bool): If ``True`` (default), asserts that corresponding tensors are on the same
+ 1481:             :attr:`~torch.Tensor.device`. If this check is disabled, tensors on different
+ 1482:             :attr:`~torch.Tensor.device`'s are moved to the CPU before being compared.
+ 1483:         check_dtype (bool): If ``True`` (default), asserts that corresponding tensors have the same ``dtype``. If this
+ 1484:             check is disabled, tensors with different ``dtype``'s are promoted  to a common ``dtype`` (according to
+ 1485:             :func:`torch.promote_types`) before being compared.
+ 1486:         check_layout (bool): If ``True`` (default), asserts that corresponding tensors have the same ``layout``. If this
+ 1487:             check is disabled, tensors with different ``layout``'s are converted to strided tensors before being
+ 1488:             compared.
+ 1489:         check_stride (bool): If ``True`` and corresponding tensors are strided, asserts that they have the same stride.
+ 1490:         msg (Optional[Union[str, Callable[[str], str]]]): Optional error message to use in case a failure occurs during
+ 1491:             the comparison. Can also passed as callable in which case it will be called with the generated message and
+ 1492:             should return the new message.
+ 1493: 
+ 1494:     Raises:
+ 1495:         ValueError: If no :class:`torch.Tensor` can be constructed from an input.
+ 1496:         ValueError: If only ``rtol`` or ``atol`` is specified.
+ 1497:         AssertionError: If corresponding inputs are not Python scalars and are not directly related.
+ 1498:         AssertionError: If ``allow_subclasses`` is ``False``, but corresponding inputs are not Python scalars and have
+ 1499:             different types.
+ 1500:         AssertionError: If the inputs are :class:`~collections.abc.Sequence`'s, but their length does not match.
+ 1501:         AssertionError: If the inputs are :class:`~collections.abc.Mapping`'s, but their set of keys do not match.
+ 1502:         AssertionError: If corresponding tensors do not have the same :attr:`~torch.Tensor.shape`.
+ 1503:         AssertionError: If ``check_layout`` is ``True``, but corresponding tensors do not have the same
+ 1504:             :attr:`~torch.Tensor.layout`.
+ 1505:         AssertionError: If only one of corresponding tensors is quantized.
+ 1506:         AssertionError: If corresponding tensors are quantized, but have different :meth:`~torch.Tensor.qscheme`'s.
+ 1507:         AssertionError: If ``check_device`` is ``True``, but corresponding tensors are not on the same
+ 1508:             :attr:`~torch.Tensor.device`.
+ 1509:         AssertionError: If ``check_dtype`` is ``True``, but corresponding tensors do not have the same ``dtype``.
+ 1510:         AssertionError: If ``check_stride`` is ``True``, but corresponding strided tensors do not have the same stride.
+ 1511:         AssertionError: If the values of corresponding tensors are not close according to the definition above.
+ 1512: 
+ 1513:     The following table displays the default ``rtol`` and ``atol`` for different ``dtype``'s. In case of mismatching
+ 1514:     ``dtype``'s, the maximum of both tolerances is used.
+ 1515: 
+ 1516:     +---------------------------+------------+----------+
+ 1517:     | ``dtype``                 | ``rtol``   | ``atol`` |
+ 1518:     +===========================+============+==========+
+ 1519:     | :attr:`~torch.float16`    | ``1e-3``   | ``1e-5`` |
+ 1520:     +---------------------------+------------+----------+
+ 1521:     | :attr:`~torch.bfloat16`   | ``1.6e-2`` | ``1e-5`` |
+ 1522:     +---------------------------+------------+----------+
+ 1523:     | :attr:`~torch.float32`    | ``1.3e-6`` | ``1e-5`` |
+ 1524:     +---------------------------+------------+----------+
+ 1525:     | :attr:`~torch.float64`    | ``1e-7``   | ``1e-7`` |
+ 1526:     +---------------------------+------------+----------+
+ 1527:     | :attr:`~torch.complex32`  | ``1e-3``   | ``1e-5`` |
+ 1528:     +---------------------------+------------+----------+
+ 1529:     | :attr:`~torch.complex64`  | ``1.3e-6`` | ``1e-5`` |
+ 1530:     +---------------------------+------------+----------+
+ 1531:     | :attr:`~torch.complex128` | ``1e-7``   | ``1e-7`` |
+ 1532:     +---------------------------+------------+----------+
+ 1533:     | :attr:`~torch.quint8`     | ``1.3e-6`` | ``1e-5`` |
+ 1534:     +---------------------------+------------+----------+
+ 1535:     | :attr:`~torch.quint2x4`   | ``1.3e-6`` | ``1e-5`` |
+ 1536:     +---------------------------+------------+----------+
+ 1537:     | :attr:`~torch.quint4x2`   | ``1.3e-6`` | ``1e-5`` |
+ 1538:     +---------------------------+------------+----------+
+ 1539:     | :attr:`~torch.qint8`      | ``1.3e-6`` | ``1e-5`` |
+ 1540:     +---------------------------+------------+----------+
+ 1541:     | :attr:`~torch.qint32`     | ``1.3e-6`` | ``1e-5`` |
+ 1542:     +---------------------------+------------+----------+
+ 1543:     | other                     | ``0.0``    | ``0.0``  |
+ 1544:     +---------------------------+------------+----------+
+ 1545: 

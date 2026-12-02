@@ -1,0 +1,132 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# Files: python/triton/backends/compiler.py (lines 75-94) & python/src/specialize.cc (lines 297-405)
+--- python/triton/backends/compiler.py lines 75-94 ---
+    75	    @staticmethod
+    76	    def parse_attr(desc):
+    77	        assert isinstance(desc, str)
+    78	        ret = []
+    79	        if "D" in desc:
+    80	            ret += [["tt.divisibility", 16]]
+    81	        return ret
+    82	
+    83	    @staticmethod
+    84	    def get_int_specialization(arg, **kwargs):
+    85	        if arg % 16 == 0 and kwargs.get("align", False):
+    86	            return "D"
+    87	        return ""
+    88	
+    89	    @staticmethod
+    90	    def get_tensor_specialization(arg, **kwargs):
+    91	        if arg.data_ptr() % 16 == 0 and kwargs.get("align", False):
+    92	            return "D"
+    93	        return ""
+--- python/src/specialize.cc lines 297-405 ---
+   297	std::pair<py::object, py::object> handle_long_type(PyObject *backend,
+   298	                                                   PyObject *arg, bool is_const,
+   299	                                                   bool specialize_value,
+   300	                                                   bool align) {
+   301	  int overflow;
+   302	  long long val = PyLong_AsLongLongAndOverflow(arg, &overflow);
+   303	  if (PyErr_Occurred()) {
+   304	    return {};
+   305	  }
+   306	
+   307	  if (specialize_value && (val == 1)) {
+   308	    return {from_borrowed_ref(constexpr_str), from_borrowed_ref(arg)};
+   309	  }
+   310	
+   311	  py::handle type_str;
+   312	  py::handle key_obj;
+   313	  if (overflow == 0) {
+   314	    type_str = (val >= INT32_MIN && val <= INT32_MAX) ? i32_str : i64_str;
+   315	    if (specialize_value) {
+   316	      key_obj = (align && ((val & 15) == 0)) ? D_str : empty_str;
+   317	    }
+   318	  } else {
+   319	    unsigned long long val_64 = PyLong_AsUnsignedLongLong(arg);
+   320	    if (PyErr_Occurred()) {
+   321	      // this runs into an edge-case where the Python reference
+   322	      // returns i64 as type and alignment of the value despite
+   323	      // not being representable as such which at kernel launch later
+   324	      // will throw an OverflowError nevertheless, here we throw
+   325	      // OverflowError immediately
+   326	      PyErr_SetString(PyExc_OverflowError,
+   327	                      "integer to be specialized too large to represent");
+   328	      return {};
+   329	    }
+   330	    type_str = u64_str;
+   331	    if (specialize_value) {
+   332	      key_obj = (align && ((val_64 & 15) == 0)) ? D_str : empty_str;
+   333	    }
+   334	  }
+   335	  if (!key_obj) {
+   336	    return {from_borrowed_ref(type_str), py::none()};
+   337	  }
+   338	  return {from_borrowed_ref(type_str), from_borrowed_ref(key_obj)};
+   339	}
+   340	
+   341	std::pair<py::object, py::object> handle_tensor(PyObject *backend,
+   342	                                                PyObject *arg, bool is_const,
+   343	                                                bool specialize_value,
+   344	                                                bool align) {
+   345	  // handle type_str specialization of a tensor
+   346	  auto dtype = from_new_ref(PyObject_GetAttr(arg, dtype_attr));
+   347	  if (!dtype)
+   348	    return {};
+   349	
+   350	  Py_hash_t dtype_hash = PyObject_Hash(dtype.ptr());
+   351	  if (dtype_hash == -1)
+   352	    return {};
+   353	
+   354	  DTypePtrKey dsk{dtype_hash, is_const};
+   355	  auto it = dtype_ptr2str.find(dsk);
+   356	
+   357	  py::handle type_str;
+   358	  if (it != dtype_ptr2str.end()) {
+   359	    type_str = it->second;
+   360	  } else {
+   361	    auto canon_res =
+   362	        PyObject_CallFunctionObjArgs(canonicalize_ptr_dtype_fn, dtype.ptr(),
+   363	                                     is_const ? Py_True : Py_False, nullptr);
+   364	    if (!canon_res)
+   365	      return {};
+   366	    dtype_ptr2str[dsk] = canon_res;
+   367	    type_str = canon_res;
+   368	  }
+   369	
+   370	  // handle alignment specialization of a tensor
+   371	  if (!specialize_value) {
+   372	    return {from_borrowed_ref(type_str), py::none()};
+   373	  }
+   374	
+   375	  bool native_impl_available = false;
+   376	  auto native_spec_obj =
+   377	      from_new_ref(PyObject_GetAttr(backend, has_native_tensor_spec_attr));
+   378	  if (native_spec_obj) {
+   379	    native_impl_available = PyObject_IsTrue(native_spec_obj.ptr());
+   380	  } else {
+   381	    PyErr_Clear();
+   382	    // on error we fall back to native_impl_available = false gracefully
+   383	  }
+   384	
+   385	  py::object key;
+   386	  if (native_impl_available) {
+   387	    auto data_ptr_result =
+   388	        from_new_ref(PyObject_CallMethodObjArgs(arg, data_ptr_attr, nullptr));
+   389	    if (!data_ptr_result)
+   390	      return {};
+   391	
+   392	    auto data_ptr = PyLong_AsUnsignedLongLong(data_ptr_result.ptr());
+   393	    if (PyErr_Occurred())
+   394	      return {};
+   395	
+   396	    auto key_obj = (align && ((data_ptr & 15) == 0)) ? D_str : empty_str;
+   397	    key = from_borrowed_ref(key_obj);
+   398	  } else {
+   399	    PyObject *args[3] = {backend, arg, align ? Py_True : Py_False};
+   400	    PyObject *kwnames = align_kwarg;
+   401	    key = from_new_ref(
+   402	        PyObject_VectorcallMethod(get_tensor_spec_attr, args, 2, kwnames));
+   403	    if (!key)
+   404	      return {};
+   405	  }

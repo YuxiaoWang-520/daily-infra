@@ -1,0 +1,17 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/AssignLatencies.cpp#L410-L422
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 410-422
+
+   410	  // We assume loads with different dist are assigned to different stages.
+   411	  // If numStages is 2, we will have no stage available for indirect loads
+   412	  // with dist >= 1. In general, when dist is equal to numStages - 1, we
+   413	  // should not pipeline it.
+   414	  for (auto iter = loadOpToIndLevel.begin(); iter != loadOpToIndLevel.end();) {
+   415	    if (iter->second.first >= numStages - 1)
+   416	      iter = loadOpToIndLevel.erase(iter);
+   417	    else
+   418	      ++iter;
+   419	  }
+   420	
+   421	  return loadOpToIndLevel;
+   422	}

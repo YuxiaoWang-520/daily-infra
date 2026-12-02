@@ -1,0 +1,92 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/runtime/autotuner.py (L19-L106)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/triton/runtime/autotuner.py#L19-L106
+
+   19: class Autotuner(KernelInterface):
+   20: 
+   21:     def __init__(self, fn, arg_names, configs, key, reset_to_zero, restore_value, pre_hook=None, post_hook=None,
+   22:                  prune_configs_by: Optional[Dict] = None, warmup=None, rep=None, use_cuda_graph=False, do_bench=None,
+   23:                  cache_results=False):
+   24:         """
+   25:         :param prune_configs_by: a dict of functions that are used to prune configs, fields:
+   26:             'perf_model': performance model used to predicate running time with different configs, returns running time
+   27:             'top_k': number of configs to bench
+   28:             'early_config_prune': a function used to prune configs. It should have the signature
+   29:                 `prune_configs_by( configs: List[triton.Config], named_args: Dict[str, Any], **kwargs: Dict[str, Any]) -> List[triton.Config]:`
+   30:                 and return pruned configs. It should return at least one config.
+   31:         """
+   32:         if not configs:
+   33:             self.configs = [Config({}, num_warps=4, num_stages=3, num_ctas=1)]
+   34:         else:
+   35:             self.configs = configs
+   36:         self.keys = key
+   37:         self.cache: Dict[Tuple, Config] = {}
+   38:         self.arg_names = arg_names
+   39:         self.cache_results = (cache_results or knobs.autotuning.cache) and not knobs.runtime.interpret
+   40: 
+   41:         # Reset to zero or restore values
+   42:         self.reset_to_zero = []
+   43:         if reset_to_zero is not None:
+   44:             self.reset_to_zero = list(reset_to_zero)
+   45:         self.restore_value = []
+   46:         if restore_value is not None:
+   47:             self.restore_value = list(restore_value)
+   48: 
+   49:         # `key`, `reset_to_zero` and `restore_value` are all documented as lists of
+   50:         # argument names. A name that is not one is silently dropped from the tuning
+   51:         # key by `run()`, so a typo makes the kernel tune once and never re-tune.
+   52:         for param, names in (("key", self.keys), ("reset_to_zero", self.reset_to_zero), ("restore_value",
+   53:                                                                                          self.restore_value)):
+   54:             unknown = [name for name in names if name not in self.arg_names]
+   55:             if unknown:
+   56:                 raise ValueError(f"{param} contains names that are not kernel arguments: "
+   57:                                  f"{', '.join(unknown)}. Valid argument names are: {', '.join(self.arg_names)}.")
+   58: 
+   59:         # Populated by the default pre_hook when `restore_value` is set. Initialized here
+   60:         # because a user-supplied pre_hook replaces that default while the default
+   61:         # post_hook, which reads this, stays installed.
+   62:         self.restore_copies: Dict[str, Any] = {}
+   63: 
+   64:         # Hook to reset or restore for required tensors
+   65:         self.pre_hook = lambda kwargs, reset_only=False: 0
+   66:         self.post_hook = lambda kwargs, exception: 0
+   67:         self.user_defined_pre_hook = False
+   68:         self.user_defined_post_hook = False
+   69:         if pre_hook:
+   70:             self.pre_hook = pre_hook
+   71:             self.user_defined_pre_hook = True
+   72:         elif (len(self.reset_to_zero) > 0 or len(self.restore_value) > 0):
+   73: 
+   74:             def _pre_hook(kwargs, reset_only=False):
+   75:                 for name in self.reset_to_zero:
+   76:                     if kwargs[name] is not None:
+   77:                         kwargs[name].zero_()
+   78:                 if not reset_only:
+   79:                     self.restore_copies = {
+   80:                         name: kwargs[name].clone()
+   81:                         for name in self.restore_value
+   82:                         if kwargs[name] is not None
+   83:                     }
+   84: 
+   85:             self.pre_hook = _pre_hook
+   86: 
+   87:         if post_hook:
+   88:             self.post_hook = post_hook
+   89:             self.user_defined_post_hook = True
+   90:         elif len(self.restore_value) > 0:
+   91: 
+   92:             def _post_hook(kwargs, exception):
+   93:                 for name, value in self.restore_copies.items():
+   94:                     kwargs[name].copy_(value)
+   95:                 self.restore_copies = {}
+   96: 
+   97:             self.post_hook = _post_hook
+   98: 
+   99:         self.perf_model = None
+  100:         self.configs_top_k = 1.0
+  101:         self.early_config_prune = None
+  102:         if prune_configs_by:
+  103:             self.perf_model = prune_configs_by.get("perf_model", self.perf_model)
+  104:             self.configs_top_k = prune_configs_by.get("top_k", self.configs_top_k)
+  105:             self.early_config_prune = prune_configs_by.get("early_config_prune", self.early_config_prune)
+  106: 

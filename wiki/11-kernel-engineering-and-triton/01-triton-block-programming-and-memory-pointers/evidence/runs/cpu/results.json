@@ -1,0 +1,445 @@
+{
+  "at": "2026-12-02T18:08:26.919173+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "mode": "cpu-standard-library-triton-spmd-and-jit-simulator"
+  },
+  "exercise1": {
+    "strided_masked_matmul": {
+      "shape": [
+        5,
+        6,
+        7
+      ],
+      "grid": [
+        2,
+        2
+      ],
+      "program_order": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "masked_a_lanes": 58,
+      "masked_b_lanes": 44,
+      "masked_c_lanes": 34,
+      "max_abs_err_vs_reference": 0.0
+    },
+    "l2_swizzle_8x8_wave8": {
+      "group_size_1": {
+        "first_wave_pids": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            6
+          ],
+          [
+            0,
+            7
+          ]
+        ],
+        "first_wave_unique_hbm_tile_loads": 72,
+        "first_wave_logical_tile_loads": 128,
+        "first_wave_l2_hit_rate": 0.4375
+      },
+      "group_size_4": {
+        "first_wave_pids": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ]
+        ],
+        "first_wave_unique_hbm_tile_loads": 48,
+        "first_wave_logical_tile_loads": 128,
+        "first_wave_l2_hit_rate": 0.625
+      },
+      "group_size_8": {
+        "first_wave_pids": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            7,
+            0
+          ]
+        ],
+        "first_wave_unique_hbm_tile_loads": 72,
+        "first_wave_logical_tile_loads": 128,
+        "first_wave_l2_hit_rate": 0.4375
+      }
+    },
+    "l2_swizzle_9x9_tutorial_wave9": {
+      "group_size_1_unique_loads": 90,
+      "group_size_3_unique_loads": 54
+    },
+    "ttgir_blocked_coalescing": {
+      "sample_warp0_lane0_coords": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "sample_warp0_lane3_coords": [
+        [
+          0,
+          12
+        ],
+        [
+          0,
+          13
+        ],
+        [
+          0,
+          14
+        ],
+        [
+          0,
+          15
+        ]
+      ],
+      "sample_warp0_lane4_coords": [
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "sample_warp1_lane0_coords": [
+        [
+          8,
+          0
+        ],
+        [
+          8,
+          1
+        ],
+        [
+          8,
+          2
+        ],
+        [
+          8,
+          3
+        ]
+      ],
+      "tight_32x16_aligned": {
+        "load_instruction": "LDG.128",
+        "total_warp_instructions": 4,
+        "total_128b_transactions": 16,
+        "total_32b_sectors": 64,
+        "cache_line_efficiency": 1.0,
+        "sector_efficiency": 1.0
+      },
+      "tight_32x16_unaligned_plus4B": {
+        "load_instruction": "LDG.32",
+        "total_warp_instructions": 16,
+        "total_128b_transactions": 68,
+        "total_32b_sectors": 260,
+        "cache_line_efficiency": 0.235294,
+        "sector_efficiency": 0.246154
+      },
+      "row_stride_1024_coalesced_4x8": {
+        "load_instruction": "LDG.128",
+        "total_warp_instructions": 8,
+        "total_128b_transactions": 32,
+        "total_32b_sectors": 128,
+        "cache_line_efficiency": 1.0,
+        "sector_efficiency": 1.0
+      },
+      "row_stride_1024_strided_bad": {
+        "load_instruction": "LDG.32",
+        "total_warp_instructions": 32,
+        "total_128b_transactions": 256,
+        "total_32b_sectors": 256,
+        "cache_line_efficiency": 0.125,
+        "sector_efficiency": 0.5
+      }
+    }
+  },
+  "exercise2": {
+    "jit_specialization_sample_call0": {
+      "signature": [
+        [
+          "x_ptr",
+          "*fp16"
+        ],
+        [
+          "n_elements",
+          "i32"
+        ],
+        [
+          "stride",
+          "constexpr"
+        ],
+        [
+          "BLOCK_SIZE",
+          "constexpr"
+        ]
+      ],
+      "specialization_entries": [
+        [
+          "*fp16",
+          "D"
+        ],
+        [
+          "i32",
+          "D"
+        ],
+        [
+          "constexpr",
+          1
+        ],
+        [
+          "constexpr",
+          256
+        ]
+      ],
+      "constexprs": [
+        [
+          2,
+          1
+        ],
+        [
+          3,
+          256
+        ]
+      ],
+      "divisibility_attrs": [
+        [
+          0,
+          16
+        ],
+        [
+          1,
+          16
+        ]
+      ]
+    },
+    "recompilation_comparison_6_calls": {
+      "default_specialize": {
+        "unique_compilations": 4,
+        "cache_hits": 2,
+        "recompilation_indices": [
+          0,
+          2,
+          4,
+          5
+        ]
+      },
+      "do_not_specialize_n": {
+        "unique_compilations": 2,
+        "cache_hits": 4,
+        "recompilation_indices": [
+          0,
+          5
+        ]
+      },
+      "misused_constexpr_n": {
+        "unique_compilations": 6,
+        "cache_hits": 0,
+        "recompilation_indices": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      }
+    },
+    "h100_launch_geometry": {
+      "balanced_high_occupancy_w4": {
+        "grid": [
+          64,
+          64
+        ],
+        "total_ctas": 4096,
+        "tail_waste_ratio": 0.0,
+        "active_ctas_per_sm": 16,
+        "active_warps_per_sm": 64,
+        "theoretical_occupancy": 1.0,
+        "limiters": [
+          "warps",
+          "registers"
+        ],
+        "wave_count": 1.9394,
+        "wave_quantization_efficiency": 0.969697,
+        "diagnostics": [
+          "balanced_config: occupancy and launch geometry have no severe bottleneck"
+        ]
+      },
+      "register_limited_128x256_w8": {
+        "grid": [
+          32,
+          16
+        ],
+        "total_ctas": 512,
+        "tail_waste_ratio": 0.0,
+        "active_ctas_per_sm": 1,
+        "active_warps_per_sm": 8,
+        "theoretical_occupancy": 0.125,
+        "limiters": [
+          "registers"
+        ],
+        "wave_count": 3.8788,
+        "wave_quantization_efficiency": 0.969697,
+        "diagnostics": [
+          "register_limited: reduce tile size, tune num_warps, or evaluate maxnreg"
+        ]
+      },
+      "smem_limited_high_stages": {
+        "grid": [
+          32,
+          32
+        ],
+        "total_ctas": 1024,
+        "tail_waste_ratio": 0.0,
+        "active_ctas_per_sm": 1,
+        "active_warps_per_sm": 4,
+        "theoretical_occupancy": 0.0625,
+        "limiters": [
+          "shared_memory"
+        ],
+        "wave_count": 7.7576,
+        "wave_quantization_efficiency": 0.969697,
+        "diagnostics": [
+          "smem_limited: lower num_stages or tile size to fit more resident CTAs"
+        ]
+      },
+      "tail_waste_and_wave_loss_300x300": {
+        "grid": [
+          2,
+          2
+        ],
+        "total_ctas": 4,
+        "tail_waste_ratio": 0.656677,
+        "active_ctas_per_sm": 7,
+        "active_warps_per_sm": 28,
+        "theoretical_occupancy": 0.4375,
+        "limiters": [
+          "shared_memory"
+        ],
+        "wave_count": 0.0043,
+        "wave_quantization_efficiency": 0.004329,
+        "diagnostics": [
+          "smem_limited: lower num_stages or tile size to fit more resident CTAs",
+          "tail_waste_high: >=20% of launched tile lanes are masked out",
+          "wave_quantization_loss: partial tail wave leaves >25% SM capacity idle"
+        ]
+      }
+    }
+  }
+}

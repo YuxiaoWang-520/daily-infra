@@ -1,0 +1,35 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/third_party/nvidia/lib/TritonNVIDIAGPUToLLVM/LoadStoreOpToLLVM.cpp#L1555-L1585
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 1555-1585
+
+  1555	      SmallVector<PTXBuilder::Operand *> operands = {
+  1556	          ptxBuilderTMA.newOperand(boxPred, "b"),
+  1557	          ptxBuilderTMA.newOperand(shMemPtr, "r"),
+  1558	          ptxBuilderTMA.newOperand(adaptor.getDesc(), "l")};
+  1559	      std::string tmaInst =
+  1560	          "@$0 cp.async.bulk.tensor." + std::to_string(rank) + "d." + ctaGroup +
+  1561	          "shared::" +
+  1562	          ((crossCTABarrier || multicast || affineBlockMask) ? "cluster"
+  1563	                                                             : "cta") +
+  1564	          ".global" + (isIm2Col ? ".im2col" : "") +
+  1565	          ".mbarrier::complete_tx::bytes";
+  1566	      if (multicast)
+  1567	        tmaInst += ".multicast::cluster";
+  1568	      if (l2PolicyReg)
+  1569	        tmaInst += ".L2::cache_hint";
+  1570	      tmaInst += " [$1], [$2, {";
+  1571	
+  1572	      auto offsets = applyLinearLayout(loc, rewriter, msgToOffset,
+  1573	                                       {{kMsg, copyIdxVal}, {kBlock, ctaId}});
+  1574	      int operandIdx = 3;
+  1575	      auto encoding = op.getDesc().getType().getSharedLayout();
+  1576	      bool fp4Padded = nvidia_gpu::isFp4Padded(encoding);
+  1577	      for (int i = 0; i < rank; i++) {
+  1578	        Value coord = adaptor.getCoord()[rank - i - 1];
+  1579	        if (fp4Padded && i == 0) {
+  1580	          coord = b.mul(coord, b.i32_val(2));
+  1581	        }
+  1582	        if (i < offsets.size())
+  1583	          coord = b.add(coord, offsets[offsets.size() - i - 1].second);
+  1584	
+  1585	        operands.push_back(ptxBuilderTMA.newOperand(coord, "r"));

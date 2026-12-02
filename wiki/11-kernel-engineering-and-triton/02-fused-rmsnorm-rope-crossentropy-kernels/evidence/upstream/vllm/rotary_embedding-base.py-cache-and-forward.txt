@@ -1,0 +1,133 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/model_executor/layers/rotary_embedding/base.py (lines 81-105, 164-210, 236-291)
+--- lines 81-105 ---
+    81	    def _compute_inv_freq(self, base: float) -> torch.Tensor:
+    82	        """Compute the inverse frequency."""
+    83	        # NOTE(woosuk): To exactly match the HF implementation, we need to
+    84	        # use CPU to compute the cache and then move it to GPU. However, we
+    85	        # create the cache on GPU for faster initialization. This may cause
+    86	        # a slight numerical difference between the HF implementation and ours.
+    87	        inv_freq = 1.0 / (
+    88	            base
+    89	            ** (
+    90	                torch.arange(0, self.rotary_dim, 2, dtype=torch.float) / self.rotary_dim
+    91	            )
+    92	        )
+    93	        return inv_freq
+    94	
+    95	    def _compute_cos_sin_cache(self) -> torch.Tensor:
+    96	        """Compute the cos and sin cache."""
+    97	        inv_freq = self._compute_inv_freq(self.base)
+    98	        t = torch.arange(self.max_position_embeddings, dtype=torch.float)
+    99	
+   100	        freqs = torch.einsum("i,j -> ij", t, inv_freq)
+   101	        cos = freqs.cos()
+   102	        sin = freqs.sin()
+   103	        cache = torch.cat((cos, sin), dim=-1)
+   104	        return cache
+   105	
+--- lines 164-210 ---
+   164	    @staticmethod
+   165	    def forward_static(
+   166	        positions: torch.Tensor,
+   167	        query: torch.Tensor,
+   168	        key: torch.Tensor | None,
+   169	        head_size: int,
+   170	        rotary_dim: int,
+   171	        cos_sin_cache: torch.Tensor,
+   172	        is_neox_style: bool,
+   173	    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+   174	        """A PyTorch-native implementation of forward().
+   175	
+   176	        Also the reference for fusion matchers and kernel tests.
+   177	        """
+   178	        positions = positions.flatten()
+   179	        num_tokens = positions.shape[0]
+   180	        cos_sin = cos_sin_cache.index_select(0, positions)
+   181	        cos, sin = cos_sin.chunk(2, dim=-1)
+   182	
+   183	        query_shape = query.shape
+   184	        query = query.view(num_tokens, -1, head_size)
+   185	        query_rot = query[..., :rotary_dim]
+   186	        query_pass = query[..., rotary_dim:]
+   187	        query_rot = ApplyRotaryEmb.forward_static(
+   188	            query_rot,
+   189	            cos,
+   190	            sin,
+   191	            is_neox_style,
+   192	        )
+   193	        query = torch.cat((query_rot, query_pass), dim=-1).reshape(query_shape)
+   194	
+   195	        # key may be None in some cases, e.g. cross-layer KV sharing
+   196	        if key is not None:
+   197	            key_shape = key.shape
+   198	            key = key.view(num_tokens, -1, head_size)
+   199	            key_rot = key[..., :rotary_dim]
+   200	            key_pass = key[..., rotary_dim:]
+   201	            key_rot = ApplyRotaryEmb.forward_static(
+   202	                key_rot,
+   203	                cos,
+   204	                sin,
+   205	                is_neox_style,
+   206	            )
+   207	            key = torch.cat((key_rot, key_pass), dim=-1).reshape(key_shape)
+   208	        return query, key
+   209	
+   210	    def forward_native(
+--- lines 236-291 ---
+   236	    def forward_cuda(
+   237	        self,
+   238	        positions: torch.Tensor,
+   239	        query: torch.Tensor,
+   240	        key: torch.Tensor | None = None,
+   241	    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+   242	        if self.use_flashinfer:
+   243	            torch.ops.vllm.flashinfer_rotary_embedding(
+   244	                positions,
+   245	                query,
+   246	                key,
+   247	                self.head_size,
+   248	                self.cos_sin_cache,
+   249	                self.is_neox_style,
+   250	            )
+   251	            return query, key
+   252	
+   253	        # The kernel providers read the table in its own dtype and compute in
+   254	        # FP32, so an FP32 table is passed as is instead of a query-dtype copy.
+   255	        cos_sin_cache = self.cos_sin_cache
+   256	        if cos_sin_cache.device != query.device:
+   257	            cos_sin_cache = self._match_cos_sin_cache_dtype(query)
+   258	
+   259	        # Eager callers rely on in-place RoPE, but a non-inplace provider (e.g.
+   260	        # the native fallback) returns new tensors. Under torch.compile inputs
+   261	        # are donated to maybe_inplace, so return its outputs instead.
+   262	        compiling = torch.compiler.is_compiling()
+   263	        if key is None:
+   264	            query_out = ir.ops.rotary_embedding_query_only.maybe_inplace(
+   265	                positions,
+   266	                query,
+   267	                self.head_size,
+   268	                cos_sin_cache,
+   269	                self.is_neox_style,
+   270	            )
+   271	            if compiling:
+   272	                return query_out, None
+   273	            if query_out is not query:
+   274	                query.copy_(query_out)
+   275	            return query, None
+   276	
+   277	        query_out, key_out = ir.ops.rotary_embedding.maybe_inplace(
+   278	            positions,
+   279	            query,
+   280	            key,
+   281	            self.head_size,
+   282	            cos_sin_cache,
+   283	            self.is_neox_style,
+   284	        )
+   285	        if compiling:
+   286	            return query_out, key_out
+   287	        if query_out is not query:
+   288	            query.copy_(query_out)
+   289	            key.copy_(key_out)
+   290	        return query, key
+   291	

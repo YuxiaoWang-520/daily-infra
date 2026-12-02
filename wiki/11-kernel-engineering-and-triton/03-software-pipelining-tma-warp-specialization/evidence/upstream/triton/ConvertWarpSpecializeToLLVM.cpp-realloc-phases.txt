@@ -1,0 +1,41 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/third_party/nvidia/lib/TritonNVIDIAGPUToLLVM/ConvertWarpSpecializeToLLVM.cpp#L219-L255
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 219-255
+
+   219	  callbacks.reallocRegisters = [&](TritonLLVMIRRewriter &b, WarpSpecializeOp ws,
+   220	                                   RegisterReallocPhase phase,
+   221	                                   unsigned regionNumber) {
+   222	    if (!emitDynamicRegRealloc)
+   223	      return;
+   224	
+   225	    if (phase == RegisterReallocPhase::SwitchLoopStart) {
+   226	      if (maxnreg)
+   227	        createRegRealloc(b, maxnreg.getInt(), lowRegs);
+   228	      return;
+   229	    }
+   230	
+   231	    if (auto actRegs = ws.getActualRegisters()) {
+   232	      switch (phase) {
+   233	      case RegisterReallocPhase::WorkerPartitionStart:
+   234	        createRegRealloc(b, lowRegs, (*actRegs)[regionNumber + 1]);
+   235	        break;
+   236	      case RegisterReallocPhase::WorkerPartitionEnd:
+   237	        createRegRealloc(b, (*actRegs)[regionNumber + 1], lowRegs);
+   238	        break;
+   239	      case RegisterReallocPhase::DefaultPartitionStart:
+   240	        createRegRealloc(b, defRegs, actRegs->front());
+   241	        break;
+   242	      case RegisterReallocPhase::DefaultPartitionEnd:
+   243	        createRegRealloc(b, actRegs->front(), defRegs);
+   244	        break;
+   245	      default:
+   246	        break;
+   247	      }
+   248	    }
+   249	  };
+   250	
+   251	  return lowerWarpSpecializeCommon(func, wsOps, direct, switchLoop, wid,
+   252	                                   defaultNumWarps, totalNumWarpsAttr.getInt(),
+   253	                                   targetInfo, callbacks,
+   254	                                   LLVM::NVIDIA::kWarpSpecializeCTABarrierId);
+   255	}

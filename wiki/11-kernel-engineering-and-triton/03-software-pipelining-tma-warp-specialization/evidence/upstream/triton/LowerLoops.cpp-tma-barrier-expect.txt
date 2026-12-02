@@ -1,0 +1,51 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/LowerLoops.cpp#L385-L431
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 385-431
+
+   385	  // For each group calculate the size and insert the barrier after the last
+   386	  // load.
+   387	  bool twoCTAs = ttng::getModuleTwoCTAs(forOp);
+   388	  for (SmallVector<Operation *> &group : commonWaitGroups) {
+   389	    int sizeInBytes = 0;
+   390	    int numBuffers = asyncLoads[group[0]].stageDiff;
+   391	    const LoadGroupInfo loadGroup = loadGroups.find(numBuffers)->second;
+   392	    for (Operation *op : group) {
+   393	      auto tensorTy = cast<RankedTensorType>(op->getResultTypes()[0]);
+   394	      int loadSize = product(getShapePerCTA(tensorTy));
+   395	      sizeInBytes +=
+   396	          loadSize * getIntOrFloatOrPtrBitWidth(tensorTy.getElementType()) / 8;
+   397	    }
+   398	
+   399	    bool mmaOnly = llvm::all_of(group, [](Operation *load) {
+   400	      if (mustLoadToRegisters(load))
+   401	        return false;
+   402	      // mustLoadToRegisters established a single LocalAllocOp user.
+   403	      return allUsersAreMMAv5(*load->getUsers().begin());
+   404	    });
+   405	    bool usePairBarrier = twoCTAs && mmaOnly;
+   406	    Value barrierAlloc = triton::createBarrierAlloc(
+   407	        forOp, numBuffers, /*arriveCount=*/1, usePairBarrier);
+   408	    OpBuilderForStage builder(forOp.getLoc(), group[0], schedule);
+   409	    Value barrier = triton::createSingleBufferView(builder, barrierAlloc,
+   410	                                                   loadGroup.insertIdx);
+   411	    Value pred = arith::ConstantIntOp::create(builder, 1, 1);
+   412	    ttng::BarrierExpectOp::create(builder, barrier, sizeInBytes, pred);
+   413	
+   414	    builder.setInsertionPointAfter(group.back());
+   415	    Operation *firstUse = getFirstUseOfPipelinedOp(group, forOp, schedule);
+   416	    builder.setStageCluster(schedule[firstUse]);
+   417	    Value barrierViewWait = triton::createSingleBufferView(
+   418	        builder, barrierAlloc, loadGroup.extractIdx);
+   419	    Operation *waitOp =
+   420	        ttng::WaitBarrierOp::create(builder, barrierViewWait, loadGroup.phase);
+   421	    if (twoCTAs && !mmaOnly) {
+   422	      waitOp = ttng::ClusterBarrierOp::create(builder);
+   423	    }
+   424	
+   425	    // Update the async loads requirements.
+   426	    for (Operation *op : group) {
+   427	      asyncLoads[op].barrier = barrier;
+   428	      asyncLoads[op].waitOp = waitOp;
+   429	    }
+   430	  }
+   431	}

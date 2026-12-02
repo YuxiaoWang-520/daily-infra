@@ -1,0 +1,24 @@
+{
+  "repository": "pytorch/pytorch",
+  "remote_url": "https://github.com/pytorch/pytorch.git",
+  "branch": "origin/main",
+  "commit_sha": "66485cb7817fe710036e9d4be40ec567e62c3acb",
+  "version": "2.17.0a0",
+  "commit_date": "2026-12-02T07:14:56+00:00",
+  "verified_at": "2026-12-02T17:23:52+08:00",
+  "license": "BSD-3-Clause",
+  "cache_path": ".cache/upstream/pytorch (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot (version.txt = '2.17.0a0'); torch.testing.assert_close tolerances/FP8 bitwise guard and TorchInductor CachingAutotuner spill-pruning/caching/coordinate-descent verified directly from this commit.",
+  "extracted_snippets": [
+    "_comparison.py-dtype-tolerances.txt",
+    "_comparison.py-mismatch-msg.txt",
+    "_comparison.py-compare-values-and-fp8.txt",
+    "_comparison.py-assert-close-spec.txt",
+    "triton_heuristics.py-cache-check.txt",
+    "triton_heuristics.py-bench-and-spill.txt",
+    "triton_heuristics.py-autotune-to-one.txt",
+    "triton_heuristics.py-coordesc.txt",
+    "triton_heuristics.py-pruning-and-matmul-configs.txt",
+    "triton_heuristics.py-fast-path.txt"
+  ]
+}

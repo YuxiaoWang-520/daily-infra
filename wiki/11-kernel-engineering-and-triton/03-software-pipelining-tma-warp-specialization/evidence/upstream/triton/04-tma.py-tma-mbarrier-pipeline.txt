@@ -1,0 +1,75 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/gluon/04-tma.py#L267-L337
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 267-337
+
+   267	@gluon.jit
+   268	def issue_loads(copy_index, a_desc, b_desc, a_smem, b_smem, bars, xoff, YBLOCK: gl.constexpr,
+   269	                num_buffers: gl.constexpr):
+   270	    # Track completion of both TMA reads with the same mbarrier.
+   271	    yoff = copy_index * YBLOCK
+   272	    bar = bars.index(copy_index % num_buffers)
+   273	    mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+   274	    tma.async_load(a_desc, [xoff, yoff], bar, a_smem.index(copy_index % num_buffers))
+   275	    tma.async_load(b_desc, [xoff, yoff], bar, b_smem.index(copy_index % num_buffers))
+   276	    return copy_index + 1
+   277	
+   278	
+   279	@gluon.jit
+   280	def perform_add(read_index, bars, a_smem, b_smem, c_smem, c_desc, xoff, layout: gl.constexpr, YBLOCK: gl.constexpr,
+   281	                num_buffers: gl.constexpr):
+   282	    # Wait for the copy from num_buffers-1 iterations ago to complete.
+   283	    read_phase = read_index // num_buffers & 1
+   284	    mbarrier.wait(bars.index(read_index % num_buffers), read_phase)
+   285	    a_val = a_smem.index(read_index % num_buffers).load(layout)
+   286	    b_val = b_smem.index(read_index % num_buffers).load(layout)
+   287	    c_val = a_val + b_val
+   288	    yoff = read_index * YBLOCK
+   289	    # Pipeline the store by rotating the store wait.
+   290	    tma.store_wait(pendings=0, deps=[c_smem])
+   291	    c_smem.store(c_val)
+   292	    fence_async_shared()
+   293	    # Issue the store without waiting for it.
+   294	    tma.async_store(c_desc, [xoff, yoff], c_smem)
+   295	    return read_index + 1
+   296	
+   297	
+   298	@gluon.jit
+   299	def elementwise_add_tma_kernel(  #
+   300	        a_desc, b_desc, c_desc, xnumel, ynumel,  #
+   301	        XBLOCK: gl.constexpr, YBLOCK: gl.constexpr, num_buffers: gl.constexpr):
+   302	    pid = gl.program_id(0)
+   303	    layout: gl.constexpr = gl.BlockedLayout([1, 1], [1, 32], [1, 4], [1, 0])
+   304	    xoff = pid * XBLOCK
+   305	
+   306	    dtype: gl.constexpr = a_desc.type.block_type.element_ty
+   307	    # Allocate multibuffered shared memory for the input buffers.
+   308	    a_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], a_desc.layout)
+   309	    b_smem = gl.allocate_shared_memory(dtype, [num_buffers, XBLOCK, YBLOCK], b_desc.layout)
+   310	
+   311	    # Allocate shared memory for the TMA store.
+   312	    c_smem = gl.allocate_shared_memory(dtype, [XBLOCK, YBLOCK], c_desc.layout)
+   313	
+   314	    # Allocate mbarriers to track completion of the TMA reads.
+   315	    bars = gl.allocate_shared_memory(gl.int64, [num_buffers, 1], mbarrier.MBarrierLayout())
+   316	    for i in gl.static_range(num_buffers):
+   317	        mbarrier.init(bars.index(i), count=1)
+   318	
+   319	    copy_index = 0
+   320	    read_index = 0
+   321	
+   322	    for _ in gl.static_range(num_buffers - 1):
+   323	        copy_index = issue_loads(copy_index, a_desc, b_desc, a_smem, b_smem, bars, xoff, YBLOCK, num_buffers)
+   324	
+   325	    for _ in range(gl.cdiv(ynumel, YBLOCK) - (num_buffers - 1)):
+   326	        copy_index = issue_loads(copy_index, a_desc, b_desc, a_smem, b_smem, bars, xoff, YBLOCK, num_buffers)
+   327	        read_index = perform_add(read_index, bars, a_smem, b_smem, c_smem, c_desc, xoff, layout, YBLOCK, num_buffers)
+   328	
+   329	    for _ in gl.static_range(num_buffers - 1):
+   330	        read_index = perform_add(read_index, bars, a_smem, b_smem, c_smem, c_desc, xoff, layout, YBLOCK, num_buffers)
+   331	
+   332	    for i in gl.static_range(num_buffers):
+   333	        mbarrier.invalidate(bars.index(i))
+   334	
+   335	    # Wait for the last store to complete.
+   336	    tma.store_wait(pendings=0, deps=[c_smem])
+   337	

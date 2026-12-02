@@ -1,0 +1,113 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/runtime/autotuner.py (L232-L340)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/triton/runtime/autotuner.py#L232-L340
+
+  232:     def run(self, *args, **kwargs):
+  233:         self.nargs = dict(zip(self.arg_names, args))
+  234:         used_cached_result = True
+  235:         if len(self.configs) > 1:
+  236:             all_args = {**self.nargs, **kwargs}
+  237:             _args = {k: v for (k, v) in all_args.items() if k in self.arg_names}
+  238:             key = [_args[key] for key in self.keys if key in _args]
+  239:             for _, arg in _args.items():
+  240:                 if hasattr(arg, "dtype"):
+  241:                     key.append(str(arg.dtype))
+  242:             key = tuple(key)
+  243:             if key not in self.cache:
+  244:                 used_cached_result = False
+  245:                 pruned_configs = self.prune_configs(kwargs)
+  246: 
+  247:                 if len(pruned_configs) == 1:
+  248:                     # Match single-config autotune behavior: no benchmarking is needed.
+  249:                     self.cache[key] = pruned_configs[0]
+  250:                     used_cached_result = True
+  251:                 else:
+  252: 
+  253:                     def benchmark():
+  254:                         bench_start = time.time()
+  255:                         timings = {config: self._bench(*args, config=config, **kwargs) for config in pruned_configs}
+  256:                         bench_end = time.time()
+  257:                         self.bench_time = bench_end - bench_start
+  258:                         self.cache[key] = builtins.min(timings, key=timings.get)
+  259:                         full_nargs = {**self.nargs, **kwargs, **self.cache[key].all_kwargs()}
+  260:                         self.pre_hook(full_nargs, reset_only=True)
+  261:                         self.configs_timings = timings
+  262: 
+  263:                     if self.cache_results:
+  264:                         used_cached_result = self.check_disk_cache(key, pruned_configs, benchmark)
+  265:                     else:
+  266:                         benchmark()
+  267: 
+  268:                     if knobs.autotuning.listener is not None:
+  269:                         jit_fn = self.fn
+  270:                         while not inspect.isfunction(jit_fn.fn):
+  271:                             jit_fn = jit_fn.fn
+  272:                         knobs.autotuning.listener(
+  273:                             fn=jit_fn,
+  274:                             key=key,
+  275:                             best_config=self.cache[key],
+  276:                             configs_timings=self.configs_timings,
+  277:                             duration=getattr(self, 'bench_time', None) if not used_cached_result else None,
+  278:                             cache_hit=used_cached_result,
+  279:                         )
+  280: 
+  281:             config = self.cache[key]
+  282:         else:
+  283:             config = self.configs[0]
+  284:         self.best_config = config
+  285:         if knobs.autotuning.print and not used_cached_result:
+  286:             print(f"Triton autotuning for function {self.base_fn.__name__},\nwith key as {key},\n"
+  287:                   f"finished after {self.bench_time:.2f}s,\nbest config selected: {self.best_config};")
+  288:         if config.pre_hook is not None:
+  289:             full_nargs = {**self.nargs, **kwargs, **config.all_kwargs()}
+  290:             config.pre_hook(full_nargs)
+  291:         ret = self.fn.run(
+  292:             *args,
+  293:             **kwargs,
+  294:             **config.all_kwargs(),
+  295:         )
+  296:         self.nargs = None
+  297:         return ret
+  298: 
+  299:     def prune_configs(self, kwargs: Dict) -> List[Config]:
+  300:         pruned_configs = self.configs
+  301:         if self.early_config_prune:
+  302:             pruned_configs = self.early_config_prune(self.configs, self.nargs, **kwargs)
+  303:             if not pruned_configs:
+  304:                 raise AutotunerError(
+  305:                     "No valid autotuner configs after pruning. `early_config_prune` should return at least one config.")
+  306:         if self.perf_model:
+  307:             top_k = self.configs_top_k
+  308:             if isinstance(top_k, float) and top_k <= 1.0:
+  309:                 # Keep at least one config: a small fraction over a small config
+  310:                 # set rounds down to zero, which would prune everything and crash
+  311:                 # the later min() on an empty set. early_config_prune already
+  312:                 # guarantees at least one config; mirror that here.
+  313:                 top_k = max(1, int(len(pruned_configs) * top_k))
+  314:             elif not isinstance(top_k, int):
+  315:                 # Slice index must be an integer
+  316:                 raise TypeError("Error while pruning configs, top_k must be either 1) a float <= 1.0 or 2) an int")
+  317: 
+  318:             if len(pruned_configs) > top_k:
+  319:                 est_timing = {
+  320:                     config: self.perf_model(
+  321:                         **self.nargs,
+  322:                         **kwargs,
+  323:                         **config.all_kwargs(),
+  324:                     )
+  325:                     for config in pruned_configs
+  326:                 }
+  327:                 pruned_configs = sorted(est_timing.keys(), key=lambda x: est_timing[x])[:top_k]
+  328:         return pruned_configs
+  329: 
+  330:     def warmup(self, *args, **kwargs):
+  331:         self.nargs = dict(zip(self.arg_names, args))
+  332:         ret = []
+  333:         for autotune_config in self.prune_configs(kwargs):
+  334:             ret.append(self.fn.warmup(
+  335:                 *args,
+  336:                 **kwargs,
+  337:                 **autotune_config.all_kwargs(),
+  338:             ))
+  339:         self.nargs = None
+  340:         return ret

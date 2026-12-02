@@ -1,0 +1,116 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/_inductor/runtime/triton_heuristics.py (L1709-L1820)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/_inductor/runtime/triton_heuristics.py#L1709-L1820
+
+ 1709:     def bench(self, launcher, *args, with_profiler=False, **kwargs):
+ 1710:         """Measure the performance of a given launcher."""
+ 1711:         from torch.compiler._no_compile import check_compilation_allowed
+ 1712: 
+ 1713:         check_compilation_allowed("Triton kernel benchmarking")
+ 1714:         # we don't skip configs with spilled registers when auto-tuning custom
+ 1715:         # (user-written) Triton kernels, as (i) we don't have any knowledge or
+ 1716:         # control over the kernel code; (ii) there is empirical evidence that
+ 1717:         # for some (complicated) custom Triton kernels, a register-spilling
+ 1718:         # config may yield the best latency.
+ 1719:         if (
+ 1720:             not self.custom_kernel
+ 1721:             and launcher.n_spills is not None
+ 1722:             and launcher.n_spills
+ 1723:             > self.inductor_meta.get("spill_threshold", 32 if torch.version.hip else 16)
+ 1724:         ):
+ 1725:             log.debug(
+ 1726:                 "Skip config %s because of register spilling: %d",
+ 1727:                 launcher.config,
+ 1728:                 launcher.n_spills,
+ 1729:             )
+ 1730:             self.benchmark_failure_reasons[launcher] = (
+ 1731:                 BenchmarkFailureReason.REGISTER_SPILLING
+ 1732:             )
+ 1733:             return float("inf")
+ 1734: 
+ 1735:         device_interface = self.get_device_interface()
+ 1736: 
+ 1737:         cpu_copies = self.copy_args_to_cpu_if_needed(*args, **kwargs)
+ 1738: 
+ 1739:         def kernel_call():
+ 1740:             # Resolve the raw stream at call time rather than at closure-creation
+ 1741:             # time so that CUDA graph capture on a different stream works correctly.
+ 1742:             stream = device_interface.get_raw_stream(device_interface.current_device())
+ 1743:             cloned_args, cloned_kwargs = self.maybe_clone_args(
+ 1744:                 cpu_copies, *args, **kwargs
+ 1745:             )
+ 1746:             kernel_name = self.inductor_meta.get("kernel_name", "triton kernel")
+ 1747:             # reset to zero before evaluating any config
+ 1748:             self.reset_to_zero_args(*args, **kwargs)
+ 1749:             if autograd_profiler._is_profiler_enabled:
+ 1750:                 profiler_kwargs = self.get_profiler_kwargs(stream, launcher)
+ 1751:                 with torch._C._profiler._RecordFunctionFast(
+ 1752:                     kernel_name,
+ 1753:                     cloned_args,
+ 1754:                     profiler_kwargs,
+ 1755:                 ):
+ 1756:                     try:
+ 1757:                         launcher(
+ 1758:                             *cloned_args,
+ 1759:                             **cloned_kwargs,
+ 1760:                             stream=stream,
+ 1761:                         )
+ 1762:                     except Exception as e:
+ 1763:                         if isinstance(e, TypeError):
+ 1764:                             self._check_launcher_call_args(launcher, cloned_args)
+ 1765:                         log.error(
+ 1766:                             "Failed during launch %s with config: %s (num_warps=%s, num_stages=%s, kwargs=%s)",
+ 1767:                             kernel_name,
+ 1768:                             launcher.config,
+ 1769:                             launcher.config.num_warps,
+ 1770:                             launcher.config.num_stages,
+ 1771:                             launcher.config.kwargs,
+ 1772:                         )
+ 1773:                         raise
+ 1774: 
+ 1775:             else:
+ 1776:                 try:
+ 1777:                     launcher(
+ 1778:                         *cloned_args,
+ 1779:                         **cloned_kwargs,
+ 1780:                         stream=stream,
+ 1781:                     )
+ 1782:                 except Exception as e:
+ 1783:                     if isinstance(e, TypeError):
+ 1784:                         self._check_launcher_call_args(launcher, cloned_args)
+ 1785:                     log.error(
+ 1786:                         "Failed during launch %s with config: %s (num_warps=%s, num_stages=%s, kwargs=%s)",
+ 1787:                         kernel_name,
+ 1788:                         launcher.config,
+ 1789:                         launcher.config.num_warps,
+ 1790:                         launcher.config.num_stages,
+ 1791:                         launcher.config.kwargs,
+ 1792:                     )
+ 1793:                     raise
+ 1794:             self.restore_args_from_cpu(cpu_copies)
+ 1795: 
+ 1796:         # only use profiler when not already in a profiler instance
+ 1797:         if with_profiler and not autograd_profiler._is_profiler_enabled:
+ 1798:             from torch._inductor.utils import do_bench_using_profiling
+ 1799: 
+ 1800:             return do_bench_using_profiling(kernel_call, warmup=10, rep=40)
+ 1801: 
+ 1802:         benchmark_kwargs = (
+ 1803:             {}
+ 1804:             if self.device_props.type == "cpu"
+ 1805:             else {"rep": 40, "is_vetted_benchmarking": True}
+ 1806:         )
+ 1807:         result = benchmarker.benchmark(
+ 1808:             fn=kernel_call,
+ 1809:             device=self.device_props.type,
+ 1810:             **benchmark_kwargs,  # type: ignore[arg-type]
+ 1811:         )
+ 1812:         # benchmarker.benchmark() only returns float("inf") when catching an
+ 1813:         # "invalid configuration" exception - all other exceptions are re-raised.
+ 1814:         # Therefore, if result is inf here, it must be due to invalid config.
+ 1815:         if result == float("inf"):
+ 1816:             self.benchmark_failure_reasons[launcher] = (
+ 1817:                 BenchmarkFailureReason.INVALID_CONFIG
+ 1818:             )
+ 1819:         return result
+ 1820: 

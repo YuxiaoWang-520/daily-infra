@@ -8,7 +8,7 @@ planned_sections: 0
 
 # 第 10 章：后训练与强化学习系统（RLHF／GRPO Infra）
 
-> 上一章：[第 9 章：集群互联、RDMA 网络与集合通信调优](../09-networking-and-rdma/README.md) ｜ [返回全书总目录](../index.md)
+> 上一章：[第 9 章：集群互联、RDMA 网络与集合通信调优](../09-networking-and-rdma/README.md) ｜ [返回全书总目录](../index.md) ｜ 下一章：[第 11 章：自定义 Kernel、Triton 与底层性能调优](../11-kernel-engineering-and-triton/README.md)
 
 ## 本章核心问题
 
@@ -51,4 +51,4 @@ flowchart LR
 ## 跨章衔接
 
 - **上承**：整合了 [第 4 章：推理引擎与服务调度](../04-inference-serving/README.md) 的 KV Cache 与连续批处理、[第 5 章](../05-distributed-parallelism/README.md) 的 3D 并行切分、[第 6 章](../06-training-memory-and-reliability/README.md) 的训练显存账本，以及 [第 9 章](../09-networking-and-rdma/README.md) 的 NVLink／RDMA 权重同步物理带宽边界。
-- **下启**：后训练中 Fused Linear CrossEntropy、RMSNorm／RoPE 等算子级优化将衔接第 11 章（自定义 Kernel 与 Triton）；万卡级 RL 与训练作业的慢卡／Hang 诊断及容错调度衔接第 12 章（集群可靠性与调度），见 [选题路线](../../ROADMAP.md)。
+- **下启**：后训练中 Fused Linear CrossEntropy、RMSNorm／RoPE 等算子级优化衔接 [第 11 章：自定义 Kernel、Triton 与底层性能调优](../11-kernel-engineering-and-triton/README.md)（重点 `11.02`）；万卡级 RL 与训练作业的慢卡／Hang 诊断及容错调度衔接第 12 章（集群可靠性与调度），见 [选题路线](../../ROADMAP.md)。

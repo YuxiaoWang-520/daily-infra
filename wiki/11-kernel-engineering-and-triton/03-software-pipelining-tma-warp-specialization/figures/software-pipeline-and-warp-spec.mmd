@@ -1,0 +1,41 @@
+flowchart LR
+    HBM["HBM Global Memory (Latency ~400-600 cycles)"]
+
+    subgraph PROD["Producer Warpgroup (4 Warps, setmaxnreg.dec 24 regs/thr)"]
+        P_WAIT["Wait empty_barrier[slot] (parity = phase XOR 1)"]
+        P_TMA["mbarrier.arrive.expect_tx + TMA cp.async.bulk.tensor (1 thread issues 2D descriptor)"]
+        P_WAIT --> P_TMA
+    end
+
+    subgraph SMEM["SMEM 4-Stage Ring Buffer (4 x 48 KB = 192 KB) + Subtiled Epilogue (16 KB)"]
+        SLOT0["Slot 0: k=0 (phase 0) then k=4 (phase 1)"]
+        SLOT1["Slot 1: k=1 (phase 0) then k=5 (phase 1)"]
+        SLOT2["Slot 2: k=2 (phase 0) then k=6 (phase 1)"]
+        SLOT3["Slot 3: k=3 (phase 0) then k=7 (phase 1)"]
+        FBAR["full_barrier[0..3] (TX byte counter -> 0)"]
+        EBAR["empty_barrier[0..3] (Consumer release)"]
+    end
+
+    subgraph CONS["Consumer Warpgroups (8 Warps, setmaxnreg.inc 240 regs/thr)"]
+        C_WAIT["Wait full_barrier[slot] (mbarrier.try_wait.parity = phase)"]
+        C_MMA["Async wgmma.mma_async (4th-Gen Tensor Core, 220 cycles/tile)"]
+        C_REL["mbarrier.arrive empty_barrier[slot] (free slot immediately)"]
+        C_EPI["Subtiled Epilogue (16 KB SMEM) + TMA Async Store"]
+        C_PERS["Persistent Tile Loop (next output tile overlaps tail)"]
+        C_WAIT --> C_MMA --> C_REL --> C_EPI --> C_PERS
+    end
+
+    HBM -->|"Async Proxy Bulk Copy"| P_TMA
+    P_TMA -->|"Write A/B Tile (48 KB)"| SLOT0
+    P_TMA -->|"Write A/B Tile (48 KB)"| SLOT1
+    P_TMA -->|"Write A/B Tile (48 KB)"| SLOT2
+    P_TMA -->|"Write A/B Tile (48 KB)"| SLOT3
+    P_TMA -->|"Decrement TX Bytes"| FBAR
+    FBAR -->|"Unblock Consumer"| C_WAIT
+    SLOT0 -->|"Direct SMEM Read"| C_MMA
+    SLOT1 -->|"Direct SMEM Read"| C_MMA
+    SLOT2 -->|"Direct SMEM Read"| C_MMA
+    SLOT3 -->|"Direct SMEM Read"| C_MMA
+    C_REL -->|"Flip Parity & Signal"| EBAR
+    EBAR -->|"Unblock Next Stage (k + 4)"| P_WAIT
+    C_PERS -->|"Continuous Ring Stream (No Cold Prologue)"| P_WAIT

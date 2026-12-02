@@ -1,0 +1,67 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/_inductor/runtime/triton_heuristics.py (L4202-L4225,L5288-L5325)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/_inductor/runtime/triton_heuristics.py#L4202-L4225
+
+ 4202: def unique_configs(configs: list[Config]):
+ 4203:     """Remove duplicate configurations"""
+ 4204:     seen: OrderedSet[Hashable] = OrderedSet()
+ 4205:     pruned_configs = []
+ 4206: 
+ 4207:     for cfg in configs:
+ 4208:         key = triton_config_to_hashable(cfg)
+ 4209:         if key not in seen:
+ 4210:             seen.add(key)
+ 4211:             pruned_configs.append(cfg)
+ 4212:     return pruned_configs
+ 4213: 
+ 4214: 
+ 4215: def check_config(cfg, *, xnumel=None, ynumel=None, z0_numel=None, size_hints=None):
+ 4216:     numels = {"x": xnumel, "y": ynumel, "z0_": z0_numel, **(size_hints or {})}
+ 4217:     for prefix, numel in numels.items():
+ 4218:         label = prefix.upper()
+ 4219:         if numel is None:
+ 4220:             continue
+ 4221:         block_key = f"{label}BLOCK"
+ 4222:         if block_key not in cfg:
+ 4223:             raise AssertionError(
+ 4224:                 f"Missing required block size {block_key} for tiling axis {prefix} (cfg={cfg})."
+ 4225:             )
+# ... (omitted lines) ...
+ 5288: def make_matmul_triton_config(sizes: dict[str, int], num_warps: int, num_stages: int):
+ 5289:     config = {
+ 5290:         "XBLOCK": sizes.get("x"),
+ 5291:         "YBLOCK": sizes.get("y"),
+ 5292:         "Z0_BLOCK": sizes.get("z0_"),
+ 5293:         "R0_BLOCK": sizes.get("r"),
+ 5294:     }
+ 5295:     # Remove keys with None values (i.e., missing in sizes)
+ 5296:     config = {k: v for k, v in config.items() if v is not None}
+ 5297:     _check_native_matmul_block_numel(config)
+ 5298:     return Config(config, num_warps=num_warps, num_stages=num_stages)
+ 5299: 
+ 5300: 
+ 5301: def _config_helper(bmm=False, persistent=False):
+ 5302:     # Each entry is: (sizes_dict, num_warps, num_stages)
+ 5303:     _base_mm_configs = [
+ 5304:         ({"x": 32, "y": 32, "r": 16}, 2, 1),
+ 5305:         ({"x": 32, "y": 32, "r": 128}, 4, 2),
+ 5306:         ({"x": 32, "y": 64, "r": 32}, 8, 5),
+ 5307:         ({"x": 64, "y": 32, "r": 32}, 8, 5),
+ 5308:         ({"x": 64, "y": 32, "r": 128}, 4, 5),
+ 5309:         ({"x": 64, "y": 64, "r": 16}, 4, 2),
+ 5310:         ({"x": 64, "y": 64, "r": 32}, 4, 2),
+ 5311:         ({"x": 64, "y": 64, "r": 64}, 8, 3),
+ 5312:         ({"x": 64, "y": 64, "r": 128}, 4, 5),
+ 5313:         ({"x": 64, "y": 128, "r": 32}, 4, 3),
+ 5314:         ({"x": 64, "y": 128, "r": 32}, 8, 4),
+ 5315:         ({"x": 64, "y": 128, "r": 64}, 4, 3),
+ 5316:         ({"x": 64, "y": 128, "r": 128}, 4, 4),
+ 5317:         ({"x": 128, "y": 64, "r": 32}, 4, 3),
+ 5318:         ({"x": 128, "y": 64, "r": 32}, 8, 4),
+ 5319:         ({"x": 128, "y": 128, "r": 32}, 8, 2),
+ 5320:         ({"x": 128, "y": 128, "r": 32}, 4, 3),
+ 5321:         ({"x": 128, "y": 128, "r": 64}, 4, 3),
+ 5322:         ({"x": 128, "y": 128, "r": 64}, 8, 5),
+ 5323:     ]
+ 5324:     out = []
+ 5325:     for sizes, w, s in _base_mm_configs:

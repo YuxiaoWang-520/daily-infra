@@ -1,0 +1,65 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/_inductor/runtime/triton_heuristics.py (L485-L545)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/_inductor/runtime/triton_heuristics.py#L485-L545
+
+  485: def check_autotune_cache(
+  486:     configs: list[Config],
+  487:     filename: str | None,
+  488:     inductor_meta: InductorMeta,
+  489:     dynamic_scale_rblock_eligible: bool = False,
+  490:     skip_read: bool = False,
+  491: ) -> tuple[list[Config], AutotuneCache | None, dict[str, Any]]:
+  492:     """
+  493:     Given a list of configs, checks autotune cache and return metadata
+  494:     """
+  495:     autotune_cache = None
+  496:     autotune_cache_info = {}
+  497:     disabled = inductor_meta.get("force_disable_caches", False)
+  498:     if (
+  499:         not disabled
+  500:         and filename is not None
+  501:         and (
+  502:             len(configs) > 1
+  503:             or inductor_meta.get("coordinate_descent_tuning")
+  504:             or dynamic_scale_rblock_eligible
+  505:         )
+  506:         and os.environ.get("TRITON_INTERPRET", "0") != "1"
+  507:     ):
+  508:         configs_hash = hash_configs(configs)
+  509: 
+  510:         from torch._inductor.compile_worker import watchdog
+  511: 
+  512:         watchdog.report_phase(watchdog.Phase.QUERYING_CACHE)
+  513:         autotune_cache = AutotuneCache.create(inductor_meta, filename, configs_hash)
+  514:         if autotune_cache:
+  515:             best_config = None
+  516:             if not skip_read:
+  517:                 best_config = autotune_cache.read_best(inductor_meta, configs)
+  518:             if best_config:
+  519:                 configs = [best_config]
+  520:                 autotune_cache_info["best_config"] = triton_config_to_hashable(
+  521:                     best_config
+  522:                 )
+  523:                 autotune_cache_info["autotune_cache_state"] = "hit"
+  524: 
+  525:             else:
+  526:                 autotune_cache_info["autotune_cache_state"] = "miss"
+  527:                 autotune_cache_info["num_configs"] = len(configs)
+  528:                 if inductor_meta.get("coordinate_descent_tuning"):
+  529:                     autotune_cache_info["coordesc_tuning"] = True
+  530:                     if len(configs) == 1:
+  531:                         # This is the config that coordinate descent tuning started at, which
+  532:                         # is not the same as the final config chosen (i.e. only_config, best_config)
+  533:                         autotune_cache_info["coordesc_tuning_start_config"] = (
+  534:                             triton_config_to_hashable(configs[0])
+  535:                         )
+  536:     else:
+  537:         if len(configs) == 1:
+  538:             autotune_cache_info["autotune_cache_state"] = "only 1 config"
+  539:             autotune_cache_info["only_config"] = triton_config_to_hashable(configs[0])
+  540: 
+  541:         if disabled:
+  542:             autotune_cache_info["autotune_cache_state"] = "force_disabled"
+  543:             log.debug("autotune caching is disabled by config.force_disable_caches")
+  544: 
+  545:     return configs, autotune_cache, autotune_cache_info

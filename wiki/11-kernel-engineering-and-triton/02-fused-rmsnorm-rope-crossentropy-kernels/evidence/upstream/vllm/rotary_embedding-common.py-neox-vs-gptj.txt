@@ -1,0 +1,59 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/model_executor/layers/rotary_embedding/common.py (lines 18-30, 133-174)
+--- lines 18-30 ---
+    18	# common functions
+    19	def rotate_neox(x: torch.Tensor) -> torch.Tensor:
+    20	    x1 = x[..., : x.shape[-1] // 2]
+    21	    x2 = x[..., x.shape[-1] // 2 :]
+    22	    return torch.cat((-x2, x1), dim=-1)
+    23	
+    24	
+    25	def rotate_gptj(x: torch.Tensor) -> torch.Tensor:
+    26	    x1 = x[..., ::2]
+    27	    x2 = x[..., 1::2]
+    28	    x = torch.stack((-x2, x1), dim=-1)
+    29	    return x.flatten(-2)
+    30	
+--- lines 133-174 ---
+   133	    @staticmethod
+   134	    def forward_static(
+   135	        x: torch.Tensor,
+   136	        cos: torch.Tensor,
+   137	        sin: torch.Tensor,
+   138	        is_neox_style: bool = True,
+   139	        enable_fp32_compute: bool = False,
+   140	    ) -> torch.Tensor:
+   141	        """Args:
+   142	        x: [batch_size (optional), seq_len, num_heads, head_size]
+   143	        cos: [seq_len, head_size // 2]
+   144	        sin: [seq_len, head_size // 2]
+   145	        is_neox_style: Whether to use the Neox-style or GPT-J-style.
+   146	        enable_fp32_compute: Temporarily convert x, cos, sin to FP32 dtype
+   147	                             for higher accuracy.
+   148	
+   149	        """
+   150	        origin_dtype = x.dtype
+   151	        if enable_fp32_compute:
+   152	            x = x.float()
+   153	
+   154	        cos = cos.unsqueeze(-2).to(x.dtype)
+   155	        sin = sin.unsqueeze(-2).to(x.dtype)
+   156	
+   157	        if is_neox_style:
+   158	            x1, x2 = torch.chunk(x, 2, dim=-1)
+   159	        else:
+   160	            x1 = x[..., ::2]
+   161	            x2 = x[..., 1::2]
+   162	
+   163	        o1 = x1 * cos - x2 * sin
+   164	        o2 = x2 * cos + x1 * sin
+   165	
+   166	        if is_neox_style:
+   167	            output = torch.cat((o1, o2), dim=-1)
+   168	        else:
+   169	            output = torch.stack((o1, o2), dim=-1).flatten(-2)
+   170	
+   171	        if enable_fp32_compute:
+   172	            output = output.to(origin_dtype)
+   173	        return output
+   174	

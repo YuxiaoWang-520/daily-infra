@@ -1,0 +1,97 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/LowerLoops.cpp#L156-L248
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 156-248
+
+   156	void createAsyncCopy(scf::ForOp forOp, tt::LoadOp loadOp, Value alloc,
+   157	                     Value insertIdx, Value extractIdx, int contiguity,
+   158	                     CoarseSchedule &schedule) {
+   159	  OpBuilderForStage builder(loadOp.getLoc(), forOp, schedule);
+   160	
+   161	  Operation *firstUse = getFirstUseOfPipelinedOp({loadOp}, forOp, schedule);
+   162	  assert(firstUse && "LoadOp has no users");
+   163	  // Replace the load with async copy, wait and loal_load.
+   164	  OpBuilder::InsertionGuard guard(builder);
+   165	  builder.setInsertionPoint(loadOp);
+   166	  builder.setStageCluster(schedule[loadOp]);
+   167	  Value src = loadOp.getPtr();
+   168	  Value mask = loadOp.getMask();
+   169	  Value other = loadOp.getOther();
+   170	
+   171	  // Create async copy
+   172	  Value view = createSingleBufferView(builder, alloc, insertIdx);
+   173	  Operation *copy = ttg::AsyncCopyGlobalToLocalOp::create(
+   174	      builder, src, view, mask, other, loadOp.getCachePolicyAttr(),
+   175	      loadOp.getIsVolatile(), contiguity);
+   176	  Operation *commit =
+   177	      ttg::AsyncCommitGroupOp::create(builder, copy->getResult(0));
+   178	
+   179	  // Create wait and local load
+   180	  builder.setStageCluster(schedule[firstUse]);
+   181	  auto wait = ttg::AsyncWaitOp::create(builder, commit->getResult(0), 0);
+   182	  auto viewLoad = createSingleBufferView(builder, alloc, extractIdx);
+   183	
+   184	  if (!loadOp.getOther() || isZeroFillConst(loadOp.getOther())) {
+   185	    // If masking isn't required, load directly from shared
+   186	    replaceUsesWithLocalLoad(builder, loadOp->getResult(0), viewLoad,
+   187	                             wait.getResult());
+   188	  } else if (loadOp->use_begin() != loadOp->use_end()) {
+   189	    // Otherwise, restore other values (including -0.0) with a select, since
+   190	    // AsyncCopyGlobalToLocalOp only supports zero-fill for now.
+   191	    auto sharedLoad = ttg::LocalLoadOp::create(builder, loadOp.getType(),
+   192	                                               viewLoad, wait.getResult());
+   193	    auto select = arith::SelectOp::create(
+   194	        builder, loadOp.getType(),
+   195	        // Use the mask operand from the original load, not the one with a
+   196	        // potentially transformed layout.
+   197	        loadOp.getMask(), sharedLoad.getResult(), other);
+   198	    loadOp->replaceAllUsesWith(select->getResults());
+   199	  }
+   200	  schedule.erase(loadOp);
+   201	  loadOp->erase();
+   202	}
+   203	
+   204	void createTMAAsyncCopy(
+   205	    scf::ForOp forOp, Operation *loadOp, Value desc, Value alloc,
+   206	    Value insertIdx, Value extractIdx, Value barrier, Operation *waitOp,
+   207	    CoarseSchedule &schedule,
+   208	    function_ref<void(OpBuilderForStage &, Value, Value, Value, Value)>
+   209	        createCopy) {
+   210	  OpBuilderForStage builder(loadOp->getLoc(), forOp, schedule);
+   211	
+   212	  Operation *firstUse = getFirstUseOfPipelinedOp({loadOp}, forOp, schedule);
+   213	  assert(firstUse && "LoadOp has no users");
+   214	
+   215	  builder.setInsertionPoint(loadOp);
+   216	  builder.setStageCluster(schedule[loadOp]);
+   217	
+   218	  // Create async copy
+   219	  Value view = createSingleBufferView(builder, alloc, insertIdx);
+   220	
+   221	  Value pred = arith::ConstantIntOp::create(builder, 1, 1);
+   222	  createCopy(builder, desc, barrier, view, pred);
+   223	
+   224	  // Create local load after the wait
+   225	  builder.setInsertionPointAfter(waitOp);
+   226	  builder.setStageCluster(schedule[firstUse]);
+   227	  auto viewLoad = createSingleBufferView(builder, alloc, extractIdx);
+   228	  replaceUsesWithLocalLoad(builder, loadOp->getResult(0), viewLoad);
+   229	
+   230	  schedule.erase(loadOp);
+   231	  loadOp->erase();
+   232	}
+   233	
+   234	void createTMAAsyncLoad(scf::ForOp forOp, tt::DescriptorLoadOp loadOp,
+   235	                        Value alloc, Value insertIdx, Value extractIdx,
+   236	                        Value barrier, Operation *waitOp,
+   237	                        CoarseSchedule &schedule) {
+   238	  return createTMAAsyncCopy(forOp, loadOp, loadOp.getDesc(), alloc, insertIdx,
+   239	                            extractIdx, barrier, waitOp, schedule,
+   240	                            [&](OpBuilderForStage &builder, Value desc,
+   241	                                Value barrier, Value view, Value pred) {
+   242	                              ttng::AsyncTMACopyGlobalToLocalOp::create(
+   243	                                  builder, loadOp.getLoc(), desc,
+   244	                                  loadOp.getIndices(), barrier, view, pred,
+   245	                                  /*multicast=*/false,
+   246	                                  loadOp.getCachePolicyAttr());
+   247	                            });
+   248	}

@@ -1,0 +1,19 @@
+{
+  "repository": "vllm-project/vllm",
+  "remote_url": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "version_file": "dev (origin/main snapshot)",
+  "commit_date": "2026-12-02T14:22:14+08:00",
+  "verified_at": "2026-12-02T17:24:00+08:00",
+  "license": "Apache-2.0",
+  "cache_path": ".cache/upstream/vllm (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot; verified RotaryEmbeddingBase/RotaryEmbedding cos_sin_cache & in-place Q/K rotation, ApplyRotaryEmb NeoX split-half vs GPT-J interleaved rotation, RMSNorm/fused_add_rms_norm IR & CustomOp dispatch, Triton _gemma_rms_norm, and Helion fused residual + RMSNorm + per-token dynamic quantization.",
+  "extracted_snippets": [
+    "rotary_embedding-base.py-cache-and-forward.txt",
+    "rotary_embedding-common.py-neox-vs-gptj.txt",
+    "layernorm.py-rmsnorm-and-fused-add.txt",
+    "fused_pre_fc_norms.py-triton-rmsnorm.txt",
+    "rms_norm_dynamic_per_token_quant.py-helion-fused.txt"
+  ]
+}

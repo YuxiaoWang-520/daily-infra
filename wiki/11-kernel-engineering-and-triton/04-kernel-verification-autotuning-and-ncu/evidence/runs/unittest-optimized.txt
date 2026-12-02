@@ -1,0 +1,20 @@
+test_clean_kernel_passes_all_and_four_bugs_are_caught (test_answers.TestExercise1NumericalVerification.test_clean_kernel_passes_all_and_four_bugs_are_caught) ... ok
+test_exercises_scaffolding_raises_not_implemented (test_answers.TestExercise1NumericalVerification.test_exercises_scaffolding_raises_not_implemented) ... ok
+test_fp8_default_bitwise_tolerances_and_determinism (test_answers.TestExercise1NumericalVerification.test_fp8_default_bitwise_tolerances_and_determinism) ... ok
+test_higham_gamma_k_exact_and_divergence (test_answers.TestExercise1NumericalVerification.test_higham_gamma_k_exact_and_divergence) ... ok
+test_pytorch_tolerance_nan_inf_and_signed_zero (test_answers.TestExercise1NumericalVerification.test_pytorch_tolerance_nan_inf_and_signed_zero) ... ok
+test_quantize_ties_to_even_subnormal_and_overflow (test_answers.TestExercise1NumericalVerification.test_quantize_ties_to_even_subnormal_and_overflow) ... ok
+test_scaled_norms_extreme_magnitudes_and_zero_cases (test_answers.TestExercise1NumericalVerification.test_scaled_norms_extreme_magnitudes_and_zero_cases) ... ok
+test_autotune_pruning_constraints_duplicate_names_and_continuity (test_answers.TestExercise2NCUAndAutotune.test_autotune_pruning_constraints_duplicate_names_and_continuity) ... ok
+test_l2_flush_inflation_small_ramp_and_large_tensors (test_answers.TestExercise2NCUAndAutotune.test_l2_flush_inflation_small_ramp_and_large_tensors) ... ok
+test_six_canonical_ncu_regimes (test_answers.TestExercise2NCUAndAutotune.test_six_canonical_ncu_regimes) ... ok
+test_dataclass_field_parity (test_answers.TestExerciseParity.test_dataclass_field_parity) ... ok
+test_enum_and_constant_parity (test_answers.TestExerciseParity.test_enum_and_constant_parity) ... ok
+test_function_signature_parity (test_answers.TestExerciseParity.test_function_signature_parity) ... ok
+test_atomic_writer_security_and_cli_execution (test_answers.TestStrictRuntimeValidationAndAtomicWriter.test_atomic_writer_security_and_cli_execution) ... ok
+test_input_validation_rejects_bad_inputs (test_answers.TestStrictRuntimeValidationAndAtomicWriter.test_input_validation_rejects_bad_inputs) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.556s
+
+OK

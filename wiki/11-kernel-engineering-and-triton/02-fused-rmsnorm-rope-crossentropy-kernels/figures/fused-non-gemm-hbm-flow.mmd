@@ -1,0 +1,28 @@
+flowchart TD
+    subgraph U1["非融合 PyTorch Eager 路径（大量中间张量往返 HBM）"]
+        direction TB
+        U_RN["Residual + RMSNorm：读 x 与 r -> 写 s（128 MiB）-> 升 FP32 与平方 -> 写 rstd -> 再读 s 与 w -> 写 y（6x~15x 张量 HBM 流量）"]
+        U_ROPE["非融合 Q+K RoPE：rotate_half 写 rot_x -> 乘 cos 写 t1 -> 乘 sin 写 t2 -> 相加写 out（9x 读写 + 671 MB 中间缓冲）"]
+        U_CE["非融合 Linear + CrossEntropy：GEMM 写 FP32 logits（9.97 GB）-> CE 读 logits 并写 FP32 d_logits（+9.97 GB）-> 峰值 19.93 GB 触发 OOM 墙"]
+    end
+
+    subgraph F1["Triton 融合路径（SRAM／寄存器驻留与分块在线规约）"]
+        direction TB
+        F_RN["单遍 Residual + RMSNorm：读 x、r、w 一次 -> 寄存器 FP32 累加 s 与 rstd -> 写 residual_out、norm_out 与 64 KiB rstd（536.94 MB，零中间缓冲）"]
+        F_ROPE["原地联合 Q+K RoPE：单 Kernel 读 Q、K 与共享 cos／sin 表一次 -> 寄存器 FP32 2x2 旋转 -> 原地写回 Q、K（339.74 MB，零中间缓冲）"]
+        F_CE["分块在线 Fused Linear CE：按 Token 块与词表块在 SRAM 现算 Z_tile -> Milakov-Gimelshein 在线 LSE 只存 O(N) 标量 -> 反向按块重算 Z_tile 累加 dH 与 dW"]
+    end
+
+    subgraph B1["生产工程中的 Fused Linear CE 反向分叉（Qwen 152K，N=16384）"]
+        direction LR
+        M_LIGER["Liger Token 分块：峰值 622.85 MB，零重算 FLOPs，但小块反复重读 1.25 GB 权重 W"]
+        M_VERL["veRL 默认 _Split_Dlogits_N：切词表 9504，BF16 切片峰值 311.43 MB，复用满速 cuBLAS GEMM"]
+        M_CCE["全融合 _Total_Fuse_MN ／ CCE：零 logits 落盘（16.78 MB 瓦片／196.6 KB 标量），代价是 +33.3% GEMM 重算与 FP32 原子加"]
+    end
+
+    U_RN -. "消除 s／s_fp32／sq 落盘（1.5x~3.75x 流量压缩）" .-> F_RN
+    U_ROPE -. "消除 4 份中间张量（4.47x 流量压缩）" .-> F_ROPE
+    U_CE -. "消除 19.93 GB Logits 墙（32x~1188x 峰值压缩）" .-> F_CE
+    F_CE --> M_LIGER
+    F_CE --> M_VERL
+    F_CE --> M_CCE

@@ -1,0 +1,64 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/SoftwarePipeliner.cpp#L171-L230
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 171-230
+
+   171	struct PipelinePass : public impl::TritonGPUPipelineBase<PipelinePass> {
+   172	
+   173	  using impl::TritonGPUPipelineBase<PipelinePass>::TritonGPUPipelineBase;
+   174	
+   175	  void runOnOperation() override {
+   176	    ModuleOp moduleOp = getOperation();
+   177	    // Transform the loop by introducing async operations to prepare it for
+   178	    // pipeline expansion.
+   179	    lowerLoops(moduleOp);
+   180	    if (dumpIntermediateSteps) {
+   181	      ::mlir::triton::tools::mlirDumpsOrDbgs()
+   182	          << "// -----// SoftwarePipeliner internal IR Dump After: LowerLoops\n"
+   183	          << moduleOp << "\n\n\n";
+   184	    }
+   185	
+   186	    // Apply the pipeline expansion.
+   187	    expandLoops(moduleOp);
+   188	    if (dumpIntermediateSteps) {
+   189	      ::mlir::triton::tools::mlirDumpsOrDbgs()
+   190	          << "// -----// SoftwarePipeliner internal IR Dump After: "
+   191	             "ExpandLoops\n"
+   192	          << moduleOp << "\n\n\n";
+   193	    }
+   194	
+   195	    // Cleanup the IR from the pipeline attributes.
+   196	    removePipeliningAttributes(moduleOp);
+   197	
+   198	    pipelineWgmma(moduleOp, numStages);
+   199	
+   200	    // schedule the waits
+   201	    mlir::triton::updateWaits(getOperation());
+   202	
+   203	    // Clean up arithmetic before applying the next level of pipelining to
+   204	    // simplify the IR.
+   205	    auto arithDialect =
+   206	        getOperation().getContext()->getLoadedDialect<arith::ArithDialect>();
+   207	    RewritePatternSet patterns(getOperation().getContext());
+   208	    arithDialect->getCanonicalizationPatterns(patterns);
+   209	    if (applyPatternsGreedily(getOperation(), std::move(patterns)).failed())
+   210	      return signalPassFailure();
+   211	
+   212	    {
+   213	      SmallVector<LoopLikeOpInterface> loops;
+   214	      getOperation()->walk([&](scf::ForOp forOp) {
+   215	        // Bail out for loops with num_stage <= 1.
+   216	        if (getNumStagesOrDefault(forOp, numStages) > 1)
+   217	          loops.push_back(forOp);
+   218	      });
+   219	
+   220	      if (numStages > 1) {
+   221	        getOperation()->walk(
+   222	            [&](scf::WhileOp whileOp) { loops.push_back(whileOp); });
+   223	      }
+   224	
+   225	      for (auto loopOp : loops) {
+   226	        mlir::triton::pipelineTMAStores(loopOp);
+   227	      }
+   228	    }
+   229	  }
+   230	};

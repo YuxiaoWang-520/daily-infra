@@ -1,0 +1,67 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/09-persistent-matmul.py#L393-L455
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 393-455
+
+   393	@triton.autotune(
+   394	    configs=matmul_tma_persistent_get_configs(pre_hook=matmul_tma_set_block_size_hook),
+   395	    key=["M", "N", "K", "WARP_SPECIALIZE"],
+   396	)
+   397	@triton.jit(launch_metadata=_matmul_launch_metadata)
+   398	def matmul_kernel_tma_persistent(a_desc, b_desc, c_desc,  #
+   399	                                 M, N, K,  #
+   400	                                 BLOCK_SIZE_M: tl.constexpr,  #
+   401	                                 BLOCK_SIZE_N: tl.constexpr,  #
+   402	                                 BLOCK_SIZE_K: tl.constexpr,  #
+   403	                                 GROUP_SIZE_M: tl.constexpr,  #
+   404	                                 FP8_OUTPUT: tl.constexpr,  #
+   405	                                 EPILOGUE_SUBTILE: tl.constexpr,  #
+   406	                                 NUM_SMS: tl.constexpr,  #
+   407	                                 WARP_SPECIALIZE: tl.constexpr,  #
+   408	                                 ):
+   409	    dtype = tl.float8e4nv if FP8_OUTPUT else tl.float16
+   410	    start_pid = tl.program_id(axis=0)
+   411	    num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
+   412	    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
+   413	    k_tiles = tl.cdiv(K, BLOCK_SIZE_K)
+   414	    num_tiles = num_pid_m * num_pid_n
+   415	
+   416	    tile_id_c = start_pid - NUM_SMS
+   417	    num_pid_in_group = GROUP_SIZE_M * num_pid_n
+   418	
+   419	    # Enable warp specialization to leverage async warp scheduling in the GPU.
+   420	    # FIXME: This only works on Blackwell right now. On older GPUs, this will
+   421	    # use software pipelining.
+   422	    for tile_id in tl.range(start_pid, num_tiles, NUM_SMS, flatten=True, warp_specialize=WARP_SPECIALIZE):
+   423	        pid_m, pid_n = _compute_pid(tile_id, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+   424	        offs_am = pid_m * BLOCK_SIZE_M
+   425	        offs_bn = pid_n * BLOCK_SIZE_N
+   426	
+   427	        accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+   428	        for ki in range(k_tiles):
+   429	            offs_k = ki * BLOCK_SIZE_K
+   430	            a = a_desc.load([offs_am, offs_k])
+   431	            b = b_desc.load([offs_bn, offs_k])
+   432	            accumulator = tl.dot(a, b.T, accumulator)
+   433	
+   434	        tile_id_c += NUM_SMS
+   435	        pid_m, pid_n = _compute_pid(tile_id_c, num_pid_in_group, num_pid_m, GROUP_SIZE_M, NUM_SMS)
+   436	        offs_am_c = pid_m * BLOCK_SIZE_M
+   437	        offs_bn_c = pid_n * BLOCK_SIZE_N
+   438	
+   439	        # Epilogue subtiling is a technique to break our computation and stores into multiple pieces
+   440	        # By subtiling we can reduce shared memory consumption by the epilogue and instead use that
+   441	        # memory to increase our stage count.
+   442	        # In this case we partition the accumulator into 2 BLOCK_SIZE_M x BLOCK_SIZE_N // 2 tensors
+   443	        if EPILOGUE_SUBTILE:
+   444	            acc = tl.reshape(accumulator, (BLOCK_SIZE_M, 2, BLOCK_SIZE_N // 2))
+   445	            acc = tl.permute(acc, (0, 2, 1))
+   446	            acc0, acc1 = tl.split(acc)
+   447	            c0 = acc0.to(dtype)
+   448	            c_desc.store([offs_am_c, offs_bn_c], c0)
+   449	            c1 = acc1.to(dtype)
+   450	            c_desc.store([offs_am_c, offs_bn_c + BLOCK_SIZE_N // 2], c1)
+   451	        else:
+   452	            accumulator = accumulator.to(dtype)
+   453	            c_desc.store([offs_am_c, offs_bn_c], accumulator)
+   454	
+   455	

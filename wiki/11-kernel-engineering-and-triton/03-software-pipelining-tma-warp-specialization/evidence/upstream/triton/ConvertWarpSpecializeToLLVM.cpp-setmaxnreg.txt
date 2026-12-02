@@ -1,0 +1,70 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/third_party/nvidia/lib/TritonNVIDIAGPUToLLVM/ConvertWarpSpecializeToLLVM.cpp#L120-L185
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 120-185
+
+   120	static void createRegRealloc(TritonLLVMIRRewriter &b, int curRegs,
+   121	                             int adjRegs) {
+   122	  curRegs = std::min(256, curRegs);
+   123	  adjRegs = std::min(256, adjRegs);
+   124	  auto action = adjRegs < curRegs ? NVVM::SetMaxRegisterAction::decrease
+   125	                                  : NVVM::SetMaxRegisterAction::increase;
+   126	  NVVM::SetMaxRegisterOp::create(b, b.getLoc(), adjRegs, action);
+   127	}
+   128	
+   129	static LogicalResult lowerWarpSpecialize(LLVM::LLVMFuncOp func,
+   130	                                         const NVIDIA::TargetInfo &targetInfo) {
+   131	  SmallVector<WarpSpecializeOp> wsOps;
+   132	  func.walk([&](WarpSpecializeOp op) { wsOps.push_back(op); });
+   133	  // Nothing to do. This kernel is not warp specialized.
+   134	  if (wsOps.empty())
+   135	    return success();
+   136	
+   137	  // Before lowering away `ttg.warp_specialize`, lower warp group barriers.
+   138	  auto module = cast<ModuleOp>(func->getParentOp());
+   139	  unsigned threadsPerWarp = TritonGPUDialect::getThreadsPerWarp(module);
+   140	  unsigned defaultNumWarps = lookupNumWarps(func);
+   141	
+   142	  auto totalNumWarpsAttr =
+   143	      module->getAttrOfType<IntegerAttr>("ttg.total-num-warps");
+   144	  if (!totalNumWarpsAttr) {
+   145	    return mlir::emitError(module.getLoc(),
+   146	                           "module missing 'ttg.total-num-warps' attribute");
+   147	  }
+   148	
+   149	  // Determine how many registers the worker warps can surrender before they
+   150	  // begin execution.
+   151	  auto maxnreg = func->getParentOfType<ModuleOp>()->getAttrOfType<IntegerAttr>(
+   152	      AttrMaxRegistersName);
+   153	  // Disable dynamic register allocation if requested
+   154	  bool emitDynamicRegRealloc = llvm::none_of(wsOps, [](WarpSpecializeOp ws) {
+   155	    return ws->hasAttr(kDisableSetMaxRegisterAttr);
+   156	  });
+   157	
+   158	  int lowRegs = -1;
+   159	  int defRegs = -1;
+   160	  if (emitDynamicRegRealloc && maxnreg) {
+   161	    int numWorkerWarps = totalNumWarpsAttr.getInt() - defaultNumWarps;
+   162	    int startRegs = maxnreg.getInt();
+   163	
+   164	    // First determine how many extra registers the default warp group can get
+   165	    // if the workers surrender the maximum number of registers.
+   166	    lowRegs = 24;
+   167	    int extraRegs = (startRegs - lowRegs) * numWorkerWarps / defaultNumWarps;
+   168	    defRegs = (startRegs + extraRegs) / 8 * 8;
+   169	
+   170	    // If the default warp group goes over 256 registers, the workers don't need
+   171	    // to give up this much.
+   172	    if (defRegs > 256) {
+   173	      defRegs = 256;
+   174	      int giveRegs = (defRegs - startRegs) * defaultNumWarps / numWorkerWarps;
+   175	      lowRegs = (startRegs - giveRegs) / 8 * 8;
+   176	    }
+   177	  }
+   178	
+   179	  // Attempt to elide captures of trivial computations by hoisting them into the
+   180	  // header or rematerializing them into each partition.
+   181	  elideTrivialCaptures(func, wsOps);
+   182	  bool direct = canDirectDispatch(wsOps);
+   183	
+   184	  TritonLLVMIRRewriter b(func.getLoc(), func.getContext());
+   185	  // Keep the kernel arguments in the header so they dominate every warp group.

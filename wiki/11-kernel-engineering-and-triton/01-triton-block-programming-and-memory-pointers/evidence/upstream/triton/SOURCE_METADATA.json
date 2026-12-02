@@ -1,0 +1,23 @@
+{
+  "repository": "triton-lang/triton",
+  "remote_url": "https://github.com/triton-lang/triton.git",
+  "branch": "origin/main",
+  "commit_sha": "34bdf98639681467f02cc723f771cc6c7c3c37eb",
+  "commit_date": "2026-12-01 21:56:09 -0500",
+  "commit_author": "Keren Zhou <kerenzhou@openai.com>",
+  "commit_subject": "[NVIDIA] Synchronize Triton-generated cross-CTA shared stores (#12845)",
+  "version_file": "python/triton/__init__.py (__version__ = '3.9.0')",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "verified_at": "2026-12-02T17:24:31+08:00",
+  "license": "MIT",
+  "cache_path": ".cache/upstream/triton",
+  "archived_files": [
+    "LICENSE.txt",
+    "compiler.py-compile-stages.txt",
+    "jit.py-specialization-and-cache.txt",
+    "nvidia-compiler.py-make-stages.txt",
+    "specialize.cc-and-backend-attrs.txt",
+    "ttgir-blocked-and-coalesce.txt",
+    "tutorials-01-03-09-pointers.txt"
+  ]
+}

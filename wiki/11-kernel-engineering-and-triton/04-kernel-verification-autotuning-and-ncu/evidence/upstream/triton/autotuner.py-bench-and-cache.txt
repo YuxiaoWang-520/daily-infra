@@ -1,0 +1,94 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/runtime/autotuner.py (L142-L231)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/triton/runtime/autotuner.py#L142-L231
+
+  142:     @cached_property
+  143:     def do_bench(self):
+  144:         if self._do_bench is None:
+  145:             return driver.active.get_benchmarker()
+  146:         return self._do_bench
+  147: 
+  148:     def _bench(self, *args, config, **meta):
+  149:         from ..compiler.errors import CompileTimeAssertionFailure
+  150: 
+  151:         verbose = knobs.autotuning.print
+  152:         if verbose:
+  153:             print(f"Autotuning kernel {self.base_fn.__name__} with config {config}")
+  154: 
+  155:         # check for conflicts, i.e. meta-parameters both provided
+  156:         # as kwargs and by the autotuner
+  157:         conflicts = meta.keys() & config.kwargs.keys()
+  158:         if conflicts:
+  159:             raise ValueError(f"Conflicting meta-parameters: {', '.join(conflicts)}."
+  160:                              " Make sure that you don't re-define auto-tuned symbols.")
+  161:         # augment meta-parameters with tunable ones
+  162:         current = dict(meta, **config.all_kwargs())
+  163:         full_nargs = {**self.nargs, **current}
+  164: 
+  165:         def kernel_call():
+  166:             if config.pre_hook:
+  167:                 config.pre_hook(full_nargs)
+  168:             self.pre_hook(full_nargs)
+  169:             try:
+  170:                 self.fn.run(
+  171:                     *args,
+  172:                     **current,
+  173:                 )
+  174:             except Exception as e:
+  175:                 try:
+  176:                     self.post_hook(full_nargs, exception=e)
+  177:                 finally:
+  178:                     # Throw exception raised by `self.fn.run`
+  179:                     raise
+  180: 
+  181:             self.post_hook(full_nargs, exception=None)
+  182: 
+  183:         try:
+  184:             return self.do_bench(kernel_call, quantiles=(0.5, 0.2, 0.8))
+  185:         except (OutOfResources, CompileTimeAssertionFailure, PTXASError) as e:
+  186:             if verbose:
+  187:                 print(f"Autotuning failed with {e}")
+  188:             return [float("inf"), float("inf"), float("inf")]
+  189: 
+  190:     def check_disk_cache(self, tuning_key, configs, bench_fn):
+  191:         # We can't serialize prehooks, so just give up and run the benchmarks.
+  192:         if not tuning_key or any(cfg.pre_hook for cfg in configs):
+  193:             bench_fn()
+  194:             return False
+  195: 
+  196:         from triton.compiler.compiler import make_backend
+  197: 
+  198:         fn = self.fn
+  199:         while not isinstance(fn, JITFunction):
+  200:             fn = fn.fn
+  201: 
+  202:         env_vars = get_cache_invalidating_env_vars()
+  203:         cache_key = [
+  204:             triton_key(),
+  205:             make_backend(driver.active.get_current_target()).hash(),
+  206:             fn.cache_key,
+  207:             str(sorted(env_vars.items())),
+  208:             str(tuning_key),
+  209:         ] + [str(c) for c in configs]
+  210:         cache_key = hashlib.sha256("-".join(cache_key).encode("utf-8")).hexdigest()
+  211:         cache = get_cache_manager(cache_key)
+  212:         file_name = f"{fn.__name__[:150]}.autotune.json"
+  213:         path = cache.get_file(file_name)
+  214:         if path:
+  215:             with open(path, "r") as cached_configs:
+  216:                 timings = json.load(cached_configs)["configs_timings"]
+  217:                 timings = {Config(**config): timing for config, timing in timings}
+  218:                 self.cache[tuning_key] = builtins.min(timings, key=timings.get)
+  219:                 self.configs_timings = timings
+  220:             return True
+  221: 
+  222:         bench_fn()
+  223:         cache.put(
+  224:             json.dumps({
+  225:                 "key":
+  226:                 tuning_key,
+  227:                 "configs_timings":
+  228:                 [(config.__dict__, timings) for config, timings in self.configs_timings.items() if not config.pre_hook],
+  229:             }), file_name, binary=False)
+  230:         return False
+  231: 

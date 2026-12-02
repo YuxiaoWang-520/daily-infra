@@ -1,0 +1,86 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/testing/_comparison.py (L901-L950,L1115-L1145)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/testing/_comparison.py#L901-L950
+
+  901:     def _compare_values(self, actual: torch.Tensor, expected: torch.Tensor) -> None:
+  902:         if actual.is_quantized:
+  903:             compare_fn = self._compare_quantized_values
+  904:         elif actual.is_sparse:
+  905:             compare_fn = self._compare_sparse_coo_values
+  906:         elif actual.layout in {
+  907:             torch.sparse_csr,
+  908:             torch.sparse_csc,
+  909:             torch.sparse_bsr,
+  910:             torch.sparse_bsc,
+  911:         }:
+  912:             compare_fn = self._compare_sparse_compressed_values
+  913:         elif actual.layout == torch.jagged:
+  914:             actual, expected = actual.values(), expected.values()
+  915:             compare_fn = self._compare_regular_values_close
+  916:         elif actual.dtype.is_floating_point and actual.dtype.itemsize == 1:
+  917: 
+  918:             def bitwise_comp(
+  919:                 actual: torch.Tensor,
+  920:                 expected: torch.Tensor,
+  921:                 *,
+  922:                 rtol: float,
+  923:                 atol: float,
+  924:                 equal_nan: bool,
+  925:                 identifier: str | Callable[[str], str] | None = None,
+  926:             ) -> None:
+  927:                 if rtol != 0.0 or atol != 0.0:
+  928:                     raise ErrorMeta(
+  929:                         AssertionError,
+  930:                         f"Rtol={rtol} and atol={atol} are not supported for bitwise comparison of low"
+  931:                         " dimensional floats. Please use rtol=0.0 and atol=0.0.",
+  932:                     )
+  933: 
+  934:                 return self._compare_regular_values_close(
+  935:                     actual,
+  936:                     expected,
+  937:                     rtol=rtol,
+  938:                     atol=atol,
+  939:                     equal_nan=equal_nan,
+  940:                     identifier=identifier,
+  941:                 )
+  942: 
+  943:             compare_fn = bitwise_comp
+  944:         else:
+  945:             compare_fn = self._compare_regular_values_close
+  946: 
+  947:         compare_fn(
+  948:             actual, expected, rtol=self.rtol, atol=self.atol, equal_nan=self.equal_nan
+  949:         )
+  950: 
+# ... (omitted lines) ...
+ 1115:     def _compare_regular_values_close(
+ 1116:         self,
+ 1117:         actual: torch.Tensor,
+ 1118:         expected: torch.Tensor,
+ 1119:         *,
+ 1120:         rtol: float,
+ 1121:         atol: float,
+ 1122:         equal_nan: bool,
+ 1123:         identifier: str | Callable[[str], str] | None = None,
+ 1124:     ) -> None:
+ 1125:         """Checks if the values of two tensors are close up to a desired tolerance."""
+ 1126:         matches = torch.isclose(
+ 1127:             actual, expected, rtol=rtol, atol=atol, equal_nan=equal_nan
+ 1128:         )
+ 1129:         if torch.all(matches):
+ 1130:             return
+ 1131: 
+ 1132:         if actual.shape == torch.Size([]):
+ 1133:             msg = make_scalar_mismatch_msg(
+ 1134:                 actual.item(),
+ 1135:                 expected.item(),
+ 1136:                 rtol=rtol,
+ 1137:                 atol=atol,
+ 1138:                 identifier=identifier,
+ 1139:             )
+ 1140:         else:
+ 1141:             msg = make_tensor_mismatch_msg(
+ 1142:                 actual, expected, matches, rtol=rtol, atol=atol, identifier=identifier
+ 1143:             )
+ 1144:         self._fail(AssertionError, msg)
+ 1145: 

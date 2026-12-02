@@ -1,0 +1,61 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/tutorials/gluon/05-wgmma.py#L525-L581
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 525-581
+
+   525	@gluon.jit
+   526	def blocked_matmul_pipelined_kernel(a_desc, b_desc, c_desc, num_warps: gl.constexpr):
+   527	    BLOCK_M: gl.constexpr = c_desc.block_type.shape[0]
+   528	    BLOCK_N: gl.constexpr = c_desc.block_type.shape[1]
+   529	    BLOCK_K: gl.constexpr = a_desc.block_type.shape[1]
+   530	    dtype: gl.constexpr = a_desc.dtype
+   531	    K = a_desc.shape[1]
+   532	
+   533	    # Allocate 2 buffers for each A and B.
+   534	    a_smem = gl.allocate_shared_memory(dtype, [2] + a_desc.block_type.shape, a_desc.layout)
+   535	    b_smem = gl.allocate_shared_memory(dtype, [2] + b_desc.block_type.shape, b_desc.layout)
+   536	    index = 0
+   537	
+   538	    pid_m = gl.program_id(axis=0)
+   539	    pid_n = gl.program_id(axis=1)
+   540	    off_m = pid_m * BLOCK_M
+   541	    off_n = pid_n * BLOCK_N
+   542	
+   543	    mma_layout: gl.constexpr = pick_wgmma_layout(dtype, BLOCK_M, BLOCK_N, num_warps)
+   544	    acc = warpgroup_mma_init(gl.zeros((BLOCK_M, BLOCK_N), dtype=gl.float32, layout=mma_layout))
+   545	
+   546	    bar = gl.allocate_shared_memory(gl.int64, [1], mbarrier.MBarrierLayout())
+   547	    mbarrier.init(bar, count=1)
+   548	    phase = 0
+   549	
+   550	    for k in range(0, K, BLOCK_K):
+   551	        a = a_smem.index(index)
+   552	        b = b_smem.index(index)
+   553	
+   554	        mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+   555	        tma.async_load(a_desc, [off_m, k], bar, a)
+   556	        tma.async_load(b_desc, [k, off_n], bar, b)
+   557	        mbarrier.wait(bar, phase=phase)
+   558	        phase ^= 1
+   559	
+   560	        # Since `warpgroup_mma_wait` is a no-op when there are no WGMMAs in
+   561	        # flight, we can overlap the WGMMA by waiting first, then issuing the
+   562	        # async WGMMA.
+   563	        acc = warpgroup_mma_wait(num_outstanding=0, deps=(acc, ))
+   564	        acc = warpgroup_mma(a, b, acc, is_async=True)
+   565	
+   566	        # Move to the next buffer. The TMA load will start while the WGMMA is
+   567	        # still running.
+   568	        index ^= 1
+   569	
+   570	    # Wait for the last WGMMA to complete.
+   571	    acc = warpgroup_mma_wait(num_outstanding=0, deps=(acc, ))
+   572	
+   573	    mbarrier.invalidate(bar)
+   574	
+   575	    c_smem = gl.allocate_shared_memory(dtype, c_desc.block_type.shape, c_desc.layout)
+   576	    c_smem.store(acc.to(dtype))
+   577	    fence_async_shared()
+   578	    tma.async_store(c_desc, [off_m, off_n], c_smem)
+   579	    tma.store_wait(pendings=0, deps=[c_smem])
+   580	
+   581	

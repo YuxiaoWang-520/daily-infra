@@ -1,0 +1,106 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/tutorials/02-fused-softmax.py (lines 42-145)
+    42	def naive_softmax(x):
+    43	    """Compute row-wise softmax of X using native pytorch
+    44	
+    45	    We subtract the maximum element in order to avoid overflows. Softmax is invariant to
+    46	    this shift.
+    47	    """
+    48	    # read  MN elements ; write M  elements
+    49	    x_max = x.max(dim=1)[0]
+    50	    # read MN + M elements ; write MN elements
+    51	    z = x - x_max[:, None]
+    52	    # read  MN elements ; write MN elements
+    53	    numerator = torch.exp(z)
+    54	    # read  MN elements ; write M  elements
+    55	    denominator = numerator.sum(dim=1)
+    56	    # read MN + M elements ; write MN elements
+    57	    ret = numerator / denominator[:, None]
+    58	    # in total: read 5MN + 2M elements ; wrote 3MN + 2M elements
+    59	    return ret
+    60	
+    61	
+    62	# %%
+    63	# When implemented naively in PyTorch, computing :code:`y = naive_softmax(x)` for :math:`x \in R^{M \times N}`
+    64	# requires reading :math:`5MN + 2M` elements from DRAM and writing back :math:`3MN + 2M` elements.
+    65	# This is obviously wasteful; we'd prefer to have a custom "fused" kernel that only reads
+    66	# X once and does all the necessary computations on-chip.
+    67	# Doing so would require reading and writing back only :math:`MN` bytes, so we could
+    68	# expect a theoretical speed-up of ~4x (i.e., :math:`(8MN + 4M) / 2MN`).
+    69	# The `torch.jit.script` flags aims to perform this kind of "kernel fusion" automatically
+    70	# but, as we will see later, it is still far from ideal.
+    71	
+    72	# %%
+    73	# Compute Kernel
+    74	# --------------
+    75	#
+    76	# Our softmax kernel works as follows: each program loads a set of rows of the input matrix X strided by number of programs,
+    77	# normalizes it and writes back the result to the output Y.
+    78	#
+    79	# Note that one important limitation of Triton is that each block must have a
+    80	# power-of-two number of elements, so we need to internally "pad" each row and guard the
+    81	# memory operations properly if we want to handle any possible input shapes:
+    82	
+    83	
+    84	@triton.jit
+    85	def softmax_kernel(output_ptr, input_ptr, input_row_stride, output_row_stride, n_rows, n_cols, BLOCK_SIZE: tl.constexpr,
+    86	                   num_stages: tl.constexpr):
+    87	    # starting row of the program
+    88	    row_start = tl.program_id(0)
+    89	    row_step = tl.num_programs(0)
+    90	    for row_idx in tl.range(row_start, n_rows, row_step, num_stages=num_stages):
+    91	        # The stride represents how much we need to increase the pointer to advance 1 row
+    92	        row_start_ptr = input_ptr + row_idx * input_row_stride
+    93	        # The block size is the next power of two greater than n_cols, so we can fit each
+    94	        # row in a single block
+    95	        col_offsets = tl.arange(0, BLOCK_SIZE)
+    96	        input_ptrs = row_start_ptr + col_offsets
+    97	        # Load the row into SRAM, using a mask since BLOCK_SIZE may be > than n_cols
+    98	        mask = col_offsets < n_cols
+    99	        row = tl.load(input_ptrs, mask=mask, other=-float('inf'))
+   100	        # Subtract maximum for numerical stability
+   101	        row_minus_max = row - tl.max(row, axis=0)
+   102	        # Note that exponentiation in Triton is fast but approximate (i.e., think __expf in CUDA)
+   103	        numerator = tl.exp(row_minus_max)
+   104	        denominator = tl.sum(numerator, axis=0)
+   105	        softmax_output = numerator / denominator
+   106	        # Write back output to DRAM
+   107	        output_row_start_ptr = output_ptr + row_idx * output_row_stride
+   108	        output_ptrs = output_row_start_ptr + col_offsets
+   109	        tl.store(output_ptrs, softmax_output, mask=mask)
+   110	
+   111	
+   112	# %%
+   113	# We can create a helper function that enqueues the kernel and its (meta-)arguments for any given input tensor.
+   114	
+   115	properties = driver.active.utils.get_device_properties(DEVICE.index)
+   116	NUM_SM = properties["multiprocessor_count"]
+   117	NUM_REGS = properties["max_num_regs"]
+   118	SIZE_SMEM = properties["max_shared_mem"]
+   119	WARP_SIZE = properties["warpSize"]
+   120	target = triton.runtime.driver.active.get_current_target()
+   121	kernels = {}
+   122	
+   123	
+   124	def softmax(x):
+   125	    n_rows, n_cols = x.shape
+   126	
+   127	    # The block size of each loop iteration is the smallest power of two greater than the number of columns in `x`
+   128	    BLOCK_SIZE = triton.next_power_of_2(n_cols)
+   129	
+   130	    # Another trick we can use is to ask the compiler to use more threads per row by
+   131	    # increasing the number of warps (`num_warps`) over which each row is distributed.
+   132	    # You will see in the next tutorial how to auto-tune this value in a more natural
+   133	    # way so you don't have to come up with manual heuristics yourself.
+   134	    num_warps = 8
+   135	
+   136	    # Number of software pipelining stages.
+   137	    num_stages = 4 if SIZE_SMEM > 200000 else 2
+   138	
+   139	    # Allocate output
+   140	    y = torch.empty_like(x)
+   141	
+   142	    # pre-compile kernel to get register usage and compute thread occupancy.
+   143	    kernel = softmax_kernel.warmup(y, x, x.stride(0), y.stride(0), n_rows, n_cols, BLOCK_SIZE=BLOCK_SIZE,
+   144	                                   num_stages=num_stages, num_warps=num_warps, grid=(1, ))
+   145	    kernel._init_handles()

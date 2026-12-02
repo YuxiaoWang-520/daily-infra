@@ -1,0 +1,82 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/LowerLoops.cpp#L561-L638
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 561-638
+
+   561	  Value minusOne = arith::ConstantIntOp::create(builder, loc, -1, 32);
+   562	  Value zero = arith::ConstantIntOp::create(builder, loc, 0, 32);
+   563	  Value one = arith::ConstantIntOp::create(builder, loc, 1, 32);
+   564	  for (auto &[numBuffers, loadGroup] : loadGroups) {
+   565	    builder.setInsertionPointToStart(forOp.getBody());
+   566	    Value size = arith::ConstantIntOp::create(builder, loc, numBuffers, 32);
+   567	    // An odd step visits every slot of a power-of-two ring. Without a
+   568	    // TMA phase, the starting slot is arbitrary. Separate remainders let
+   569	    // expansion shift the IV independently for the refill and read.
+   570	    if (!loadGroup.hasTMALoad && llvm::isPowerOf2_64(numBuffers) && oddStep &&
+   571	        iv.getType().isInteger(32)) {
+   572	      loadGroup.insertIdx = arith::RemUIOp::create(builder, loc, iv, size);
+   573	      loadGroup.extractIdx = arith::RemUIOp::create(builder, loc, iv, size);
+   574	      continue;
+   575	    }
+   576	
+   577	    // Carry separate counters so each increment stays in the stage using it.
+   578	    SmallVector<Value> inits{minusOne, minusOne};
+   579	    if (loadGroup.hasTMALoad)
+   580	      inits.push_back(zero);
+   581	    forOp = addIterArgsToLoop(builder, forOp, inits);
+   582	    auto args = forOp.getRegionIterArgs().take_back(inits.size());
+   583	    auto yield = cast<scf::YieldOp>(forOp.getBody()->getTerminator());
+   584	    loadGroup.insertIdx =
+   585	        createIncrementModulo(builder, loc, args[0], size, zero, one);
+   586	    Value wrap;
+   587	    loadGroup.extractIdx =
+   588	        createIncrementModulo(builder, loc, args[1], size, zero, one, &wrap);
+   589	    yield.getResultsMutable().append(
+   590	        {loadGroup.insertIdx, loadGroup.extractIdx});
+   591	    if (loadGroup.hasTMALoad) {
+   592	      Value phase = args[2];
+   593	      Value next = arith::XOrIOp::create(builder, loc, phase, one);
+   594	      loadGroup.phase =
+   595	          arith::SelectOp::create(builder, loc, wrap, next, phase);
+   596	      yield.getResultsMutable().append(loadGroup.phase);
+   597	    }
+   598	  }
+   599	
+   600	  createTMABarrierAndWait(forOp, asyncLoads, loadGroups, schedule);
+   601	
+   602	  bool hasAsyncLoads = false;
+   603	  for (auto [op, asyncLoad] : asyncLoads) {
+   604	    auto [insertIdx, extractIdx, phase, _] = loadGroups[asyncLoad.stageDiff];
+   605	    if (auto loadOp = dyn_cast<tt::LoadOp>(op)) {
+   606	      createAsyncCopy(forOp, loadOp, asyncLoad.alloc, insertIdx, extractIdx,
+   607	                      asyncLoad.contiguity, schedule);
+   608	      hasAsyncLoads = true;
+   609	    } else if (auto loadOp = dyn_cast<tt::DescriptorLoadOp>(op)) {
+   610	      createTMAAsyncLoad(forOp, loadOp, asyncLoad.alloc, insertIdx, extractIdx,
+   611	                         asyncLoad.barrier, asyncLoad.waitOp, schedule);
+   612	    } else if (auto loadOp = dyn_cast<tt::DescriptorGatherOp>(op)) {
+   613	      createTMAAsyncGather(forOp, loadOp, asyncLoad.alloc, insertIdx,
+   614	                           extractIdx, asyncLoad.barrier, asyncLoad.waitOp,
+   615	                           schedule);
+   616	    }
+   617	  }
+   618	
+   619	  // Automatically discover dependencies and schedule new insert/extract ops to
+   620	  // correct stages.
+   621	  scheduleDependencies(forOp, schedule);
+   622	
+   623	  if (hasAsyncLoads) {
+   624	    // Insert sync point for any possibly outstanding loads after the loop. This
+   625	    // can happen as we speculatively execute loads in the loop.
+   626	    builder.setInsertionPointAfter(forOp);
+   627	    ttg::AsyncWaitOp::create(builder, loc, ValueRange({}), 0);
+   628	  }
+   629	
+   630	  // Make sure all ops have attributes.
+   631	  for (Operation &op : forOp.getBody()->without_terminator()) {
+   632	    if (!schedule.contains(&op)) {
+   633	      op.emitError() << "op not found in the schedule";
+   634	    }
+   635	    assert(schedule.contains(&op) && "op not found in the schedule");
+   636	  }
+   637	  return forOp;
+   638	}

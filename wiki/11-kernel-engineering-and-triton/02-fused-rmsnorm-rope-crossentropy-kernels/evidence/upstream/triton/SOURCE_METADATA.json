@@ -1,0 +1,16 @@
+{
+  "repository": "triton-lang/triton",
+  "remote_url": "https://github.com/triton-lang/triton.git",
+  "branch": "origin/main",
+  "commit_sha": "34bdf98639681467f02cc723f771cc6c7c3c37eb",
+  "version_file": "3.9.0",
+  "commit_date": "2026-12-01T21:56:09-05:00",
+  "verified_at": "2026-12-02T17:24:00+08:00",
+  "license": "MIT",
+  "cache_path": ".cache/upstream/triton (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot (3.9.0); verified 02-fused-softmax.py (naive multi-pass DRAM traffic accounting vs SRAM-resident row fusion with next_power_of_2) and 05-layer-norm.py (forward rstd saving, backward dx closed form, and atomic-lock two-stage dw/db parallel reduction).",
+  "extracted_snippets": [
+    "02-fused-softmax.py-naive-and-kernel.txt",
+    "05-layer-norm.py-fwd-and-bwd.txt"
+  ]
+}

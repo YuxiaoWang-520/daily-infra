@@ -1,0 +1,149 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/_inductor/runtime/triton_heuristics.py (L2055-L2199)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/_inductor/runtime/triton_heuristics.py#L2055-L2199
+
+ 2055:     def benchmark_all_configs(self, *args, **kwargs):
+ 2056:         with (
+ 2057:             dynamo_timed(
+ 2058:                 "CachingAutotuner.benchmark_all_configs",
+ 2059:                 log_pt2_compile_event=True,
+ 2060:                 metadata={"kernel_name": self.inductor_meta.get("kernel_name")},
+ 2061:                 dynamo_compile_column_us="runtime_triton_autotune_time_us",
+ 2062:                 compile_id=self.compile_id,
+ 2063:                 is_backward=self.is_backward,
+ 2064:                 log_waitcounter=True,
+ 2065:                 waitcounter_name_override="triton_autotuner",
+ 2066:             ),
+ 2067:             # Temporarily disable due to spam
+ 2068:             # compilation_callback.callback_handler.install_callbacks(
+ 2069:             #     compilation_callback.CallbackTrigger.TRITON_AUTOTUNING,
+ 2070:             #     str(self.compile_id),
+ 2071:             # ),
+ 2072:         ):
+ 2073:             timings = {}
+ 2074:             best_launcher = None
+ 2075:             best_timing = float("inf")
+ 2076:             for launcher in self.launchers:
+ 2077:                 timing = self.bench(launcher, *args, **kwargs)
+ 2078:                 timings[launcher] = timing
+ 2079:                 # Close losing static launchers eagerly so exhaustive autotuning
+ 2080:                 # keeps only the current winner and candidate modules loaded.
+ 2081:                 if best_launcher is None or timing < best_timing:
+ 2082:                     if best_launcher is not None:
+ 2083:                         self._close_static_launcher(best_launcher)
+ 2084:                     best_launcher = launcher
+ 2085:                     best_timing = timing
+ 2086:                 else:
+ 2087:                     self._close_static_launcher(launcher)
+ 2088: 
+ 2089:             for k, v in timings.items():
+ 2090:                 self.coordesc_tuner.cache_benchmark_result(k.config, v)
+ 2091: 
+ 2092:             if log.isEnabledFor(logging.DEBUG):
+ 2093:                 log.debug("Benchmark all input configs for %s, get:", self.fn.__name__)
+ 2094:                 for k, v in timings.items():
+ 2095:                     log.debug(
+ 2096:                         "%s: %f, nreg %d, nspill %d, #shared-mem %s",
+ 2097:                         k.config,
+ 2098:                         v,
+ 2099:                         k.n_regs,
+ 2100:                         k.n_spills,
+ 2101:                         k.shared,
+ 2102:                     )
+ 2103: 
+ 2104:             if metrics.is_metric_table_enabled("kernel_autotune"):
+ 2105:                 self._ensure_kernel_loaded()
+ 2106: 
+ 2107:                 kernel_path = self.fn.fn.__code__.co_filename
+ 2108:                 kernel_name = self.fn.__name__
+ 2109: 
+ 2110:                 for k, v in timings.items():
+ 2111:                     metrics.log_kernel_autotune_result(
+ 2112:                         kernel_path, kernel_name, k.config, v
+ 2113:                     )
+ 2114: 
+ 2115:             self.reset_to_zero_args(*args, **kwargs)
+ 2116:             return timings
+ 2117: 
+ 2118:     def autotune_to_one_config(self, *args, **kwargs):
+ 2119:         """Execute autotuning to select the optimal kernel configuration."""
+ 2120:         from torch.compiler._no_compile import check_compilation_allowed
+ 2121: 
+ 2122:         check_compilation_allowed("Triton kernel autotuning")
+ 2123:         if autotuning_inputs_log.isEnabledFor(logging.DEBUG):
+ 2124:             self._log_autotune_inputs(args, kwargs)
+ 2125: 
+ 2126:         start_time = time.time_ns()
+ 2127:         timings = self.benchmark_all_configs(*args, **kwargs)
+ 2128:         benchmark_time_taken_ns = time.time_ns() - start_time
+ 2129: 
+ 2130:         # Check if any configs failed (have inf timing) and log which one was selected
+ 2131:         failed_launchers = [
+ 2132:             launcher for launcher, timing in timings.items() if timing == float("inf")
+ 2133:         ]
+ 2134:         if failed_launchers:
+ 2135:             valid_timings = [(k, v) for k, v in timings.items() if v != float("inf")]
+ 2136:             if valid_timings:
+ 2137:                 best_launcher, best_time = min(valid_timings, key=lambda x: x[1])
+ 2138: 
+ 2139:                 # Count failures by reason
+ 2140:                 spill_count = sum(
+ 2141:                     1
+ 2142:                     for launcher in failed_launchers
+ 2143:                     if self.benchmark_failure_reasons.get(launcher)
+ 2144:                     == BenchmarkFailureReason.REGISTER_SPILLING
+ 2145:                 )
+ 2146:                 invalid_config_count = sum(
+ 2147:                     1
+ 2148:                     for launcher in failed_launchers
+ 2149:                     if self.benchmark_failure_reasons.get(launcher)
+ 2150:                     == BenchmarkFailureReason.INVALID_CONFIG
+ 2151:                 )
+ 2152: 
+ 2153:                 reason_parts = []
+ 2154:                 if spill_count > 0:
+ 2155:                     reason_parts.append(f"{spill_count} register spilling")
+ 2156:                 if invalid_config_count > 0:
+ 2157:                     reason_parts.append(f"{invalid_config_count} invalid config")
+ 2158:                 reason_str = ", ".join(reason_parts) if reason_parts else "unknown"
+ 2159: 
+ 2160:                 log.info(
+ 2161:                     "Skipped %d/%d configs for %s (%s). Selected: %s (%.4f ms)",
+ 2162:                     len(failed_launchers),
+ 2163:                     len(timings),
+ 2164:                     self.fn.__name__,
+ 2165:                     reason_str,
+ 2166:                     best_launcher.config,
+ 2167:                     best_time,
+ 2168:                 )
+ 2169: 
+ 2170:         best_launcher = builtins.min(timings, key=timings.get)
+ 2171:         self._keep_launcher(best_launcher)
+ 2172:         self.autotune_time_taken_ns = (
+ 2173:             self.precompile_time_taken_ns + benchmark_time_taken_ns
+ 2174:         )
+ 2175: 
+ 2176:         # log the best config
+ 2177:         launcher = self.launchers[0]
+ 2178:         log.debug(
+ 2179:             "Best config for %s: %s: %f, nreg %d, nspill %d, #shared-mem %s",
+ 2180:             self.fn.__name__,
+ 2181:             launcher.config,
+ 2182:             timings[launcher],
+ 2183:             launcher.n_regs,
+ 2184:             launcher.n_spills,
+ 2185:             launcher.shared,
+ 2186:         )
+ 2187: 
+ 2188:         TritonBundler.put_winner(launcher.cache_hash)
+ 2189: 
+ 2190:         if self.save_cache_hook:
+ 2191:             self.save_cache_hook(
+ 2192:                 launcher.config,
+ 2193:                 self.autotune_time_taken_ns,
+ 2194:                 found_by_coordesc=self.inductor_meta.get(
+ 2195:                     "coordinate_descent_tuning", False
+ 2196:                 ),
+ 2197:                 triton_cache_hash=launcher.cache_hash,
+ 2198:             )
+ 2199: 

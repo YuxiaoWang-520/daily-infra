@@ -1,0 +1,33 @@
+# Source: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/lib/Dialect/TritonGPU/Transforms/Pipeliner/LowerLoops.cpp#L507-L535
+# Pinned commit: 34bdf98639681467f02cc723f771cc6c7c3c37eb (origin/main, __version__='3.9.0')
+# Extracted lines: 507-535
+
+   507	      bool canUseTMA = isTMALoad(&op) && canPipelineTMALoad(&op);
+   508	      if (canUseAsyncCp || canUseTMA) {
+   509	        if (loadRequiresAdditionalBuffer(&op)) {
+   510	          // Allocate additional buffer required by the wgmma pipelining.
+   511	          stageDiff += 1;
+   512	        }
+   513	        auto &asyncLoad = asyncLoads[&op];
+   514	        asyncLoad.stageDiff = stageDiff;
+   515	        asyncLoad.contiguity = contiguity;
+   516	        asyncLoad.sharedEncoding = sharedEncoding;
+   517	      } else if (stageDiff > 1) {
+   518	        if (isTMALoad(&op)) {
+   519	          op.emitRemark()
+   520	              << "Not pipelining TMA load because the per-stage shared-memory "
+   521	                 "allocation size is not a multiple of the 128-byte TMA "
+   522	                 "alignment.";
+   523	        } else {
+   524	          op.emitRemark() << "Pipelining load that cannot use vectorized "
+   525	                             "copy. This will likely "
+   526	                             "lead to pipelining in registers and severe "
+   527	                             "performance degradation.";
+   528	        }
+   529	      }
+   530	      // Otherwise, stageDiff == 1. Distance-1 loads can generally be pipelined
+   531	      // in registers without any performance degradation because the schedule
+   532	      // will usually reorder the producer and user so that their live ranges do
+   533	      // not overlap and no copy is needed.
+   534	    }
+   535	  }

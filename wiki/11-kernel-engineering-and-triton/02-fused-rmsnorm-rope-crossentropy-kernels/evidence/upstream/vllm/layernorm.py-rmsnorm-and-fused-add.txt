@@ -1,0 +1,112 @@
+# Source: vllm-project/vllm @ 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# File: vllm/model_executor/layers/layernorm.py (lines 79-121) & vllm/ir/ops/layernorm.py (lines 1-65)
+--- vllm/model_executor/layers/layernorm.py lines 79-121 ---
+    79	    def forward_native(
+    80	        self,
+    81	        x: torch.Tensor,
+    82	        residual: torch.Tensor | None = None,
+    83	    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    84	        """PyTorch-native implementation equivalent to forward()."""
+    85	        if residual is None:
+    86	            return ir.ops.rms_norm(
+    87	                x,
+    88	                self.weight.data if self.pass_weight else None,
+    89	                self.variance_epsilon,
+    90	                self.variance_size_override,
+    91	            )
+    92	        else:
+    93	            return ir.ops.fused_add_rms_norm.maybe_inplace(
+    94	                x,
+    95	                residual,
+    96	                self.weight.data if self.pass_weight_add else None,
+    97	                self.variance_epsilon,
+    98	                self.variance_size_override,
+    99	            )
+   100	
+   101	    def forward_cuda(
+   102	        self,
+   103	        x: torch.Tensor,
+   104	        residual: torch.Tensor | None = None,
+   105	    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+   106	        if envs.VLLM_BATCH_INVARIANT:
+   107	            assert self.variance_size_override is None, (
+   108	                "Batch invariance is not supported for variance_size_override"
+   109	            )
+   110	            pass_weight = (
+   111	                self.pass_weight_add if residual is not None else self.pass_weight
+   112	            )
+   113	            return rms_norm_batch_invariant(
+   114	                x,
+   115	                self.weight.data if pass_weight else None,
+   116	                self.variance_epsilon,
+   117	                residual=residual,
+   118	            )
+   119	
+   120	        return self.forward_native(x, residual)
+   121	
+--- vllm/ir/ops/layernorm.py lines 1-65 ---
+     1	# SPDX-License-Identifier: Apache-2.0
+     2	# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+     3	import torch
+     4	from torch import Tensor
+     5	
+     6	from ..op import register_op
+     7	
+     8	
+     9	@register_op
+    10	def rms_norm(
+    11	    x: Tensor, weight: Tensor | None, epsilon: float, variance_size: int | None = None
+    12	) -> Tensor:
+    13	    """Weighted root-mean-square layer normalization."""
+    14	    orig_dtype = x.dtype
+    15	    x = x.to(torch.float32)
+    16	    x_var = x if variance_size is None else x[..., :variance_size]
+    17	    variance = x_var.pow(2).mean(dim=-1, keepdim=True)
+    18	    x = x * torch.rsqrt(variance + epsilon)
+    19	    if weight is not None:
+    20	        x = x.to(weight.dtype) * weight
+    21	    return x.to(orig_dtype)
+    22	
+    23	
+    24	@rms_norm.register_input_generator
+    25	def _rms_norm_input_generator(
+    26	    num_tokens: int,
+    27	    hidden_size: int,
+    28	    dtype: torch.dtype,
+    29	    epsilon: float = 1e-5,
+    30	    device: torch.device | str | None = None,
+    31	) -> tuple:
+    32	    x = torch.randn(num_tokens, hidden_size, dtype=dtype, device=device)
+    33	    weight = torch.randn(hidden_size, dtype=dtype, device=device)
+    34	    return x, weight, epsilon
+    35	
+    36	
+    37	# Reductions in rms_norm accumulate rounding error at large shapes
+    38	# (e.g. 32768x16384), causing a few elements out of millions to exceed
+    39	# the default float16 tolerance.
+    40	rms_norm.override_tolerance(torch.float16, atol=1e-2, rtol=2e-3)
+    41	
+    42	
+    43	@register_op(allow_inplace=True)
+    44	def fused_add_rms_norm(
+    45	    x: Tensor,
+    46	    x_residual: Tensor,
+    47	    weight: Tensor | None,
+    48	    epsilon: float,
+    49	    variance_size: int | None = None,
+    50	) -> tuple[Tensor, Tensor]:
+    51	    """Fused add and weighted root-mean-square layer normalization."""
+    52	    orig_dtype = x.dtype
+    53	    x = x.to(torch.float32)
+    54	    x = x + x_residual.to(torch.float32)
+    55	    x_residual = x.to(orig_dtype)
+    56	
+    57	    x_var = x if variance_size is None else x[..., :variance_size]
+    58	    variance = x_var.pow(2).mean(dim=-1, keepdim=True)
+    59	    x = x * torch.rsqrt(variance + epsilon)
+    60	    if weight is not None:
+    61	        x = x.to(weight.dtype) * weight
+    62	    return x.to(orig_dtype), x_residual
+    63	
+    64	
+    65	# fused_add_rms_norm has similar rounding error accumulation as rms_norm

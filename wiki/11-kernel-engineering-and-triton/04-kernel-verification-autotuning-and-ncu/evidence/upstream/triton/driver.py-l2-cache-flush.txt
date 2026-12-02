@@ -1,0 +1,19 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: third_party/nvidia/backend/driver.py (L424-L439)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/third_party/nvidia/backend/driver.py#L424-L439
+
+  424:     def get_benchmarker(self):
+  425:         from triton.testing import do_bench
+  426:         return do_bench
+  427: 
+  428:     def get_empty_cache_for_benchmark(self):
+  429:         import torch
+  430: 
+  431:         # We maintain a buffer of 256 MB that we clear
+  432:         # before each kernel call to make sure that the L2 cache
+  433:         # doesn't contain any input data before the run
+  434:         cache_size = 256 * 1024 * 1024
+  435:         return torch.empty(int(cache_size // 4), dtype=torch.int, device='cuda')
+  436: 
+  437:     def clear_cache(self, cache):
+  438:         cache.zero_()

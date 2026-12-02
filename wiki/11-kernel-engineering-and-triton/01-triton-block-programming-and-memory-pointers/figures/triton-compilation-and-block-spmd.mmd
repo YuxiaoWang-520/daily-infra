@@ -1,0 +1,23 @@
+flowchart TD
+    PY["Python @triton.jit Kernel (Block-SPMD: tl.program_id, pointer blocks, mask/other)"]
+    JIT["JIT Runtime Binder (jit.py + specialize.cc: constexpr, val==1, %16 divisibility -> cache_key)"]
+    HIT{"In-Memory / Disk Cache Hit?"}
+    LAUNCH["Launch cubin on GPU Grid (1 Program = 1 CTA = num_warps x 32 Threads)"]
+
+    AST["ASTSource.make_ir -> ast_to_ttir (Parse Python AST with constexprs & tt.divisibility)"]
+    TTIR["TTIR (make_ttir: inline, rewrite_tensor_desc if SM<90, combine, CSE, loop_unroll)"]
+    TTGIR["TTGIR (make_ttgir: convert_to_ttgpuir, #ttg.blocked coalesce, CGA layout, MMA, pipeline/TMA)"]
+    LLIR["LLIR (make_llir: warp_groups, smem/tmem alloc, membar, NVVM -> LLVM IR + O3)"]
+    PTX["PTX (make_ptx: llvm.translate_to_asm -> nvptx64-nvidia-cuda)"]
+    CUBIN["cubin (make_cubin: ptxas --gpu-name=sm_XX -> GPU SASS binary)"]
+
+    PY --> JIT
+    JIT --> HIT
+    HIT -- "Yes (Reuse CompiledKernel)" --> LAUNCH
+    HIT -- "No (Cache Miss -> compile)" --> AST
+    AST --> TTIR
+    TTIR --> TTGIR
+    TTGIR --> LLIR
+    LLIR --> PTX
+    PTX --> CUBIN
+    CUBIN --> LAUNCH

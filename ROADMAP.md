@@ -10,16 +10,18 @@
 
 ## 当前活跃推进方向
 
-### 并行推进第 11—12 章（自定义 Kernel 与集群可靠性，8 节构建中）
+### 收官第 12 章：大规模集群调度、故障自愈与可靠性（`12-cluster-reliability-and-scheduling`，4 节审查修复中）
 
-| 章节 | 节号 | 拟定主问题 | 绑定的工程场景 | 状态 |
+| 顺序 | 节号 | 拟定主问题 | 绑定的工程场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| 第 11 章 | `11.01`—`11.04` | Triton Block 编程 → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU | `triton` 编译器流水线、非 GEMM 融合、`num_stages`/TMA/WGMMA 与 NCU Roofline／Warp Stall | **构建中** |
-| 第 12 章 | `12.01`—`12.04` | 集群投产筛选与 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 感知路由、扩缩容与成本建模 | ABFT／筛卡漏斗、`fr_trace`／RAS、Young-Daly／热备池与 vLLM `kv_events`／Prometheus SLO | **构建中** |
+| 1 | `12.01` | 万卡集群投产前如何做节点筛选，静默计算错误（SDC）为何比硬件宕机更危险？ | ABFT 校验和、跨卡投票、DCGM／XID 与四级筛卡漏斗 | **审查修复中** |
+| 2 | `12.02` | 训练慢卡（Straggler）与集体通信 Hang 怎样用 NCCL Watchdog、Flight Recorder 与时间轴精准定位？ | 首报者幻觉、`fr_trace` 四类 Hang、NCCL RAS 与 MAD 慢卡检测 | **审查修复中** |
+| 3 | `12.03` | 大规模训练故障频发时，弹性容错、热备节点与快速重启怎样决定有效训练时间（ETTR／Goodput）？ | Young-Daly 周期、Poisson 更新过程 ETTR、Erlang-B 热备池与弹性缩容 | **审查修复中** |
+| 4 | `12.04` | 多机推理集群怎样结合 KV 感知路由、冷启动与 SLO 指标做自动扩缩容和单百万 Token 成本建模？ | vLLM `kv_events` 路由、冷启动／优雅排空扩缩容与 `$/1M tokens` 经济模型 | **审查修复中** |
 
 ---
 
-## 已成形的基础与核心章节（第 1—10 章，共 55 篇）
+## 已成形的基础与核心章节（第 1—11 章，共 59 篇）
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -33,14 +35,14 @@
 | 第 8 章 | [模型量化原理、算法与工程落地](wiki/08-quantization/README.md) | 6／6 | 量化基础与粒度 → 离群值与 SmoothQuant／旋转 → W4A16（GPTQ／AWQ）→ FP8 与缩放 → 量化 GEMM 布局 → KV Cache 量化 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](wiki/09-networking-and-rdma/README.md) | 4／4 | 机内 PCIe／NVLink／NVSwitch → RDMA Verbs 与 GPUDirect → RoCEv2 无损拥塞控制 → NCCL 算法选型与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](wiki/10-post-training-and-rl-infra/README.md) | 4／4 | SFT／DPO／PPO／GRPO 多角色架构 → Colocate／分离与 VMM 卸载 → 跨引擎权重同步 → 长尾 Rollout 与异步流水线 |
+| 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 4／4 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU |
 
 ---
 
-## 后续专题章计划（第 11—12 章）
+## 后续专题章计划（第 12 章收官）
 
-| 方向 | 规划章目录 | 核心问题链（每章 4 节） | 所需基础 |
+| 方向 | 规划章目录 | 核心问题链（4 节） | 所需基础 |
 | --- | --- | --- | --- |
-| 自定义 Kernel、Triton 与底层性能调优 | `11-kernel-engineering-and-triton` | Triton block 级编程模型与内存指针 → RMSNorm／RoPE／融合 CrossEntropy 手写优化 → 软件流水线、双缓冲与 warp 分工 → Nsight Compute 指标拆解与数值验收 | 第 1、2、3 章 |
 | 大规模集群调度、故障自愈与可靠性 | `12-cluster-reliability-and-scheduling` | 节点筛选与静默计算错误（SDC）→ 慢卡检测与 NCCL hang（Flight Recorder）→ 弹性容错与低开销重启 → 推理路由、自动扩缩容与算力成本建模 | 第 4、5、6、9、10 章 |
 
 ---

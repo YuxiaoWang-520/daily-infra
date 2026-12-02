@@ -1,0 +1,27 @@
+test_compare_pipeline_strategies_and_derived_serial_fallback (test_answers.TestExercise1PipelineSimulator.test_compare_pipeline_strategies_and_derived_serial_fallback) ... ok
+test_exact_multiple_littles_law_boundary (test_answers.TestExercise1PipelineSimulator.test_exact_multiple_littles_law_boundary) ... ok
+test_ideal_littles_law_sweep_exact_cycles (test_answers.TestExercise1PipelineSimulator.test_ideal_littles_law_sweep_exact_cycles) ... ok
+test_invalid_pipeline_inputs_rejected (test_answers.TestExercise1PipelineSimulator.test_invalid_pipeline_inputs_rejected) ... ok
+test_k_less_than_num_stages_boundary (test_answers.TestExercise1PipelineSimulator.test_k_less_than_num_stages_boundary) ... ok
+test_mbarrier_ring_slot_and_parity_flip (test_answers.TestExercise1PipelineSimulator.test_mbarrier_ring_slot_and_parity_flip) ... ok
+test_persistent_amortizes_cold_prologue_across_strategies (test_answers.TestExercise1PipelineSimulator.test_persistent_amortizes_cold_prologue_across_strategies) ... ok
+test_producer_bottleneck_and_cycle_conservation (test_answers.TestExercise1PipelineSimulator.test_producer_bottleneck_and_cycle_conservation) ... ok
+test_sync_barrier_matches_tma_when_zero_overhead_and_loses_with_overhead (test_answers.TestExercise1PipelineSimulator.test_sync_barrier_matches_tma_when_zero_overhead_and_loses_with_overhead) ... ok
+test_invalid_arch_resource_and_search_space_inputs_rejected (test_answers.TestExercise2ResourceAndParetoSolver.test_invalid_arch_resource_and_search_space_inputs_rejected) ... ok
+test_multi_cta_occupancy_with_per_cta_smem_reservation_and_override (test_answers.TestExercise2ResourceAndParetoSolver.test_multi_cta_occupancy_with_per_cta_smem_reservation_and_override) ... ok
+test_pareto_frontier_completeness_invariant (test_answers.TestExercise2ResourceAndParetoSolver.test_pareto_frontier_completeness_invariant) ... ok
+test_pareto_recommendation_h100_vs_a100_invariants_and_empty_feasible (test_answers.TestExercise2ResourceAndParetoSolver.test_pareto_recommendation_h100_vs_a100_invariants_and_empty_feasible) ... ok
+test_setmaxnreg_alignment_min_bounds_spill_and_warp_overflow (test_answers.TestExercise2ResourceAndParetoSolver.test_setmaxnreg_alignment_min_bounds_spill_and_warp_overflow) ... ok
+test_smem_wall_h100_vs_a100_and_barrier_smem (test_answers.TestExercise2ResourceAndParetoSolver.test_smem_wall_h100_vs_a100_and_barrier_smem) ... ok
+test_suite_runners_return_expected_reports (test_answers.TestExercise2ResourceAndParetoSolver.test_suite_runners_return_expected_reports) ... ok
+test_exercise_stubs_raise_not_implemented (test_answers.TestParityAndStubs.test_exercise_stubs_raise_not_implemented) ... ok
+test_function_signatures_match (test_answers.TestParityAndStubs.test_function_signatures_match) ... ok
+test_shared_types_and_constants_are_identical_objects (test_answers.TestParityAndStubs.test_shared_types_and_constants_are_identical_objects) ... ok
+test_atomic_write_no_leftover_tmp_and_refuse_overwrite (test_answers.TestRunAnswersCLI.test_atomic_write_no_leftover_tmp_and_refuse_overwrite) ... ok
+test_reject_empty_whitespace_and_dotdot (test_answers.TestRunAnswersCLI.test_reject_empty_whitespace_and_dotdot) ... ok
+test_reject_symlinks_and_non_directories_absolute_and_relative (test_answers.TestRunAnswersCLI.test_reject_symlinks_and_non_directories_absolute_and_relative) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 0.797s
+
+OK

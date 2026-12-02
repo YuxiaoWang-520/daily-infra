@@ -1,0 +1,43 @@
+# Source: pytorch/pytorch @ 66485cb7817fe710036e9d4be40ec567e62c3acb
+# File: torch/_inductor/runtime/triton_heuristics.py (L2762-L2800)
+# Permalink: https://github.com/pytorch/pytorch/blob/66485cb7817fe710036e9d4be40ec567e62c3acb/torch/_inductor/runtime/triton_heuristics.py#L2762-L2800
+
+ 2762:     def run(
+ 2763:         self,
+ 2764:         *args,
+ 2765:         stream,
+ 2766:         benchmark_run=False,
+ 2767:         **kwargs,
+ 2768:     ):  # type:ignore[override]
+ 2769:         """Launch triton kernel call and return result."""
+ 2770:         # --- FAST PATH ---
+ 2771:         # After the first successful launch in steady state, cache the launcher
+ 2772:         # and skip all preamble on subsequent calls (~2µs savings).
+ 2773:         # Conditions here deliberately differ from the cache-population block
+ 2774:         # below: we re-check debug mode every call so enabling it at runtime
+ 2775:         # falls back to the slow path; an active profiler only adds a per-launch record.
+ 2776:         # Static conditions (interpret, dump flags, launcher count) were
+ 2777:         # already validated when the cache was populated.
+ 2778:         # `not kwargs` is checked here but not at population time because
+ 2779:         # inductor steady-state never passes kwargs; if it somehow does, the
+ 2780:         # slow path handles it correctly.
+ 2781:         fast = self._cached_launcher
+ 2782:         if (
+ 2783:             fast is not None
+ 2784:             and not benchmark_run
+ 2785:             and not kwargs
+ 2786:             and not get_active_debug_mode()
+ 2787:         ):
+ 2788:             if not autograd_profiler._is_profiler_enabled:
+ 2789:                 return fast(*args, stream=stream)
+ 2790:             with torch._C._profiler._RecordFunctionFast(
+ 2791:                 self.inductor_meta.get("kernel_name", "triton kernel"),
+ 2792:                 args,
+ 2793:                 {**self._cached_profiler_kwargs, "stream": stream},
+ 2794:             ):
+ 2795:                 return fast(*args, stream=stream)
+ 2796: 
+ 2797:         debug_mode = get_active_debug_mode()
+ 2798:         if debug_mode:
+ 2799:             arg_names = list(self.triton_meta.get("signature", {}).keys())
+ 2800:             kernel_kwargs = dict(zip(arg_names, args))

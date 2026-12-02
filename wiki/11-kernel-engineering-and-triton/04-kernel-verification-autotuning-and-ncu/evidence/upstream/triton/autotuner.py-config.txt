@@ -1,0 +1,84 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/runtime/autotuner.py (L343-L422)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/triton/runtime/autotuner.py#L343-L422
+
+  343: class Config:
+  344:     """
+  345:     An object that represents a possible kernel configuration for the auto-tuner to try.
+  346: 
+  347:     :ivar kwargs: a dictionary of meta-parameters to pass to the kernel as keyword arguments.
+  348:     :type kwargs: dict[Str, Any]
+  349:     :ivar num_warps: the number of warps to use for the kernel when compiled for GPUs. For example, if
+  350:                       `num_warps=8`, then each kernel instance will be automatically parallelized to
+  351:                       cooperatively execute using `8 * 32 = 256` threads.
+  352:     :type num_warps: int
+  353:     :ivar num_stages: the number of stages that the compiler should use when software-pipelining loops.
+  354:                        Mostly useful for matrix multiplication workloads on SM80+ GPUs.
+  355:     :type num_stages: int
+  356:     :ivar num_ctas: number of blocks in a block cluster. SM90+ only.
+  357:     :type num_ctas: int
+  358:     :type maxnreg: Optional[int]
+  359:     :ivar maxnreg: maximum number of registers one thread can use.  Corresponds
+  360:                        to ptx .maxnreg directive.  Not supported on all platforms.
+  361:     :ivar pre_hook: a function that will be called before the kernel is called. Parameters of this
+  362:                     function are args.
+  363:     :ivar ir_override: filename of a user-defined IR (*.{ttgir|llir|ptx|amdgcn}).
+  364:     """
+  365: 
+  366:     def __init__(self, kwargs, num_warps=4, num_stages=3, num_ctas=1, maxnreg=None, pre_hook=None, ir_override=None):
+  367:         self.kwargs = kwargs
+  368:         self.num_warps = num_warps
+  369:         self.num_ctas = num_ctas
+  370:         self.num_stages = num_stages
+  371:         self.maxnreg = maxnreg
+  372:         self.pre_hook = pre_hook
+  373:         self.ir_override = ir_override
+  374: 
+  375:     def __setstate__(self, state):
+  376:         self.kwargs = state.get("kwargs", {})
+  377:         self.num_warps = state.get("num_warps", 4)
+  378:         self.num_stages = state.get("num_stages", 3)
+  379:         self.num_ctas = state.get("num_ctas", 1)
+  380:         self.maxnreg = state.get("maxnreg", None)
+  381:         self.pre_hook = state.get("pre_hook", None)
+  382:         self.ir_override = state.get("ir_override", None)
+  383: 
+  384:     def all_kwargs(self):
+  385:         return {
+  386:             **self.kwargs, **{
+  387:                 k: v
+  388:                 for (k, v) in (
+  389:                     ("num_warps", self.num_warps),
+  390:                     ("num_ctas", self.num_ctas),
+  391:                     ("num_stages", self.num_stages),
+  392:                     ("maxnreg", self.maxnreg),
+  393:                     ("ir_override", self.ir_override),
+  394:                 ) if v is not None
+  395:             }
+  396:         }
+  397: 
+  398:     def __str__(self):
+  399:         res = []
+  400:         for k, v in self.kwargs.items():
+  401:             res.append(f"{k}: {v}")
+  402:         res.append(f"num_warps: {self.num_warps}")
+  403:         res.append(f"num_ctas: {self.num_ctas}")
+  404:         res.append(f"num_stages: {self.num_stages}")
+  405:         res.append(f"maxnreg: {self.maxnreg}")
+  406:         res.append(f"ir_override: {self.ir_override}")
+  407:         return ", ".join(res)
+  408: 
+  409:     def __hash__(self):
+  410:         return hash((*self.all_kwargs().items(), self.pre_hook))
+  411: 
+  412:     def __eq__(self, other):
+  413:         self_tuple = tuple((
+  414:             *self.all_kwargs().items(),
+  415:             self.pre_hook,
+  416:         ))
+  417:         other_tuple = tuple((
+  418:             *other.all_kwargs().items(),
+  419:             other.pre_hook,
+  420:         ))
+  421:         return self_tuple == other_tuple
+  422: 

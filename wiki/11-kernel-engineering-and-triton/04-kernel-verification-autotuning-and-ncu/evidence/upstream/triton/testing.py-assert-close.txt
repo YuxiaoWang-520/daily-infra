@@ -1,0 +1,54 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/testing.py (L438-L487)
+# Permalink: https://github.com/triton-lang/triton/blob/34bdf98639681467f02cc723f771cc6c7c3c37eb/python/triton/testing.py#L438-L487
+
+  438: def assert_close(x, y, atol=None, rtol=None, err_msg=''):
+  439:     """
+  440:     Asserts that two inputs are close within a certain tolerance.
+  441: 
+  442:     :param x: The first input.
+  443:     :type x: scala, list, numpy.ndarray, or torch.Tensor
+  444:     :param y: The second input.
+  445:     :type y: scala, list, numpy.ndarray, or torch.Tensor
+  446:     :param atol: The absolute tolerance. Default value is 1e-2.
+  447:     :type atol: float, optional
+  448:     :param rtol: The relative tolerance. Default value is 0.
+  449:     :type rtol: float, optional
+  450:     :param err_msg: The error message to use if the assertion fails.
+  451:     :type err_msg: str
+  452:     """
+  453:     import numpy as np
+  454:     import torch
+  455: 
+  456:     # canonicalize arguments to be tensors
+  457:     if not isinstance(x, torch.Tensor):
+  458:         x = torch.tensor(x)
+  459:     if not isinstance(y, torch.Tensor):
+  460:         y = torch.tensor(y)
+  461:     # absolute tolerance
+  462:     if atol is None:
+  463:         atol = 1e-2
+  464:     atol = atol(x.dtype) if callable(atol) else atol
+  465:     # relative tolerance hook
+  466:     if rtol is None:
+  467:         rtol = 0.
+  468:     rtol = rtol(x.dtype) if callable(rtol) else rtol
+  469:     # we use numpy instead of pytorch
+  470:     # as it seems more memory efficient
+  471:     # pytorch tends to oom on large tensors
+  472:     if isinstance(x, torch.Tensor):
+  473:         if x.dtype == torch.bfloat16:
+  474:             x = x.float()
+  475:         x = x.cpu().detach().numpy()
+  476:     if isinstance(y, torch.Tensor):
+  477:         if y.dtype == torch.bfloat16:
+  478:             y = y.float()
+  479:         y = y.cpu().detach().numpy()
+  480:     # we handle size==1 case separately as we can
+  481:     # provide better error message there
+  482:     if x.size > 1 or y.size > 1:
+  483:         np.testing.assert_allclose(x, y, atol=atol, rtol=rtol, equal_nan=True, err_msg=err_msg)
+  484:         return
+  485:     if not np.allclose(x, y, atol=atol, rtol=rtol):
+  486:         raise AssertionError(f'{err_msg} {x} is not close to {y} (atol={atol}, rtol={rtol})')
+  487: 

@@ -1,0 +1,331 @@
+# Source: triton-lang/triton @ 34bdf98639681467f02cc723f771cc6c7c3c37eb
+# File: python/triton/runtime/jit.py (lines 306-378, 406-470, 622-645, 720-845, 910-945)
+--- lines 306-378 ---
+   306	class KernelParam:
+   307	    """Represents a parameter (name plus metadata) to a @jit'ed function."""
+   308	
+   309	    def __init__(self, num: int, param: inspect.Parameter, do_not_specialize: bool,
+   310	                 do_not_specialize_on_alignment: bool):
+   311	        self.num = num
+   312	        self._param = param
+   313	        self.do_not_specialize = do_not_specialize
+   314	        self.do_not_specialize_on_alignment = do_not_specialize_on_alignment
+   315	
+   316	    @cached_property
+   317	    def name(self):
+   318	        return self._param.name
+   319	
+   320	    @cached_property
+   321	    def annotation(self) -> str:
+   322	        if not self._param.annotation or self._param.annotation == inspect.Parameter.empty:
+   323	            return ""
+   324	        return _normalize_ty(self._param.annotation)
+   325	
+   326	    @cached_property
+   327	    def annotation_type(self) -> str:
+   328	        a = self.annotation
+   329	        if a.startswith("*k"):
+   330	            a = a[2:]
+   331	        elif a.startswith("*"):
+   332	            a = a[1:]
+   333	        if a in set(type_canonicalisation_dict.values()):
+   334	            return self.annotation
+   335	        return ""
+   336	
+   337	    @cached_property
+   338	    def is_constexpr(self):
+   339	        return "constexpr" in self.annotation
+   340	
+   341	    @cached_property
+   342	    def is_const(self):
+   343	        if self.is_constexpr:
+   344	            return False
+   345	        return "const" in self.annotation or self.annotation.startswith("*k")
+   346	
+   347	    @property
+   348	    def default(self):
+   349	        return self._param.default
+   350	
+   351	    @property
+   352	    def has_default(self):
+   353	        return self._param.default != inspect.Parameter.empty
+   354	
+   355	
+   356	def mangle_type(arg, specialize=False):
+   357	    is_const = False
+   358	    align = True
+   359	    return native_specialize_impl(BaseBackend, arg, is_const, specialize, align)[0]
+   360	
+   361	
+   362	class KernelInterface(Generic[T]):
+   363	    run: T
+   364	
+   365	    def warmup(self, *args, grid, **kwargs):
+   366	        return self.run(grid=grid, warmup=True, *map(MockTensor.wrap_dtype, args), **kwargs)
+   367	
+   368	    def run(self, *args, grid, warmup, **kwargs):
+   369	        raise NotImplementedError("run not implemented")
+   370	
+   371	    def __getitem__(self, grid) -> T:
+   372	        """
+   373	        A JIT function is launched with: fn[grid](*args, **kwargs).
+   374	        Hence JITFunction.__getitem__ returns a callable proxy that
+   375	        memorizes the grid.
+   376	        """
+   377	        return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+   378	        # return cast(T, functools.partial(cast(Callable, self.run), grid=grid))
+--- lines 406-470 ---
+   406	def create_function_from_signature(sig, kparams, backend):
+   407	    """
+   408	    Equivalent to sig.bind followed by apply_defaults. This generates a
+   409	    native Python function (using exec) which can be memoized on a per-kernel
+   410	    basis to avoid having to run these expensive functions -- which constitute
+   411	    much of the kernel launch overhead -- every time we run the kernel.
+   412	    """
+   413	    assert len(sig.parameters) == len(kparams)
+   414	    # Create the function argument list and the dict entries for the return statement
+   415	    specialization = []
+   416	    # signature
+   417	    for name, kp in zip(sig.parameters.keys(), kparams):
+   418	        if kp.is_constexpr:
+   419	            specialization.append(f'("constexpr", {name})')
+   420	        else:
+   421	            is_const = 'True' if kp.is_const else 'False'
+   422	            specialize = 'False' if kp.do_not_specialize else 'True'
+   423	            align = 'False' if kp.do_not_specialize_on_alignment else 'True'
+   424	            ret = f"specialize_impl(backend, {name}, {is_const}, {specialize}, {align})"
+   425	            if kp.annotation_type:
+   426	                if isinstance(kp.annotation_type, str):
+   427	                    if kp.annotation_type == "u1" or kp.annotation_type[:2] in ["fp", "bf"]:
+   428	                        # we do not specialize non-constexpr floats and bools:
+   429	                        specialize = False
+   430	                if specialize:
+   431	                    specialization.append(f'("{kp.annotation_type}",) + {ret}[1:]')
+   432	                else:
+   433	                    # skip runtime specialization:
+   434	                    specialization.append(f'("{kp.annotation_type}", None)')
+   435	            else:
+   436	                specialization.append(f"{ret}")
+   437	
+   438	    # compute argument strings, preserving the keyword-only separator
+   439	    arg_list = []
+   440	    has_star = False
+   441	    for name, param in sig.parameters.items():
+   442	        if param.kind == inspect.Parameter.VAR_POSITIONAL:
+   443	            arg_list.append(f"*{name}")
+   444	            has_star = True
+   445	            continue
+   446	        if param.kind == inspect.Parameter.KEYWORD_ONLY and not has_star:
+   447	            arg_list.append("*")
+   448	            has_star = True
+   449	        arg_list.append(name if param.default is inspect.Parameter.empty else f"{name}=default_{name}")
+   450	
+   451	    func_body = f"""
+   452	def dynamic_func({", ".join(arg_list + ["**options"])}):
+   453	    params = {{{', '.join([f"'{name}': {name}" for name in sig.parameters.keys()])}}}
+   454	    specialization = [{','.join(specialization)}]
+   455	    return params, specialization, options
+   456	"""
+   457	
+   458	    # Prepare defaults to be inserted into function namespace
+   459	    func_namespace = {
+   460	        f"default_{name}": param.default
+   461	        for name, param in sig.parameters.items()
+   462	        if param.default is not inspect.Parameter.empty
+   463	    }
+   464	
+   465	    specialize_impl = native_specialize_impl
+   466	    func_namespace["specialize_impl"] = specialize_impl
+   467	    func_namespace["backend"] = backend
+   468	    func_namespace["JITCallable"] = JITCallable
+   469	
+   470	    # Execute the function string in func_namespace to create the function
+--- lines 622-645 ---
+   622	def compute_cache_key(kernel_key_cache, specialization, options):
+   623	    key = (tuple(specialization), str(options))
+   624	    cache_key = kernel_key_cache.get(key, None)
+   625	    if cache_key is not None:
+   626	        return cache_key
+   627	
+   628	    # Replace JITCallable objects with their hash, so the cache key will change if the src is updated
+   629	    cache_key = str(_replace_jit_callables(specialization)) + str(options)
+   630	    kernel_key_cache[key] = cache_key
+   631	    return cache_key
+   632	
+   633	
+   634	def convert_to_tuple_if_list(item):
+   635	    # If the incoming item is a list, recursively iterate through it to convert all lists therein into tuples
+   636	    if not isinstance(item, list):
+   637	        return item
+   638	
+   639	    # The value must be a list at this point
+   640	    for i, nested_value in enumerate(item):
+   641	        item[i] = convert_to_tuple_if_list(nested_value)
+   642	
+   643	    return tuple(item)
+   644	
+   645	
+--- lines 720-845 ---
+   720	    def _pack_args(self, backend, kwargs, bound_args, specialization, options):
+   721	        # options
+   722	        options = backend.parse_options(kwargs)
+   723	        # signature
+   724	        sigkeys = [x.name for x in self.params]
+   725	        sigvals = [x[0] for x in specialization]
+   726	        signature = {k: v for (k, v) in zip(sigkeys, sigvals)}
+   727	        # check arguments
+   728	        assert "device_type" not in kwargs, "device_type option is deprecated; current target will be used"
+   729	        assert "device" not in kwargs, "device option is deprecated; current device will be used"
+   730	        assert "stream" not in kwargs, "stream option is deprecated; current stream will be used"
+   731	        for k in kwargs:
+   732	            if k not in options.__dict__ and k not in sigkeys:
+   733	                raise KeyError("Keyword argument %s was specified but unrecognised" % k)
+   734	        # constexprs
+   735	        constexprs = find_paths_if(sigvals, lambda _, val: val == "constexpr")
+   736	        constexprs = {path: get_iterable_path(list(bound_args.values()), path) for path in constexprs}
+   737	        # attributes
+   738	        attrvals = ['' if x[0] == 'constexpr' else x[1] for x in specialization]
+   739	        attrs = find_paths_if(attrvals, lambda _, x: isinstance(x, str))
+   740	        attrs = {k: backend.parse_attr(get_iterable_path(attrvals, k)) for k in attrs}
+   741	
+   742	        return options, signature, constexprs, attrs
+   743	
+   744	    def run(self, *args, grid, warmup, **kwargs):
+   745	        kwargs["debug"] = kwargs.get("debug", self.debug) or knobs.runtime.debug
+   746	        kwargs["instrumentation_mode"] = knobs.compilation.instrumentation_mode
+   747	        kwargs["fpsan_homomorphic_casts"] = knobs.compilation.fpsan_homomorphic_casts
+   748	
+   749	        # parse options
+   750	        device = driver.active.get_current_device()
+   751	        stream = driver.active.get_current_stream(device)
+   752	
+   753	        # Execute pre run hooks with args and kwargs
+   754	        for hook in self.pre_run_hooks:
+   755	            hook(*args, **kwargs)
+   756	
+   757	        kernel_cache, kernel_key_cache, target, backend, binder = self.device_caches[device]
+   758	        # specialization is list[tuple[str, Any]], where first element of tuple is
+   759	        # the type and the second parameter is the 'specialization' value.
+   760	        bound_args, specialization, options = binder(*args, **kwargs)
+   761	
+   762	        # add a cache field to the kernel specializations for kernel specific
+   763	        # pass pipelines
+   764	        if knobs.runtime.add_stages_inspection_hook is not None:
+   765	            inspect_stages_key, inspect_stages_hash = knobs.runtime.add_stages_inspection_hook()
+   766	            specialization.append(f'("custom_pipeline", {inspect_stages_hash})')
+   767	
+   768	        key = compute_cache_key(kernel_key_cache, specialization, options)
+   769	        kernel = kernel_cache.get(key, None)
+   770	
+   771	        # Kernel is not cached; we have to compile.
+   772	        if kernel is None:
+   773	            options, signature, constexprs, attrs = self._pack_args(backend, kwargs, bound_args, specialization,
+   774	                                                                    options)
+   775	
+   776	            kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+   777	            if kernel is None:
+   778	                return None
+   779	
+   780	        # Check that used global values have not changed.
+   781	        not_present = object()
+   782	        for (name, _), (val, globals_dict) in self.used_global_vals.items():
+   783	            if (newVal := globals_dict.get(name, not_present)) != val:
+   784	                raise RuntimeError(
+   785	                    f"Global variable {name} has changed since we compiled this kernel, from {val} to {newVal}")
+   786	
+   787	        if not warmup:
+   788	            # canonicalize grid
+   789	            if callable(grid):
+   790	                grid = grid(bound_args)
+   791	            grid_size = len(grid)
+   792	            grid_0 = grid[0]
+   793	            grid_1 = grid[1] if grid_size > 1 else 1
+   794	            grid_2 = grid[2] if grid_size > 2 else 1
+   795	            # launch kernel
+   796	            launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())
+   797	            kernel.run(grid_0, grid_1, grid_2, stream, kernel.function, kernel.packed_metadata, launch_metadata,
+   798	                       knobs.runtime.launch_enter_hook, knobs.runtime.launch_exit_hook, *bound_args.values())
+   799	        return kernel
+   800	
+   801	    def repr(self, _):
+   802	        return self._fn_name if self._repr is None else self._repr(_)
+   803	
+   804	    def __init__(self, fn, version=None, do_not_specialize=None, do_not_specialize_on_alignment=None, debug=None,
+   805	                 noinline=None, repr=None, launch_metadata=None):
+   806	        do_not_specialize = do_not_specialize if do_not_specialize else []
+   807	        do_not_specialize_on_alignment = do_not_specialize_on_alignment if do_not_specialize_on_alignment else []
+   808	
+   809	        super().__init__(fn)
+   810	        self.module = fn.__module__
+   811	        self.version = version
+   812	        self.do_not_specialize = do_not_specialize
+   813	        self.do_not_specialize_on_alignment = do_not_specialize_on_alignment
+   814	        self._repr = repr
+   815	        self.launch_metadata = launch_metadata
+   816	
+   817	        self.params = []
+   818	        for i, param in enumerate(self.signature.parameters.values()):
+   819	            if param.kind == inspect.Parameter.VAR_KEYWORD:
+   820	                raise TypeError(f"JIT functions do not support **{param.name} parameters")
+   821	            dns = i in do_not_specialize or param.name in do_not_specialize
+   822	            dns_oa = i in do_not_specialize_on_alignment or param.name in do_not_specialize_on_alignment
+   823	            self.params.append(KernelParam(i, param, dns, dns_oa))
+   824	
+   825	        # Register for simple deserialization of JITFunction constants
+   826	        _triton_jit_function_registry[f"{self.module}:{self.fn.__qualname__}"] = self
+   827	
+   828	        # cache of just-in-time compiled kernels
+   829	        self.device_caches = defaultdict(self.create_binder)
+   830	
+   831	        # JITFunction can be instantiated as kernel
+   832	        # when called with a grid using __getitem__
+   833	        self.kernel = None
+   834	        self.debug = debug
+   835	        self.noinline = noinline
+   836	
+   837	        # TODO(jlebar): Remove uses of these fields outside this file, then
+   838	        # remove the fields here.
+   839	        self.arg_names = [p.name for p in self.params]
+   840	        self.constexprs = [p.num for p in self.params if p.is_constexpr]
+   841	
+   842	        # Hooks that will be called prior to executing "run"
+   843	        self.pre_run_hooks = []
+   844	
+   845	    def preload(self, specialization_data):
+--- lines 910-945 ---
+   910	    def _do_compile(self, key, signature, device, constexprs, options, attrs, warmup):
+   911	        kernel_cache, _, target, backend, _ = self.device_caches[device]
+   912	
+   913	        if self._call_hook(knobs.runtime.jit_cache_hook, key, signature, target, device, constexprs, options, [attrs],
+   914	                           warmup):
+   915	            return None
+   916	        src = self.ASTSource(self, signature, constexprs, attrs)
+   917	
+   918	        async_mode = _async_compile.active_mode.get()
+   919	        if async_mode is not None:
+   920	
+   921	            env_vars = get_cache_invalidating_env_vars()
+   922	            cache_key = get_cache_key(src, backend, options, env_vars)
+   923	
+   924	            def async_compile():
+   925	                return self.compile(src, target=target, options=options.__dict__, _env_vars=env_vars)
+   926	
+   927	            def finalize_compile(kernel):
+   928	                kernel_cache[key] = kernel
+   929	                self._call_hook(knobs.runtime.jit_post_compile_hook, key, signature, target, device, constexprs,
+   930	                                options, [attrs], warmup)
+   931	
+   932	            def cleanup_compile(future_kernel):
+   933	                # On failure, remove the unresolved placeholder so its Future does not retain compiler locals.
+   934	                if kernel_cache.get(key) is future_kernel:
+   935	                    del kernel_cache[key]
+   936	
+   937	            kernel = async_mode.submit(cache_key, async_compile, finalize_compile, cleanup_compile)
+   938	            kernel_cache[key] = kernel
+   939	        else:
+   940	            kernel = self.compile(src, target=target, options=options.__dict__)
+   941	            kernel_cache[key] = kernel
+   942	            self._call_hook(knobs.runtime.jit_post_compile_hook, key, signature, target, device, constexprs, options,
+   943	                            [attrs], warmup)
+   944	        return kernel
+   945	
