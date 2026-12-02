@@ -10,24 +10,25 @@
 
 ## 当前活跃推进方向
 
-### 续写 [第 4 章：大模型推理引擎与服务调度](wiki/04-inference-serving/README.md)（高阶 3 节：`04.07`—`04.09`）
+### 新开第 9 章：集群互联、RDMA 网络与集合通信调优（`09-networking-and-rdma`，4 节构建中）
 
 | 顺序 | 节号 | 拟定主问题 | 绑定的工程场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| 1 | `04.07` | 在线推理压测怎样区分开环与闭环，吞吐和尾延迟为何可能误导容量规划？ | 到达率、协调遗漏、Goodput 与 SLO 容量验收 | **构建中** |
-| 2 | `04.08` | Prefill 与 Decode 为什么要分离部署（PD Disaggregation），KV 传输瓶颈在哪里？ | 计算／带宽解耦、层间流水线传输、P:D 配比与租约管理 | **构建中** |
-| 3 | `04.09` | 投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？ | 修正拒绝采样、Bonus Token、KV 回滚与大 batch 拐点 | **构建中** |
+| 1 | `09.01` | 机内互联拓扑：PCIe、NVLink、NVSwitch 与 GPUDirect P2P 如何决定同机带宽与亲和放置？ | `PIX`/`PXB`/`PHB`/`SYS`/`NV#`、P2P vs SHM 与 GPU-NIC 亲和 | **构建中** |
+| 2 | `09.02` | 跨机通信为什么需要 RDMA（RoCE／IB），QP、MR 与 GPUDirect RDMA 怎样省去内核和 CPU 拷贝？ | Verbs QP／MR／CQ、`RDMA_WRITE_WITH_IMM` 与 GPUDirect RDMA | **构建中** |
+| 3 | `09.03` | RoCEv2 无损网络里 PFC、ECN／DCQCN 与多路径负载均衡怎样避免丢包、拥塞与死锁？ | PFC 头空间、ECN／DCQCN 阈值、ECMP 碰撞与多 QP／Rail 优化 | **构建中** |
+| 4 | `09.04` | NCCL 怎样探测拓扑并选择 Ring／Tree／NVLS 与 LL／Simple 协议，跨机带宽掉速时怎么定位调优？ | `algbw`/`busbw`、双二叉树／NVLS、协议效率与 `NCCL_DEBUG` 排障 | **构建中** |
 
 ---
 
-## 已成形的基础与核心章节（第 1—8 章，共 44 篇）
+## 已成形的基础与核心章节（第 1—8 章，共 47 篇）
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
 | 第 1 章 | [张量布局与数值表示](wiki/01-tensor-and-numerics/README.md) | 3／3 | `shape`／`stride`／连续性 → 广播零 stride 与物化 → FP32／BF16／FP16 范围与误差 |
 | 第 2 章 | [GPU 执行模型与核心算子](wiki/02-gpu-and-kernels/README.md) | 7／7 | Roofline → SIMT 映射 → 异步计时 → GEMM 分块 → Tensor Core → 算子融合 → FlashAttention |
 | 第 3 章 | [编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) | 3／3 | CUDA Graph → `torch.compile` guards → CUDA caching allocator（衔接[训练代码到芯片全景](knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)） |
-| 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 6／9 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching（正续写 `04.07`—`04.09`） |
+| 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 9／9 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 |
 | 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 7／7 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll |
 | 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 5／5 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](wiki/07-training-data-and-optimization/README.md) | 7／7 | DataLoader → 分片 Shuffle → Sequence Packing → AMP 跳步 → AdamW → 全局梯度裁剪 → LR 时钟 |

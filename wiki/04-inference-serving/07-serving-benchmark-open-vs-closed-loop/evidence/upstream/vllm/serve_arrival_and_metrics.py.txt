@@ -1,0 +1,323 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/benchmarks/serve.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b (origin/main, fetched 2026-12-02T15:23:12+08:00)
+# License: Apache-2.0 (see LICENSE in this directory)
+
+# --- Lines 65-93 ---
+   65 | MILLISECONDS_TO_SECONDS_CONVERSION = 1000
+   66 | _SENSITIVE_ARG_FIELDS = ("header",)
+   67 | 
+   68 | 
+   69 | def _merge_overrides(base: dict | None, override: dict | None) -> dict | None:
+   70 |     """Shallow merge; per-request wins. Returns None if both are empty."""
+   71 |     if not base and not override:
+   72 |         return None
+   73 |     return {**(base or {}), **(override or {})}
+   74 | 
+   75 | 
+   76 | def _with_unique_cache_salt(request_func_input: RequestFuncInput) -> RequestFuncInput:
+   77 |     """Copy with a fresh `cache_salt`, so the request cannot hit, or be hit by,
+   78 |     other requests in the prefix cache."""
+   79 |     return replace(
+   80 |         request_func_input,
+   81 |         extra_body={
+   82 |             **(request_func_input.extra_body or {}),
+   83 |             "cache_salt": f"warmup-{uuid.uuid4().hex}",
+   84 |         },
+   85 |     )
+   86 | 
+   87 | 
+   88 | def _rejects_cache_salt(output: RequestFuncOutput) -> bool:
+   89 |     """Whether the server refused the request as invalid (HTTP 400 or 422), as a
+   90 |     server that does not accept `cache_salt` does. Other failures can be
+   91 |     transient, so they are retried with the salt."""
+   92 |     return output.status_code in (400, 422)
+   93 | 
+
+# --- Lines 430-571 ---
+  430 | def _get_current_request_rate(
+  431 |     ramp_up_strategy: Literal["linear", "exponential"] | None,
+  432 |     ramp_up_start_rps: int | None,
+  433 |     ramp_up_end_rps: int | None,
+  434 |     request_index: int,
+  435 |     total_requests: int,
+  436 |     request_rate: float,
+  437 | ) -> float:
+  438 |     if (
+  439 |         ramp_up_strategy
+  440 |         and ramp_up_start_rps is not None
+  441 |         and ramp_up_end_rps is not None
+  442 |     ):
+  443 |         progress = request_index / max(total_requests - 1, 1)
+  444 |         if ramp_up_strategy == "linear":
+  445 |             increase = (ramp_up_end_rps - ramp_up_start_rps) * progress
+  446 |             return ramp_up_start_rps + increase
+  447 |         elif ramp_up_strategy == "exponential":
+  448 |             ratio = ramp_up_end_rps / ramp_up_start_rps
+  449 |             return ramp_up_start_rps * (ratio**progress)
+  450 |         else:
+  451 |             raise ValueError(f"Unknown ramp-up strategy: {ramp_up_strategy}")
+  452 |     return request_rate
+  453 | 
+  454 | 
+  455 | async def get_request(
+  456 |     input_requests: list[SampleRequest],
+  457 |     request_rate: float,
+  458 |     burstiness: float = 1.0,
+  459 |     ramp_up_strategy: Literal["linear", "exponential"] | None = None,
+  460 |     ramp_up_start_rps: int | None = None,
+  461 |     ramp_up_end_rps: int | None = None,
+  462 |     self_timed: bool = False,
+  463 | ) -> AsyncGenerator[tuple[SampleRequest, float], None]:
+  464 |     """Asynchronously generates requests at a specified rate
+  465 |     with OPTIONAL burstiness and OPTIONAL ramp-up strategy.
+  466 | 
+  467 |     Args:
+  468 |         input_requests:
+  469 |             A list of input requests, each represented as a SampleRequest.
+  470 |         self_timed:
+  471 |             If True, the requests carry their own arrival timing and no
+  472 |             request rate, burstiness or ramp-up is applied.
+  473 |         request_rate:
+  474 |             The rate at which requests are generated (requests/s).
+  475 |         burstiness (optional):
+  476 |             The burstiness factor of the request generation.
+  477 |             Only takes effect when request_rate is not inf.
+  478 |             Default value is 1, which follows a Poisson process.
+  479 |             Otherwise, the request intervals follow a gamma distribution.
+  480 |             A lower burstiness value (0 < burstiness < 1) results
+  481 |             in more bursty requests, while a higher burstiness value
+  482 |             (burstiness > 1) results in a more uniform arrival of requests.
+  483 |         ramp_up_strategy (optional):
+  484 |             The ramp-up strategy. Can be "linear" or "exponential".
+  485 |             If None, uses constant request rate (specified by request_rate).
+  486 |         ramp_up_start_rps (optional):
+  487 |             The starting request rate for ramp-up.
+  488 |         ramp_up_end_rps (optional):
+  489 |             The ending request rate for ramp-up.
+  490 | 
+  491 |     """
+  492 |     assert burstiness > 0, (
+  493 |         f"A positive burstiness factor is expected, but given {burstiness}."
+  494 |     )
+  495 |     # Convert to list to get length for ramp-up calculations
+  496 |     if isinstance(input_requests, Iterable) and not isinstance(input_requests, list):
+  497 |         input_requests = list(input_requests)
+  498 | 
+  499 |     total_requests = len(input_requests)
+  500 |     assert total_requests > 0, "No requests provided."
+  501 | 
+  502 |     # Precompute delays among requests to minimize request send laggings
+  503 |     request_rates: list[float] = []
+  504 |     delay_ts: list[float] = []
+  505 | 
+  506 |     # if the traces have timing info then:
+  507 |     if not self_timed:
+  508 |         for request_index in range(len(input_requests)):
+  509 |             current_request_rate = _get_current_request_rate(
+  510 |                 ramp_up_strategy,
+  511 |                 ramp_up_start_rps,
+  512 |                 ramp_up_end_rps,
+  513 |                 request_index,
+  514 |                 total_requests,
+  515 |                 request_rate,
+  516 |             )
+  517 |             assert current_request_rate > 0.0, (
+  518 |                 f"Obtained non-positive request rate {current_request_rate}."
+  519 |             )
+  520 |             request_rates.append(current_request_rate)
+  521 |             if current_request_rate == float("inf"):
+  522 |                 delay_ts.append(0)
+  523 |             elif burstiness == float("inf"):
+  524 |                 # when burstiness tends to infinity, the delay time becomes constant
+  525 |                 # and tends to the inverse of the request rate
+  526 |                 delay_ts.append(1.0 / current_request_rate)
+  527 |             else:
+  528 |                 theta = 1.0 / (current_request_rate * burstiness)
+  529 | 
+  530 |                 # Sample the request interval from the gamma distribution.
+  531 |                 # If burstiness is 1, it follows exponential distribution.
+  532 |                 delay_ts.append(np.random.gamma(shape=burstiness, scale=theta))
+  533 | 
+  534 |         # Calculate the cumulative delay time from the first sent out requests.
+  535 |         for i in range(1, len(delay_ts)):
+  536 |             delay_ts[i] += delay_ts[i - 1]
+  537 |         if ramp_up_strategy is None and delay_ts[-1] != 0:
+  538 |             # When ramp_up_strategy is not set, we assume the request rate is fixed
+  539 |             # and all requests should be sent in target_total_delay_s, the following
+  540 |             # logic would re-scale delay time to ensure the final delay_ts
+  541 |             # align with target_total_delay_s.
+  542 |             #
+  543 |             # NOTE: If we simply accumulate the random delta values
+  544 |             # from the gamma distribution, their sum would have 1-2% gap
+  545 |             # from target_total_delay_s. The purpose of the following logic is to
+  546 |             # close the gap for stabilizing the throughput data
+  547 |             # from different random seeds.
+  548 |             target_total_delay_s = total_requests / request_rate
+  549 |             normalize_factor = target_total_delay_s / delay_ts[-1]
+  550 |             delay_ts = [delay * normalize_factor for delay in delay_ts]
+  551 |     else:
+  552 |         for request in input_requests:
+  553 |             # this is cumulative running ts, from which sleep is calculated later
+  554 |             if request.timestamp is not None:
+  555 |                 delay_ts.append(request.timestamp)
+  556 |             else:
+  557 |                 delay_ts.append(0.0)
+  558 |             # TODO: there is no notion of RPS here, may be we can calculate
+  559 |             # from the trace.
+  560 |             request_rates.append(0.0)
+  561 | 
+  562 |     start_ts = time.time()
+  563 |     for request_index, request in enumerate(input_requests):
+  564 |         if delay_ts[request_index] > 0:
+  565 |             current_ts = time.time()
+  566 |             sleep_interval_s = start_ts + delay_ts[request_index] - current_ts
+  567 |             if sleep_interval_s > 0:
+  568 |                 await asyncio.sleep(sleep_interval_s)
+  569 |         yield request, request_rates[request_index]
+  570 | 
+  571 | 
+
+# --- Lines 626-725 ---
+  626 | def calculate_metrics(
+  627 |     input_requests: list[SampleRequest],
+  628 |     outputs: list[RequestFuncOutput],
+  629 |     dur_s: float,
+  630 |     tokenizer: TokenizerLike | None,
+  631 |     selected_percentiles: list[float],
+  632 |     goodput_config_dict: dict[str, float],
+  633 | ) -> tuple[BenchmarkMetrics, list[int]]:
+  634 |     """Calculate the metrics for the benchmark.
+  635 | 
+  636 |     Args:
+  637 |         input_requests: The input requests.
+  638 |         outputs: The outputs of the requests.
+  639 |         dur_s: The duration of the benchmark.
+  640 |         tokenizer: The tokenizer to use.
+  641 |         selected_percentiles: The percentiles to select.
+  642 |         goodput_config_dict: The goodput configuration.
+  643 | 
+  644 |     Returns:
+  645 |         A tuple of the benchmark metrics and the actual output lengths.
+  646 | 
+  647 |     """
+  648 |     actual_output_lens: list[int] = []
+  649 |     total_input = 0
+  650 |     completed = 0
+  651 |     good_completed = 0
+  652 |     itls: list[float] = []
+  653 |     tpots: list[float] = []
+  654 |     all_tpots: list[float] = []
+  655 |     ttfts: list[float] = []
+  656 |     e2els: list[float] = []
+  657 |     input_audio_duration = 0.0
+  658 |     for i in range(len(outputs)):
+  659 |         if outputs[i].success:
+  660 |             output_len = outputs[i].output_tokens
+  661 | 
+  662 |             if not output_len:
+  663 |                 if tokenizer is None:
+  664 |                     output_len = 1
+  665 |                 else:
+  666 |                     # We use the tokenizer to count the number of output tokens
+  667 |                     # for some serving backends instead of looking at
+  668 |                     # len(outputs[i].itl) since multiple output tokens may be
+  669 |                     # bundled together
+  670 |                     # Note : this may inflate the output token count slightly
+  671 |                     output_len = len(
+  672 |                         tokenizer(
+  673 |                             outputs[i].generated_text, add_special_tokens=False
+  674 |                         ).input_ids
+  675 |                     )
+  676 |             actual_output_lens.append(output_len)
+  677 |             total_input += outputs[i].prompt_len
+  678 |             tpot = 0.0
+  679 |             if output_len > 1:
+  680 |                 latency_minus_ttft = outputs[i].latency - outputs[i].ttft
+  681 |                 tpot = latency_minus_ttft / (output_len - 1)
+  682 |                 tpots.append(tpot)
+  683 |             # Note: if output_len <= 1, we regard tpot as 0 for goodput
+  684 |             all_tpots.append(tpot)
+  685 |             itls += outputs[i].itl
+  686 |             ttfts.append(outputs[i].ttft)
+  687 |             e2els.append(outputs[i].latency)
+  688 |             input_audio_duration += outputs[i].input_audio_duration
+  689 |             completed += 1
+  690 |         else:
+  691 |             actual_output_lens.append(0)
+  692 | 
+  693 |     if goodput_config_dict:
+  694 |         valid_metrics = []
+  695 |         slo_values = []
+  696 | 
+  697 |         if "ttft" in goodput_config_dict:
+  698 |             valid_metrics.append(ttfts)
+  699 |             slo_values.append(
+  700 |                 goodput_config_dict["ttft"] / MILLISECONDS_TO_SECONDS_CONVERSION
+  701 |             )
+  702 |         if "tpot" in goodput_config_dict:
+  703 |             valid_metrics.append(all_tpots)
+  704 |             slo_values.append(
+  705 |                 goodput_config_dict["tpot"] / MILLISECONDS_TO_SECONDS_CONVERSION
+  706 |             )
+  707 |         if "e2el" in goodput_config_dict:
+  708 |             valid_metrics.append(e2els)
+  709 |             slo_values.append(
+  710 |                 goodput_config_dict["e2el"] / MILLISECONDS_TO_SECONDS_CONVERSION
+  711 |             )
+  712 | 
+  713 |         for req_metric in zip(*valid_metrics):
+  714 |             is_good_req = all([s >= r for s, r in zip(slo_values, req_metric)])
+  715 |             if is_good_req:
+  716 |                 good_completed += 1
+  717 | 
+  718 |     if completed == 0:
+  719 |         warnings.warn(
+  720 |             "All requests failed. This is likely due to a misconfiguration "
+  721 |             "on the benchmark arguments.",
+  722 |             stacklevel=2,
+  723 |         )
+  724 | 
+  725 |     # Calculate max output tokens per second metric
+
+# --- Lines 797-837 ---
+  797 |     metrics = BenchmarkMetrics(
+  798 |         completed=completed,
+  799 |         failed=len(failed_outputs),
+  800 |         total_input=total_input,
+  801 |         total_output=sum(actual_output_lens),
+  802 |         request_throughput=completed / dur_s,
+  803 |         request_goodput=good_completed / dur_s,
+  804 |         output_throughput=sum(actual_output_lens) / dur_s,
+  805 |         total_token_throughput=(total_input + sum(actual_output_lens)) / dur_s,
+  806 |         mean_ttft_ms=np.mean(ttfts or 0)
+  807 |         * 1000,  # ttfts is empty if streaming is not supported by the endpoint
+  808 |         std_ttft_ms=np.std(ttfts or 0) * 1000,
+  809 |         median_ttft_ms=np.median(ttfts or 0) * 1000,
+  810 |         percentiles_ttft_ms=[
+  811 |             (p, np.percentile(ttfts or 0, p) * 1000) for p in selected_percentiles
+  812 |         ],
+  813 |         mean_tpot_ms=np.mean(tpots or 0) * 1000,
+  814 |         std_tpot_ms=np.std(tpots or 0) * 1000,
+  815 |         median_tpot_ms=np.median(tpots or 0) * 1000,
+  816 |         percentiles_tpot_ms=[
+  817 |             (p, np.percentile(tpots or 0, p) * 1000) for p in selected_percentiles
+  818 |         ],
+  819 |         mean_itl_ms=np.mean(itls or 0) * 1000,
+  820 |         std_itl_ms=np.std(itls or 0) * 1000,
+  821 |         median_itl_ms=np.median(itls or 0) * 1000,
+  822 |         percentiles_itl_ms=[
+  823 |             (p, np.percentile(itls or 0, p) * 1000) for p in selected_percentiles
+  824 |         ],
+  825 |         mean_e2el_ms=np.mean(e2els or 0) * 1000,
+  826 |         std_e2el_ms=np.std(e2els or 0) * 1000,
+  827 |         median_e2el_ms=np.median(e2els or 0) * 1000,
+  828 |         percentiles_e2el_ms=[
+  829 |             (p, np.percentile(e2els or 0, p) * 1000) for p in selected_percentiles
+  830 |         ],
+  831 |         max_output_tokens_per_s=max_output_tokens_per_s,
+  832 |         max_concurrent_requests=max_concurrent_requests,
+  833 |         rtfx=input_audio_duration / dur_s,
+  834 |     )
+  835 | 
+  836 |     return metrics, actual_output_lens
+  837 | 

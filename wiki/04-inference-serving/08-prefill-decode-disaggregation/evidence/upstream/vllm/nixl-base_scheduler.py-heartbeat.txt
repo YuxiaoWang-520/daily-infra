@@ -1,0 +1,108 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py L53-L95 ===
+   53: class NixlBaseConnectorScheduler:
+   54:     """Base implementation of Scheduler side methods shared by pull and push."""
+   55: 
+   56:     # Emitted in kv_transfer_params so an external router can distinguish a
+   57:     # pull (READ) producer from a push (WRITE) one. Overridden by the push
+   58:     # scheduler.
+   59:     _TRANSFER_MODE: str = "pull"
+   60: 
+   61:     def __init__(
+   62:         self,
+   63:         vllm_config: "VllmConfig",
+   64:         engine_id: str,
+   65:         kv_cache_config: "KVCacheConfig",
+   66:     ):
+   67:         self.vllm_config = vllm_config
+   68:         parallel_config = vllm_config.parallel_config
+   69:         # TP1 PCP+DCP exposes its DCP shards as transfer ranks.
+   70:         self.transfer_tp_size = max(
+   71:             parallel_config.tensor_parallel_size,
+   72:             parallel_config.decode_context_parallel_size,
+   73:         )
+   74:         self.block_size = vllm_config.cache_config.block_size
+   75:         self.engine_id: EngineId = engine_id
+   76:         self.kv_cache_config = kv_cache_config
+   77:         self.side_channel_host = envs.VLLM_NIXL_SIDE_CHANNEL_HOST
+   78:         self.side_channel_port = (
+   79:             envs.VLLM_NIXL_SIDE_CHANNEL_PORT
+   80:             + vllm_config.parallel_config.data_parallel_index
+   81:         )
+   82:         assert vllm_config.kv_transfer_config is not None
+   83:         self._kv_lease_duration: int = (
+   84:             vllm_config.kv_transfer_config.get_from_extra_config(
+   85:                 "kv_lease_duration", 30
+   86:             )
+   87:         )
+   88:         # NOTE (NickLucche): For now we use a hardcoded value for a simpler interface.
+   89:         self._heartbeat_interval = self._kv_lease_duration // 6
+   90:         if current_platform.device_type == "cpu":
+   91:             self.use_host_buffer = False
+   92:         else:
+   93:             self.use_host_buffer = (
+   94:                 vllm_config.kv_transfer_config.kv_buffer_device == "cpu"
+   95:             )
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py L207-L265 ===
+  207:     def on_new_request(self, request: "Request") -> None:
+  208:         """Track a request that may need heartbeats."""
+  209:         params = request.kv_transfer_params
+  210:         if params is not None and params.get("do_remote_decode"):
+  211:             self._truncate_request_for_prefill(request)
+  212: 
+  213:         # NOTE (NickLucche) This excludes request meant for P, ie heartbeats are
+  214:         # effectively disabled for Bidirectional KV transfer.
+  215:         if params is None or not params.get("do_remote_prefill"):
+  216:             return
+  217:         # Only track if all required remote fields are present.
+  218:         remote_engine_id = params.get("remote_engine_id")
+  219:         remote_request_id = params.get("remote_request_id")
+  220:         host = params.get("remote_host")
+  221:         port = params.get("remote_port")
+  222:         tp_size = params.get("tp_size")
+  223:         dcp_size = params.get("dcp_size", 1)
+  224:         pp_size = params.get("pp_size", 1)
+  225:         if (
+  226:             remote_engine_id is None
+  227:             or remote_request_id is None
+  228:             or host is None
+  229:             or port is None
+  230:             or tp_size is None
+  231:         ):
+  232:             return
+  233:         if remote_engine_id not in self._heartbeat_by_engine:
+  234:             self._heartbeat_by_engine[remote_engine_id] = HeartbeatInfo(
+  235:                 req_ids=set(),
+  236:                 host=host,
+  237:                 port=port,
+  238:                 tp_size=tp_size,
+  239:                 dcp_size=dcp_size,
+  240:                 pp_size=pp_size,
+  241:             )
+  242:         info = self._heartbeat_by_engine[remote_engine_id]
+  243:         info.req_ids.add(remote_request_id)
+  244:         expiry = params.get("remote_blocks_expiry_time")
+  245:         extension = params.get("remote_lease_extension")
+  246:         if expiry is not None and extension:
+  247:             info.leases[remote_request_id] = (expiry, extension)
+  248:         self._heartbeat_req_engine[request.request_id] = (
+  249:             remote_engine_id,
+  250:             remote_request_id,
+  251:         )
+  252:         self._new_heartbeat_reqs.add((remote_engine_id, remote_request_id))
+  253: 
+  254:     def _stop_heartbeat(self, req_id: ReqId) -> None:
+  255:         """Remove *req_id* from heartbeat tracking (if tracked)."""
+  256:         if key := self._heartbeat_req_engine.pop(req_id, None):
+  257:             self._new_heartbeat_reqs.discard(key)
+  258:             engine_id, remote_id = key
+  259:             if info := self._heartbeat_by_engine.get(engine_id):
+  260:                 info.req_ids.discard(remote_id)
+  261:                 info.leases.pop(remote_id, None)
+  262:                 if not info.req_ids:
+  263:                     # Clean up empty engines so we don't leak a key when remote dies.
+  264:                     del self._heartbeat_by_engine[engine_id]
+  265: 

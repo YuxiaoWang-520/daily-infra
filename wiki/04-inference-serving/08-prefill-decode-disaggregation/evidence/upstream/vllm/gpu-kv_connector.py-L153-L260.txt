@@ -1,0 +1,112 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/kv_connector.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/v1/worker/gpu/kv_connector.py L153-L260 ===
+  153:     def pre_forward(
+  154:         self,
+  155:         scheduler_output: "SchedulerOutput",
+  156:         input_batch: "InputBatch | None" = None,
+  157:         attn_metadata: dict[str, Any] | None = None,
+  158:     ) -> None:
+  159:         if self._disabled:
+  160:             return
+  161: 
+  162:         self._has_pending_transfers = scheduler_output.has_pending_kv_transfers
+  163:         self._model_thread = threading.get_ident()
+  164:         self._last_step_time = time.monotonic()
+  165:         kv_connector_metadata = scheduler_output.kv_connector_metadata
+  166:         assert kv_connector_metadata is not None
+  167:         self.kv_connector.handle_preemptions(kv_connector_metadata)
+  168:         self.kv_connector.bind_connector_metadata(kv_connector_metadata)
+  169:         self._pending_load_kwargs = self._build_load_kwargs(
+  170:             scheduler_output, input_batch, attn_metadata
+  171:         )
+  172: 
+  173:         self._has_sync_loads = scheduler_output.has_sync_kv_loads
+  174:         if self._has_sync_loads:
+  175:             # Leave the loads' failures to this step's post_forward().
+  176:             self._polls_paused = True
+  177:             # Sync loads need to run before this step's forward.
+  178:             self._start_load_kv()
+  179:         # Otherwise start the async load after forward to keep submission
+  180:         # off the critical path.
+  181: 
+  182:     @staticmethod
+  183:     def _build_load_kwargs(
+  184:         scheduler_output: "SchedulerOutput",
+  185:         input_batch: "InputBatch | None",
+  186:         attn_metadata: dict[str, Any] | None,
+  187:     ) -> dict[str, Any]:
+  188:         """Keyword args for the connector's start_load_kv()."""
+  189:         if input_batch is None:
+  190:             # No forward this step.
+  191:             return {}
+  192:         load_kwargs: dict[str, Any] = dict(
+  193:             scheduler_output=scheduler_output,
+  194:             request_state_indices=input_batch.idx_mapping,
+  195:             request_ids=input_batch.req_ids,
+  196:             num_tokens=input_batch.num_tokens,
+  197:         )
+  198:         if attn_metadata is not None:
+  199:             load_kwargs["attn_metadata"] = attn_metadata
+  200:         return load_kwargs
+  201: 
+  202:     def _start_load_kv(self) -> None:
+  203:         load_kwargs = self._pending_load_kwargs
+  204:         assert load_kwargs is not None
+  205:         self._pending_load_kwargs = None
+  206:         # TODO: sort out KV Connectors' use of forward_context
+  207:         if is_forward_context_available():
+  208:             self.kv_connector.start_load_kv(get_forward_context(), **load_kwargs)
+  209:         else:
+  210:             with set_forward_context(None, self.vllm_config):
+  211:                 self.kv_connector.start_load_kv(get_forward_context(), **load_kwargs)
+  212: 
+  213:     def finish_forward(self) -> None:
+  214:         if not self._disabled:
+  215:             self.kv_connector.finish_forward()
+  216: 
+  217:     def reset_capture_state(self) -> None:
+  218:         self.kv_connector.reset_capture_state()
+  219: 
+  220:     def post_forward(
+  221:         self, finished_req_ids: set[str], defer_finalize: bool = False
+  222:     ) -> KVConnectorOutput | None:
+  223:         if self._disabled:
+  224:             return None
+  225: 
+  226:         if self._pending_load_kwargs is not None:
+  227:             self._start_load_kv()
+  228: 
+  229:         self._polls_paused = False
+  230:         if self._poll_error is not None:
+  231:             error, self._poll_error = self._poll_error, None
+  232:             raise error
+  233:         if not defer_finalize:
+  234:             self.kv_connector.wait_for_save()
+  235:         output = self._get_transfer_results(finished_req_ids)
+  236:         output.kv_connector_worker_meta = (
+  237:             self.kv_connector.build_connector_worker_meta()
+  238:         )
+  239:         if self._polls:
+  240:             self._hold_transfer_results(output)
+  241:             output = KVConnectorOutput()
+  242:         output.kv_connector_stats = self.kv_connector.get_kv_connector_stats()
+  243:         output.kv_cache_events = self.kv_connector.get_kv_connector_kv_cache_events()
+  244:         if self._mrope_position_deltas:
+  245:             output.mrope_position_deltas = self._mrope_position_deltas
+  246:             self._mrope_position_deltas = {}
+  247:         if not defer_finalize:
+  248:             self.kv_connector.clear_connector_metadata()
+  249:         return output
+  250: 
+  251:     def record_mrope_position_delta(self, req_id: str, delta: int) -> None:
+  252:         if self._reports_mrope_position_deltas and not self._disabled:
+  253:             self._mrope_position_deltas[req_id] = delta
+  254: 
+  255:     def finalize_step(self) -> None:
+  256:         if self._disabled:
+  257:             return
+  258:         self.kv_connector.wait_for_save()
+  259:         self.kv_connector.clear_connector_metadata()
+  260: 

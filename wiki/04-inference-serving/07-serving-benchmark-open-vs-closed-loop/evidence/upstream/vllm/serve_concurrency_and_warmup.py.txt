@@ -1,0 +1,520 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/benchmarks/serve.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b (origin/main, fetched 2026-12-02T15:23:12+08:00)
+# License: Apache-2.0 (see LICENSE in this directory)
+
+# --- Lines 932-1014 ---
+  932 |     if ready_check_timeout_sec > 0:
+  933 | 
+  934 |         async def ready_check_request_func(
+  935 |             request_func_input: RequestFuncInput,
+  936 |             session: aiohttp.ClientSession,
+  937 |             pbar: tqdm | None = None,
+  938 |         ) -> RequestFuncOutput:
+  939 |             # Salted like the warmups so the check does not prime the prefix cache
+  940 |             # for request 0; unsalted only if the server rejects cache_salt.
+  941 |             output = await request_func(
+  942 |                 request_func_input=_with_unique_cache_salt(request_func_input),
+  943 |                 session=session,
+  944 |                 pbar=pbar,
+  945 |             )
+  946 |             if not _rejects_cache_salt(output):
+  947 |                 return output
+  948 |             output = await request_func(
+  949 |                 request_func_input=request_func_input, session=session, pbar=pbar
+  950 |             )
+  951 |             if output.success:
+  952 |                 print(
+  953 |                     "WARNING: the ready check succeeded only without cache_salt; "
+  954 |                     "the first measured request may hit the prefix cache."
+  955 |                 )
+  956 |             return output
+  957 | 
+  958 |         test_output = await wait_for_endpoint(
+  959 |             ready_check_request_func,
+  960 |             test_input,
+  961 |             session,
+  962 |             timeout_seconds=ready_check_timeout_sec,
+  963 |         )
+  964 |         if not test_output.success:
+  965 |             raise ValueError(
+  966 |                 "Initial test run failed - Please make sure benchmark "
+  967 |                 "arguments are correctly specified. "
+  968 |                 f"Error: {test_output.error}"
+  969 |             )
+  970 |         else:
+  971 |             print("Initial test run completed.")
+  972 |     else:
+  973 |         print("Skipping endpoint ready check.")
+  974 | 
+  975 |     if num_warmups > 0:
+  976 |         print(f"Warming up with {num_warmups} requests...")
+  977 |         warmup_pbar = None if disable_tqdm else tqdm(total=num_warmups)
+  978 |         warmup_semaphore = (
+  979 |             asyncio.Semaphore(max_concurrency)
+  980 |             if max_concurrency
+  981 |             else contextlib.nullcontext()
+  982 |         )
+  983 | 
+  984 |         async def warmup_limited_request_func(salted: bool) -> RequestFuncOutput:
+  985 |             # A unique cache_salt per warmup prevents prefix cache hits among
+  986 |             # warmups and the run.
+  987 |             warmup_input = _with_unique_cache_salt(test_input) if salted else test_input
+  988 |             async with warmup_semaphore:
+  989 |                 return await request_func(
+  990 |                     request_func_input=warmup_input, session=session, pbar=warmup_pbar
+  991 |                 )
+  992 | 
+  993 |         warmup_outputs = await asyncio.gather(
+  994 |             *(warmup_limited_request_func(salted=True) for _ in range(num_warmups))
+  995 |         )
+  996 |         rejected = [output for output in warmup_outputs if _rejects_cache_salt(output)]
+  997 |         if rejected and not any(output.success for output in warmup_outputs):
+  998 |             print(
+  999 |                 f"WARNING: no warmup request succeeded and the server rejected "
+ 1000 |                 f"{len(rejected)} of them (HTTP {rejected[0].status_code}); "
+ 1001 |                 "retrying without cache_salt."
+ 1002 |             )
+ 1003 |             if warmup_pbar is not None:
+ 1004 |                 warmup_pbar.reset()
+ 1005 |             await asyncio.gather(
+ 1006 |                 *(warmup_limited_request_func(salted=False) for _ in range(num_warmups))
+ 1007 |             )
+ 1008 | 
+ 1009 |         if warmup_pbar is not None:
+ 1010 |             warmup_pbar.close()
+ 1011 |         print("Warmup run completed.")
+ 1012 | 
+ 1013 |     print("Starting main benchmark run...")
+ 1014 | 
+
+# --- Lines 1061-1192 ---
+ 1061 |     pbar = None if disable_tqdm else tqdm(total=len(input_requests))
+ 1062 | 
+ 1063 |     semaphore = (
+ 1064 |         asyncio.Semaphore(max_concurrency)
+ 1065 |         if max_concurrency
+ 1066 |         else contextlib.nullcontext()
+ 1067 |     )
+ 1068 | 
+ 1069 |     async def limited_request_func(
+ 1070 |         request_func_input, session, pbar, request_arrival_time
+ 1071 |     ):
+ 1072 |         async with semaphore:
+ 1073 |             output = await request_func(
+ 1074 |                 request_func_input=request_func_input, session=session, pbar=pbar
+ 1075 |             )
+ 1076 |         # Preserve start_time as the time the request was sent. It is used by
+ 1077 |         # throughput calculations; record client-side semaphore delay separately.
+ 1078 |         output.client_queue_time = output.start_time - request_arrival_time
+ 1079 |         return output
+ 1080 | 
+ 1081 |     probe_outputs: list[RequestFuncOutput] = []
+ 1082 |     probe_stop = asyncio.Event()
+ 1083 | 
+ 1084 |     async def probe_loop():
+ 1085 |         probe_input = replace(
+ 1086 |             test_input,
+ 1087 |             prompt="Hi",
+ 1088 |             prompt_len=1,
+ 1089 |             output_len=1,
+ 1090 |             multi_modal_content=None,
+ 1091 |             chat_messages=None,
+ 1092 |         )
+ 1093 |         interval = 1 / probe_request_rate
+ 1094 |         # The main session's pool is capped at max_concurrency, so probes use
+ 1095 |         # their own connection.
+ 1096 |         async with make_session(1) as probe_session:
+ 1097 |             while not probe_stop.is_set():
+ 1098 |                 probe_outputs.append(
+ 1099 |                     await request_func(
+ 1100 |                         request_func_input=probe_input, session=probe_session
+ 1101 |                     )
+ 1102 |                 )
+ 1103 |                 await asyncio.sleep(interval)
+ 1104 | 
+ 1105 |     probe_task: asyncio.Task | None = None
+ 1106 |     if probe_request_rate > 0:
+ 1107 |         print(f"Probe request rate: {probe_request_rate} req/s")
+ 1108 |         probe_task = asyncio.create_task(probe_loop())
+ 1109 | 
+ 1110 |     benchmark_start_time = time.perf_counter()
+ 1111 |     tasks: list[asyncio.Task] = []
+ 1112 | 
+ 1113 |     rps_change_events = []
+ 1114 |     last_int_rps = -1
+ 1115 |     if ramp_up_strategy is not None and ramp_up_start_rps is not None:
+ 1116 |         last_int_rps = ramp_up_start_rps
+ 1117 |         rps_change_events.append(
+ 1118 |             {
+ 1119 |                 "rps": last_int_rps,
+ 1120 |                 "timestamp": datetime.now().isoformat(),
+ 1121 |             }
+ 1122 |         )
+ 1123 | 
+ 1124 |     async for request, current_request_rate in get_request(
+ 1125 |         input_requests,
+ 1126 |         request_rate,
+ 1127 |         burstiness,
+ 1128 |         ramp_up_strategy,
+ 1129 |         ramp_up_start_rps,
+ 1130 |         ramp_up_end_rps,
+ 1131 |         self_timed,
+ 1132 |     ):
+ 1133 |         if ramp_up_strategy is not None:
+ 1134 |             current_int_rps = int(current_request_rate)
+ 1135 |             if current_int_rps > last_int_rps:
+ 1136 |                 timestamp = datetime.now().isoformat()
+ 1137 |                 for rps_val in range(last_int_rps + 1, current_int_rps + 1):
+ 1138 |                     rps_change_events.append({"rps": rps_val, "timestamp": timestamp})
+ 1139 |                 last_int_rps = current_int_rps
+ 1140 |         prompt, prompt_len, output_len, mm_content, request_id = (
+ 1141 |             request.prompt,
+ 1142 |             request.prompt_len,
+ 1143 |             request.expected_output_len,
+ 1144 |             request.multi_modal_data,
+ 1145 |             request.request_id,
+ 1146 |         )
+ 1147 |         per_request_extra_body = _merge_overrides(extra_body, request.request_overrides)
+ 1148 |         req_model_id, req_model_name = model_id, model_name
+ 1149 |         if lora_modules_iter:
+ 1150 |             req_lora_module = next(lora_modules_iter)
+ 1151 |             req_model_id, req_model_name = req_lora_module, req_lora_module
+ 1152 | 
+ 1153 |         mm_content_typed: dict[str, Any] | list[dict[str, Any]] | None = None
+ 1154 |         if isinstance(mm_content, (dict, list)):
+ 1155 |             mm_content_typed = mm_content
+ 1156 | 
+ 1157 |         request_func_input = RequestFuncInput(
+ 1158 |             model=req_model_id,
+ 1159 |             model_name=req_model_name,
+ 1160 |             prompt=prompt,
+ 1161 |             api_url=api_url,
+ 1162 |             prompt_len=prompt_len,
+ 1163 |             output_len=output_len or 0,
+ 1164 |             logprobs=logprobs,
+ 1165 |             multi_modal_content=mm_content_typed,
+ 1166 |             ignore_eos=ignore_eos,
+ 1167 |             extra_headers=extra_headers,
+ 1168 |             extra_body=per_request_extra_body,
+ 1169 |             request_id=request_id,
+ 1170 |             chat_messages=request.chat_messages,
+ 1171 |         )
+ 1172 |         request_arrival_time = time.perf_counter()
+ 1173 |         tasks.append(
+ 1174 |             asyncio.create_task(
+ 1175 |                 limited_request_func(
+ 1176 |                     request_func_input, session, pbar, request_arrival_time
+ 1177 |                 )
+ 1178 |             )
+ 1179 |         )
+ 1180 |     outputs: list[RequestFuncOutput] = await asyncio.gather(*tasks)
+ 1181 | 
+ 1182 |     if pbar is not None:
+ 1183 |         pbar.close()
+ 1184 | 
+ 1185 |     benchmark_duration = time.perf_counter() - benchmark_start_time
+ 1186 | 
+ 1187 |     # Stop probes after measuring the duration, so the final probe interval
+ 1188 |     # is not counted toward the main workload's throughput.
+ 1189 |     if probe_task is not None:
+ 1190 |         probe_stop.set()
+ 1191 |         await probe_task
+ 1192 | 
+
+# --- Lines 1425-1523 ---
+ 1425 | 
+ 1426 |     queue_times: list[float] | None = None
+ 1427 |     e2els_including_queue: list[float] | None = None
+ 1428 |     if max_concurrency is not None:
+ 1429 |         queue_times = [output.client_queue_time for output in outputs if output.success]
+ 1430 |         if not math.isinf(request_rate):
+ 1431 |             e2els_including_queue = [
+ 1432 |                 output.latency + output.client_queue_time
+ 1433 |                 for output in outputs
+ 1434 |                 if output.success
+ 1435 |             ]
+ 1436 | 
+ 1437 |     if probe_stats is not None:
+ 1438 |         result.update(probe_stats)
+ 1439 | 
+ 1440 |     if rps_change_events:
+ 1441 |         result["rps_change_events"] = rps_change_events
+ 1442 | 
+ 1443 |     if spec_decode_stats is not None:
+ 1444 |         result["spec_decode_acceptance_rate"] = spec_decode_stats["acceptance_rate"]
+ 1445 |         result["spec_decode_acceptance_length"] = spec_decode_stats["acceptance_length"]
+ 1446 |         result["spec_decode_num_drafts"] = int(spec_decode_stats["num_drafts"])
+ 1447 |         result["spec_decode_draft_tokens"] = int(spec_decode_stats["draft_tokens"])
+ 1448 |         result["spec_decode_accepted_tokens"] = int(
+ 1449 |             spec_decode_stats["accepted_tokens"]
+ 1450 |         )
+ 1451 |         result["spec_decode_verified_tokens"] = int(
+ 1452 |             spec_decode_stats["verified_tokens"]
+ 1453 |         )
+ 1454 |         result["spec_decode_per_position_acceptance_rates"] = spec_decode_stats.get(
+ 1455 |             "per_position_acceptance_rates", []
+ 1456 |         )
+ 1457 | 
+ 1458 |     if diffusion_stats is not None:
+ 1459 |         result["diffusion_committed_throughput"] = diffusion_stats[
+ 1460 |             "committed_throughput"
+ 1461 |         ]
+ 1462 |         result["diffusion_steps_per_canvas"] = diffusion_stats["steps_per_canvas"]
+ 1463 |         result["diffusion_committed_per_step"] = diffusion_stats["committed_per_step"]
+ 1464 |         result["diffusion_committed_tokens"] = int(diffusion_stats["committed_tokens"])
+ 1465 |         result["diffusion_denoising_steps"] = int(diffusion_stats["denoising_steps"])
+ 1466 |         result["diffusion_canvas_positions"] = int(diffusion_stats["canvas_positions"])
+ 1467 | 
+ 1468 |     def process_one_metric(
+ 1469 |         # E.g., "ttft"
+ 1470 |         metric_attribute_name: str,
+ 1471 |         # E.g., "TTFT"
+ 1472 |         metric_name: str,
+ 1473 |         # E.g., "Time to First Token"
+ 1474 |         metric_header: str,
+ 1475 |         values: list[float] | None = None,
+ 1476 |     ):
+ 1477 |         # This function prints and adds statistics of the specified
+ 1478 |         # metric.
+ 1479 |         if metric_attribute_name not in selected_percentile_metrics:
+ 1480 |             return
+ 1481 |         if values is None:
+ 1482 |             mean = getattr(metrics, f"mean_{metric_attribute_name}_ms")
+ 1483 |             median = getattr(metrics, f"median_{metric_attribute_name}_ms")
+ 1484 |             std = getattr(metrics, f"std_{metric_attribute_name}_ms")
+ 1485 |             percentiles = getattr(metrics, f"percentiles_{metric_attribute_name}_ms")
+ 1486 |         else:
+ 1487 |             mean = np.mean(values or 0) * 1000
+ 1488 |             median = np.median(values or 0) * 1000
+ 1489 |             std = np.std(values or 0) * 1000
+ 1490 |             percentiles = [
+ 1491 |                 (p, np.percentile(values or 0, p) * 1000) for p in selected_percentiles
+ 1492 |             ]
+ 1493 |         print("{s:{c}^{n}}".format(s=metric_header, n=50, c="-"))
+ 1494 |         print("{:<40} {:<10.2f}".format(f"Mean {metric_name} (ms):", mean))
+ 1495 |         print("{:<40} {:<10.2f}".format(f"Median {metric_name} (ms):", median))
+ 1496 |         result[f"mean_{metric_attribute_name}_ms"] = mean
+ 1497 |         result[f"median_{metric_attribute_name}_ms"] = median
+ 1498 |         result[f"std_{metric_attribute_name}_ms"] = std
+ 1499 |         for p, value in percentiles:
+ 1500 |             p_word = str(int(p)) if int(p) == p else str(p)
+ 1501 |             print("{:<40} {:<10.2f}".format(f"P{p_word} {metric_name} (ms):", value))
+ 1502 |             result[f"p{p_word}_{metric_attribute_name}_ms"] = value
+ 1503 | 
+ 1504 |     if task_type == TaskType.GENERATION and tokenizer:
+ 1505 |         process_one_metric("ttft", "TTFT", "Time to First Token")
+ 1506 |         process_one_metric("tpot", "TPOT", "Time per Output Token (excl. 1st token)")
+ 1507 |         process_one_metric("itl", "ITL", "Inter-token Latency")
+ 1508 |     process_one_metric("e2el", "E2EL", "End-to-end Latency")
+ 1509 |     if queue_times is not None:
+ 1510 |         process_one_metric(
+ 1511 |             "client_queue_time",
+ 1512 |             "Client Queue Time",
+ 1513 |             "Client-side Queueing",
+ 1514 |             queue_times,
+ 1515 |         )
+ 1516 |     if e2els_including_queue is not None:
+ 1517 |         process_one_metric(
+ 1518 |             "e2el_including_client_queue",
+ 1519 |             "E2EL incl. Client Queue",
+ 1520 |             "Queue-inclusive End-to-end Latency",
+ 1521 |             e2els_including_queue,
+ 1522 |         )
+ 1523 | 
+
+# --- Lines 1589-1625 ---
+ 1589 | def check_goodput_args(args):
+ 1590 |     # Check and parse goodput arguments
+ 1591 |     goodput_config_dict = {}
+ 1592 |     VALID_NAMES = ["ttft", "tpot", "e2el"]
+ 1593 |     if args.goodput:
+ 1594 |         goodput_config_dict = parse_goodput(args.goodput)
+ 1595 |         for slo_name, slo_val in goodput_config_dict.items():
+ 1596 |             if slo_name not in VALID_NAMES:
+ 1597 |                 raise ValueError(
+ 1598 |                     f"Invalid metric name found, {slo_name}: {slo_val}. "
+ 1599 |                     "The service level objective name should be one of "
+ 1600 |                     f"{str(VALID_NAMES)}. "
+ 1601 |                 )
+ 1602 |             if slo_val < 0:
+ 1603 |                 raise ValueError(
+ 1604 |                     f"Invalid value found, {slo_name}: {slo_val}. "
+ 1605 |                     "The service level objective value should be "
+ 1606 |                     "non-negative."
+ 1607 |                 )
+ 1608 |     return goodput_config_dict
+ 1609 | 
+ 1610 | 
+ 1611 | def parse_goodput(slo_pairs):
+ 1612 |     goodput_config_dict = {}
+ 1613 |     try:
+ 1614 |         for slo_pair in slo_pairs:
+ 1615 |             slo_name, slo_val = slo_pair.split(":")
+ 1616 |             goodput_config_dict[slo_name] = float(slo_val)
+ 1617 |     except ValueError as err:
+ 1618 |         raise argparse.ArgumentTypeError(
+ 1619 |             "Invalid format found for service level objectives. "
+ 1620 |             'Specify service level objectives for goodput as "KEY:VALUE" '
+ 1621 |             "pairs, where the key is a metric name, and the value is a "
+ 1622 |             "number in milliseconds."
+ 1623 |         ) from err
+ 1624 |     return goodput_config_dict
+ 1625 | 
+
+# --- Lines 1753-1865 ---
+ 1753 |     parser.add_argument(
+ 1754 |         "--max-concurrency",
+ 1755 |         type=int,
+ 1756 |         default=None,
+ 1757 |         help="Maximum number of concurrent requests. This can be used "
+ 1758 |         "to help simulate an environment where a higher level component "
+ 1759 |         "is enforcing a maximum number of concurrent requests. While the "
+ 1760 |         "--request-rate argument controls the rate at which requests are "
+ 1761 |         "initiated, this argument will control how many are actually allowed "
+ 1762 |         "to execute at a time. This means that when used in combination, the "
+ 1763 |         "actual request rate may be lower than specified with --request-rate, "
+ 1764 |         "if the server is not processing requests fast enough to keep up.",
+ 1765 |     )
+ 1766 | 
+ 1767 |     parser.add_argument(
+ 1768 |         "--model",
+ 1769 |         type=str,
+ 1770 |         required=False,
+ 1771 |         default=None,
+ 1772 |         help="Name of the model. If not specified, will fetch the first model "
+ 1773 |         "from the server's /v1/models endpoint.",
+ 1774 |     )
+ 1775 |     parser.add_argument(
+ 1776 |         "--input-len",
+ 1777 |         type=int,
+ 1778 |         default=None,
+ 1779 |         help="General input length for datasets. Maps to --random-input-len. "
+ 1780 |         "If not specified, uses dataset defaults.",
+ 1781 |     )
+ 1782 |     parser.add_argument(
+ 1783 |         "--output-len",
+ 1784 |         type=int,
+ 1785 |         default=None,
+ 1786 |         help="General output length for datasets. Maps to dataset-specific "
+ 1787 |         "output length arguments (e.g., --random-output-len, --hf-output-len). "
+ 1788 |         "If not specified, uses dataset defaults.",
+ 1789 |     )
+ 1790 |     parser.add_argument(
+ 1791 |         "--tokenizer",
+ 1792 |         type=str,
+ 1793 |         help="Name or path of the tokenizer, if not using the default tokenizer.",  # noqa: E501
+ 1794 |     )
+ 1795 |     parser.add_argument(
+ 1796 |         "--tokenizer-mode",
+ 1797 |         type=str,
+ 1798 |         default="auto",
+ 1799 |         help="""Tokenizer mode:\n
+ 1800 |         - "auto" will use the tokenizer from `mistral_common` for Mistral models
+ 1801 |         if available, otherwise it will use the "hf" tokenizer.\n
+ 1802 |         - "hf" will use the fast tokenizer if available.\n
+ 1803 |         - "mistral" will always use the tokenizer from `mistral_common`.\n
+ 1804 |         - "deepseek_v32" will always use the tokenizer from `deepseek_v32`.\n
+ 1805 |         - Other custom values can be supported via plugins.""",
+ 1806 |     )
+ 1807 |     parser.add_argument("--use-beam-search", action="store_true")
+ 1808 |     parser.add_argument(
+ 1809 |         "--logprobs",
+ 1810 |         type=int,
+ 1811 |         default=None,
+ 1812 |         help=(
+ 1813 |             "Number of logprobs-per-token to compute & return as part of "
+ 1814 |             "the request. If unspecified, then either (1) if beam search "
+ 1815 |             "is disabled, no logprobs are computed & a single dummy "
+ 1816 |             "logprob is returned for each token; or (2) if beam search "
+ 1817 |             "is enabled 1 logprob per token is computed"
+ 1818 |         ),
+ 1819 |     )
+ 1820 |     parser.add_argument(
+ 1821 |         "--request-rate",
+ 1822 |         type=float,
+ 1823 |         default=float("inf"),
+ 1824 |         help="Number of requests per second. If this is inf, "
+ 1825 |         "then all the requests are sent at time 0. "
+ 1826 |         "Otherwise, we use Poisson process or gamma distribution "
+ 1827 |         "to synthesize the request arrival times.",
+ 1828 |     )
+ 1829 |     parser.add_argument(
+ 1830 |         "--burstiness",
+ 1831 |         type=float,
+ 1832 |         default=1.0,
+ 1833 |         help="Burstiness factor of the request generation. "
+ 1834 |         "Only take effect when request_rate is not inf. "
+ 1835 |         "Default value is 1, which follows Poisson process. "
+ 1836 |         "Otherwise, the request intervals follow a gamma distribution. "
+ 1837 |         "A lower burstiness value (0 < burstiness < 1) results in more "
+ 1838 |         "bursty requests. A higher burstiness value (burstiness > 1) "
+ 1839 |         "results in a more uniform arrival of requests.",
+ 1840 |     )
+ 1841 |     parser.add_argument(
+ 1842 |         "--probe-request-rate",
+ 1843 |         type=float,
+ 1844 |         default=0.0,
+ 1845 |         help="If positive, send single-token text-only probe requests at "
+ 1846 |         "this rate (req/s) alongside the main workload, bypassing "
+ 1847 |         "--max-concurrency, and report their latency separately. Useful "
+ 1848 |         "for measuring how the main workload stalls unrelated requests.",
+ 1849 |     )
+ 1850 |     parser.add_argument(
+ 1851 |         "--disable-tqdm",
+ 1852 |         action="store_true",
+ 1853 |         help="Specify to disable tqdm progress bar.",
+ 1854 |     )
+ 1855 |     parser.add_argument(
+ 1856 |         "--num-warmups",
+ 1857 |         type=int,
+ 1858 |         default=0,
+ 1859 |         help="Number of warmup requests. Each resends the first request with a "
+ 1860 |         "unique cache_salt, so warmups do not prime the prefix cache for the "
+ 1861 |         "run; if none succeeds and the server rejects any (HTTP 400 or 422), "
+ 1862 |         "they are retried without it.",
+ 1863 |     )
+ 1864 |     parser.add_argument(
+ 1865 |         "--profile",
+
+# --- Lines 1925-1965 ---
+ 1925 |     parser.add_argument(
+ 1926 |         "--percentile-metrics",
+ 1927 |         type=str,
+ 1928 |         default=None,
+ 1929 |         help="Comma-separated list of selected metrics to report percentiles. "
+ 1930 |         "This argument specifies the metrics to report percentiles. "
+ 1931 |         'Allowed metric names are "ttft", "tpot", "itl", "e2el", '
+ 1932 |         '"client_queue_time", "e2el_including_client_queue". '
+ 1933 |         'If not specified, defaults to "ttft,tpot,itl" for generative models '
+ 1934 |         'and "e2el" for pooling models.',
+ 1935 |     )
+ 1936 |     parser.add_argument(
+ 1937 |         "--metric-percentiles",
+ 1938 |         type=str,
+ 1939 |         default="99",
+ 1940 |         help="Comma-separated list of percentiles for selected metrics. "
+ 1941 |         'To report 25-th, 50-th, and 75-th percentiles, use "25,50,75". '
+ 1942 |         'Default value is "99".'
+ 1943 |         'Use "--percentile-metrics" to select metrics.',
+ 1944 |     )
+ 1945 |     parser.add_argument(
+ 1946 |         "--goodput",
+ 1947 |         nargs="+",
+ 1948 |         required=False,
+ 1949 |         help='Specify service level objectives for goodput as "KEY:VALUE" '
+ 1950 |         "pairs, where the key is a metric name, and the value is in "
+ 1951 |         'milliseconds. Multiple "KEY:VALUE" pairs can be provided, '
+ 1952 |         "separated by spaces. Allowed request level metric names are "
+ 1953 |         '"ttft", "tpot", "e2el". For more context on the definition of '
+ 1954 |         "goodput, refer to DistServe paper: https://arxiv.org/pdf/2401.09670 "
+ 1955 |         "and the blog: https://hao-ai-lab.github.io/blogs/distserve",
+ 1956 |     )
+ 1957 |     parser.add_argument(
+ 1958 |         "--request-id-prefix",
+ 1959 |         type=str,
+ 1960 |         required=False,
+ 1961 |         default=f"bench-{uuid.uuid4().hex[:8]}-",
+ 1962 |         help="Specify the prefix of request id.",
+ 1963 |     )
+ 1964 | 
+ 1965 |     sampling_group = parser.add_argument_group("sampling parameters")

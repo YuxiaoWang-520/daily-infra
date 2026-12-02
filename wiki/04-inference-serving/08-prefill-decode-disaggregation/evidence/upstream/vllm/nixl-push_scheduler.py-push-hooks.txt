@@ -1,0 +1,135 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_scheduler.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_scheduler.py L54-L96 ===
+   54: class NixlPushConnectorScheduler(NixlBaseConnectorScheduler):
+   55:     """Push-specific scheduler logic (WRITE-based KV transfer).
+   56: 
+   57:     All P2P communication is deferred to the worker level via NIXL
+   58:     notifications. The scheduler communicates with workers only through
+   59:     the standard `build_connector_meta` / `update_connector_output`
+   60:     hooks.
+   61:     """
+   62: 
+   63:     _TRANSFER_MODE: str = "push"
+   64: 
+   65:     def __init__(
+   66:         self,
+   67:         vllm_config: VllmConfig,
+   68:         engine_id: str,
+   69:         kv_cache_config: KVCacheConfig,
+   70:     ):
+   71:         super().__init__(vllm_config, engine_id, kv_cache_config)
+   72:         if self.is_bidirectional_kv_xfer_enabled:
+   73:             raise NotImplementedError(
+   74:                 "Bidirectional KV transfer is not supported for NIXL push connector."
+   75:             )
+   76: 
+   77:         # D-side: registration data to pass to D workers via metadata on
+   78:         # the next ``build_connector_meta`` call.
+   79:         self._push_pending_registrations: dict[ReqId, dict[str, Any]] = {}
+   80: 
+   81:         # D-side: track the wall-clock deadline for each registered request
+   82:         # to detect "registered but never fulfilled" failures (e.g. the P
+   83:         # node disappeared after registration). Keyed by D request_id.
+   84:         self._push_registration_deadlines: dict[ReqId, float] = {}
+   85: 
+   86:         # P-side: block IDs for finished requests, kept for the lease and
+   87:         # used to drive ``has_pending_push_work``.
+   88:         self._finished_request_blocks: dict[ReqId, BlockIds] = {}
+   89:         # P-side: newly finished blocks to ship to P workers on next step.
+   90:         self._newly_finished_push_blocks: dict[ReqId, BlockIds] = {}
+   91: 
+   92:         # Soft watchdog timeout (seconds) for D-side registrations that
+   93:         # never receive a push completion. Defaults to the existing
+   94:         # decoder KV blocks TTL so behaviour matches the lease.
+   95:         assert vllm_config.kv_transfer_config is not None
+   96:         self._push_registration_timeout: float = float(
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_scheduler.py L271-L356 ===
+  271: 
+  272:             block_ids = self.get_exchange_clipped_blocks(block_ids)
+  273:             remote_num_tokens = request.num_computed_tokens
+  274: 
+  275:             # Store finished blocks for worker-level matching with D
+  276:             # registrations (via NIXL notifications).
+  277:             self._finished_request_blocks[request.request_id] = block_ids
+  278:             self._newly_finished_push_blocks[request.request_id] = block_ids
+  279: 
+  280:         return delay_free_blocks, dict(
+  281:             do_remote_prefill=True,
+  282:             do_remote_decode=False,
+  283:             remote_block_ids=block_ids,
+  284:             remote_engine_id=self.engine_id,
+  285:             remote_request_id=request.request_id,
+  286:             remote_host=self.side_channel_host,
+  287:             remote_port=self.side_channel_port,
+  288:             tp_size=self.transfer_tp_size,
+  289:             dcp_size=self.vllm_config.parallel_config.decode_context_parallel_size,
+  290:             pp_size=self.vllm_config.parallel_config.pipeline_parallel_size,
+  291:             remote_num_tokens=remote_num_tokens,
+  292:             transfer_mode=self._TRANSFER_MODE,
+  293:         )
+  294: 
+  295:     def build_connector_meta(
+  296:         self,
+  297:         scheduler_output: SchedulerOutput,
+  298:     ) -> KVConnectorMetadata:
+  299:         meta = super().build_connector_meta(scheduler_output)
+  300:         assert isinstance(meta, NixlConnectorMetadata)
+  301: 
+  302:         # Watchdog: any D-side registration whose deadline has passed without
+  303:         # a corresponding push completion is treated as failed and cleaned up.
+  304:         # The corresponding request is already tracked via _reqs_need_recv;
+  305:         # the engine layer will eventually time it out via the lease, but we
+  306:         # at least drop the stale registration so we don't keep retrying.
+  307:         now = time.perf_counter()
+  308:         # Deadlines are inserted in non-decreasing order (monotonic clock +
+  309:         # constant timeout, armed once per request), and dict insertion order
+  310:         # is preserved across key deletions, so we can stop at the first
+  311:         # not-yet-expired entry instead of scanning the whole dict.
+  312:         expired = []
+  313:         for rid, deadline in self._push_registration_deadlines.items():
+  314:             if deadline > now:
+  315:                 break
+  316:             expired.append(rid)
+  317:         for rid in expired:
+  318:             self._push_registration_deadlines.pop(rid, None)
+  319:             # Avoid resending a registration that already timed out.
+  320:             self._push_pending_registrations.pop(rid, None)
+  321:             logger.warning(
+  322:                 "NixlPushConnector: registration for request %s timed out "
+  323:                 "after %.1fs without a push completion",
+  324:                 rid,
+  325:                 self._push_registration_timeout,
+  326:             )
+  327: 
+  328:         # D side: package pending registrations for D workers to send out.
+  329:         if self._push_pending_registrations:
+  330:             meta.push_registrations = dict(self._push_pending_registrations)
+  331:             self._push_pending_registrations.clear()
+  332: 
+  333:         # P side: package newly finished blocks for P workers to match against
+  334:         # any D registrations they have received via NIXL notifications.
+  335:         if self._newly_finished_push_blocks:
+  336:             meta.push_finished_blocks = dict(self._newly_finished_push_blocks)
+  337:             self._newly_finished_push_blocks.clear()
+  338: 
+  339:         return meta
+  340: 
+  341:     def has_pending_push_work(self) -> bool:
+  342:         # Keep the engine main loop alive while we have:
+  343:         # - finished P blocks awaiting WRITE completion, or
+  344:         # - pending D registrations the worker has not yet shipped, or
+  345:         # - newly finished blocks not yet shipped to P workers.
+  346:         return bool(self._finished_request_blocks or self._push_pending_registrations)
+  347: 
+  348:     def update_connector_output(self, connector_output: KVConnectorOutput) -> None:
+  349:         """Clean up finished request blocks after push completes."""
+  350:         super().update_connector_output(connector_output)
+  351:         for req_id in connector_output.finished_sending or ():
+  352:             self._finished_request_blocks.pop(req_id, None)
+  353:         # On D side, finished_recving means the push completed; clear the
+  354:         # watchdog so we don't trip an expiration on a fulfilled request.
+  355:         for req_id in connector_output.finished_recving or ():
+  356:             self._push_registration_deadlines.pop(req_id, None)

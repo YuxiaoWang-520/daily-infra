@@ -1,0 +1,32 @@
+=== Section 04.07 CPU Benchmark Simulation Summary ===
+
+[Exercise 1] Open-Loop vs Closed-Loop (10 req/s server, 2000 reqs):
+  - closed_c4_no_stall                         | tput=10.00 rps | E2EL P50=  400.0ms P99=  400.0ms | in-flight P99= 400.0ms | Little err=1.11e-16
+  - closed_c4_periodic_200ms_stall             | tput= 9.21 rps | E2EL P50=  400.0ms P99=  600.0ms | in-flight P99= 600.0ms | Little err=1.11e-16
+  - open_lam9_uniform_periodic_stall           | tput= 8.98 rps | E2EL P50=  511.1ms P99=  600.0ms | in-flight P99= 600.0ms | Little err=3.77e-15
+  - open_lam9_poisson_no_stall                 | tput= 8.96 rps | E2EL P50=  664.0ms P99= 2449.2ms | in-flight P99=2449.2ms | Little err=2.79e-15
+  - open_lam9_poisson_periodic_stall           | tput= 8.91 rps | E2EL P50= 1928.1ms P99= 5207.5ms | in-flight P99=5207.5ms | Little err=3.70e-16
+  - open_lam9_poisson_capped_c4_periodic_stall | tput= 8.91 rps | E2EL P50= 1928.1ms P99= 5207.5ms | in-flight P99= 600.0ms | Little err=3.70e-16
+  - open_lam9_bursty_0p25_no_stall             | tput= 8.79 rps | E2EL P50= 1295.0ms P99= 5185.1ms | in-flight P99=5185.1ms | Little err=2.73e-15
+  - open_lam9_bursty_0p25_periodic_stall       | tput= 8.64 rps | E2EL P50= 1954.7ms P99= 9173.9ms | in-flight P99=9173.9ms | Little err=6.83e-16
+
+[Exercise 2A] TPOT masks a 2000 ms ITL stall inside a 500-token response:
+  - Hiccup request TPOT=23.97 ms (<= 50 ms SLO), max ITL=2000.0 ms (> 200 ms SLO)
+  - Request-level attainment=100.0% (Goodput=1.00 rps) vs Strict-ITL attainment=80.0% (Goodput=0.80 rps), masked=['hiccup-00', 'hiccup-01']
+
+[Exercise 2B] Continuous Batching Capacity Plan (peak=40.0 QPS, headroom=20%):
+  - lam= 1.0 rps | raw= 1.02 rps ( 109.2 tok/s) | P99 TTFT=  445.4ms P99 TPOT= 22.1ms P99 ITL= 95.7ms max ITL=117.0ms | req_att=100.0% strict_att=100.0%
+  - lam= 2.0 rps | raw= 2.05 rps ( 220.2 tok/s) | P99 TTFT=  482.3ms P99 TPOT= 29.2ms P99 ITL=117.0ms max ITL=119.1ms | req_att=100.0% strict_att=100.0%
+  - lam= 3.0 rps | raw= 3.17 rps ( 339.7 tok/s) | P99 TTFT=  517.7ms P99 TPOT= 36.9ms P99 ITL=120.6ms max ITL=122.2ms | req_att=100.0% strict_att= 70.6%
+  - lam= 4.0 rps | raw= 4.41 rps ( 476.8 tok/s) | P99 TTFT=  573.1ms P99 TPOT= 49.4ms P99 ITL=125.8ms max ITL=126.9ms | req_att= 98.8% strict_att=  6.2%
+  - lam= 5.0 rps | raw= 5.25 rps ( 567.4 tok/s) | P99 TTFT= 1692.0ms P99 TPOT= 60.8ms P99 ITL=130.5ms max ITL=130.5ms | req_att=  5.6% strict_att=  0.0%
+  - lam= 6.0 rps | raw= 5.10 rps ( 547.4 tok/s) | P99 TTFT= 7052.8ms P99 TPOT= 61.6ms P99 ITL=130.5ms max ITL=130.5ms | req_att=  0.0% strict_att=  0.0%
+  - lam= 7.0 rps | raw= 5.02 rps ( 539.3 tok/s) | P99 TTFT=11258.6ms P99 TPOT= 62.1ms P99 ITL=130.5ms max ITL=130.5ms | req_att=  0.0% strict_att=  0.0%
+  - lam= 8.0 rps | raw= 5.02 rps ( 539.4 tok/s) | P99 TTFT=14444.3ms P99 TPOT= 61.8ms P99 ITL=130.5ms max ITL=130.5ms | req_att=  0.0% strict_att=  0.0%
+  => Naive raw-throughput replicas: 10 (max raw=5.25 rps)
+  => Safe request-level Goodput replicas: 12 (max req goodput=4.35 rps)
+  => Safe strict-ITL Goodput replicas: 25 (max strict goodput=2.05 rps)
+
+[Exercise 2C] Accidental 90% Prefix Cache hit distortion at 5.0 req/s:
+  - 0% hit:  P99 TTFT=1692.0ms | req_att=  5.6% | strict_att=  0.0%
+  - 90% hit: P99 TTFT=  68.3ms | req_att=100.0% | strict_att=100.0%

@@ -1,0 +1,12 @@
+flowchart TD
+    PREV["已确认前缀（KV 长度 L）+ 上一步末尾 token y0（位置 L）"] --> DRAFT["草稿阶段：Draft 模型／EAGLE／MTP／N-gram 提议 gamma 个候选 [d0..d_{gamma-1}]"]
+    DRAFT -- "拼成 1 + gamma 个连续 query：[y0, d0, ..., d_{gamma-1}]" --> TARGET["目标模型单次并行前向（只读 1 遍权重，算 gamma + 1 组 logits 与 tentative KV）"]
+    TARGET -- "位置 0..gamma-1 校验草稿；位置 gamma 留作 Bonus" --> VERIFY["逐位修正拒绝采样：i = 0..gamma-1 判定 u < min(1, p_i(d_i) / q_i(d_i))"]
+
+    VERIFY -- "在首个位置 j < gamma 被拒绝" --> RESID["残差分布重采样修正 token：p'_j(x) = norm(max(0, p_j(x) - q_j(x)))"]
+    RESID --> ROLLBACK["KV 回滚：保留位置 0..L+j，丢弃 num_rejected = gamma - j 个无效 KV 槽位"]
+    ROLLBACK --> NEXT["本轮产出 j + 1 个严格服从 p 的 token，进入下一轮提议"]
+
+    VERIFY -- "全部 gamma 个草稿均被接受（num_rejected = 0）" --> BONUS["直接从位置 gamma 的目标 logits 采样 1 个奖励 token（Bonus Token）"]
+    BONUS --> COMMIT["保留全部 L + 1 + gamma 个 KV 槽位，本轮推进 gamma + 1 个 token"]
+    COMMIT --> NEXT

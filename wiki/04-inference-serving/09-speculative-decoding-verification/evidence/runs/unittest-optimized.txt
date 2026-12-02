@@ -1,0 +1,22 @@
+test_cli_writes_valid_json_and_rejects_symlinks (test_answers.TestCLIRunner.test_cli_writes_valid_json_and_rejects_symlinks) ... ok
+test_exercise1_and_markov_validation_errors (test_answers.TestExercise1RejectionSampling.test_exercise1_and_markov_validation_errors) ... ok
+test_identical_and_disjoint_distributions (test_answers.TestExercise1RejectionSampling.test_identical_and_disjoint_distributions) ... ok
+test_monte_carlo_single_and_markov_multi_step_lossless (test_answers.TestExercise1RejectionSampling.test_monte_carlo_single_and_markov_multi_step_lossless) ... ok
+test_naive_resample_from_target_is_biased (test_answers.TestExercise1RejectionSampling.test_naive_resample_from_target_is_biased) ... ok
+test_onehot_greedy_draft_stays_lossless (test_answers.TestExercise1RejectionSampling.test_onehot_greedy_draft_stays_lossless) ... ok
+test_randomized_vocab_losslessness (test_answers.TestExercise1RejectionSampling.test_randomized_vocab_losslessness) ... ok
+test_textbook_three_token_example_exact_residual (test_answers.TestExercise1RejectionSampling.test_textbook_three_token_example_exact_residual) ... ok
+test_verify_step_all_accepted_gives_bonus_and_zero_rollback (test_answers.TestExercise1RejectionSampling.test_verify_step_all_accepted_gives_bonus_and_zero_rollback) ... ok
+test_verify_step_pos0_and_mid_rejection_and_naive_mode (test_answers.TestExercise1RejectionSampling.test_verify_step_pos0_and_mid_rejection_and_naive_mode) ... ok
+test_acceptance_probability_and_kv_traffic_shift (test_answers.TestExercise2SpeedupAndCrossover.test_acceptance_probability_and_kv_traffic_shift) ... ok
+test_all_eight_starter_stubs_raise_not_implemented (test_answers.TestExercise2SpeedupAndCrossover.test_all_eight_starter_stubs_raise_not_implemented) ... ok
+test_crossover_and_dynamic_schedule_structure (test_answers.TestExercise2SpeedupAndCrossover.test_crossover_and_dynamic_schedule_structure) ... ok
+test_exercise2_validation_errors (test_answers.TestExercise2SpeedupAndCrossover.test_exercise2_validation_errors) ... ok
+test_expected_tokens_and_theorem38_boundaries (test_answers.TestExercise2SpeedupAndCrossover.test_expected_tokens_and_theorem38_boundaries) ... ok
+test_optimal_gamma_disables_when_cost_exceeds_acceptance (test_answers.TestExercise2SpeedupAndCrossover.test_optimal_gamma_disables_when_cost_exceeds_acceptance) ... ok
+test_roofline_small_batch_matches_theorem38_and_large_batch_slows_down (test_answers.TestExercise2SpeedupAndCrossover.test_roofline_small_batch_matches_theorem38_and_large_batch_slows_down) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 1.265s
+
+OK

@@ -1,0 +1,106 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "commit_date": "2026-12-02T14:22:14+08:00",
+  "commit_subject": "[XPU][CI] Add authorized Intel CI commands for pull requests (#70991)",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0",
+  "entries": [
+    {
+      "file": "serve_arrival_and_metrics.py.txt",
+      "upstream_path": "vllm/benchmarks/serve.py",
+      "line_ranges": [
+        [
+          65,
+          93
+        ],
+        [
+          430,
+          571
+        ],
+        [
+          626,
+          725
+        ],
+        [
+          797,
+          837
+        ]
+      ],
+      "total_upstream_lines": 2541
+    },
+    {
+      "file": "serve_concurrency_and_warmup.py.txt",
+      "upstream_path": "vllm/benchmarks/serve.py",
+      "line_ranges": [
+        [
+          932,
+          1014
+        ],
+        [
+          1061,
+          1192
+        ],
+        [
+          1425,
+          1523
+        ],
+        [
+          1589,
+          1625
+        ],
+        [
+          1753,
+          1865
+        ],
+        [
+          1925,
+          1965
+        ]
+      ],
+      "total_upstream_lines": 2541
+    },
+    {
+      "file": "endpoint_request_func_ttft_itl.py.txt",
+      "upstream_path": "vllm/benchmarks/lib/endpoint_request_func.py",
+      "line_ranges": [
+        [
+          90,
+          118
+        ],
+        [
+          212,
+          331
+        ]
+      ],
+      "total_upstream_lines": 1309
+    },
+    {
+      "file": "throughput_offline_entry.py.txt",
+      "upstream_path": "vllm/benchmarks/throughput.py",
+      "line_ranges": [
+        [
+          1,
+          38
+        ],
+        [
+          39,
+          190
+        ]
+      ],
+      "total_upstream_lines": 1156
+    },
+    {
+      "file": "datasets_random_prefix.py.txt",
+      "upstream_path": "vllm/benchmarks/datasets/datasets.py",
+      "line_ranges": [
+        [
+          550,
+          665
+        ]
+      ],
+      "total_upstream_lines": 4678
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/ngram/speculator.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/worker/gpu/spec_decode/ngram/speculator.py:L20-L100 ===
+   20: @triton.jit
+   21: def _ngram_scan_kernel(
+   22:     token_ids_ptr,  # *int32  [max_num_reqs, token_ids_stride]
+   23:     token_ids_stride,
+   24:     idx_mapping_ptr,  # *int64  [B]  batch_idx -> req_state_idx
+   25:     total_len_ptr,  # *int32  [max_num_reqs]
+   26:     num_sampled_ptr,  # *int32  [B]
+   27:     scratch_ptr,  # *int64  [B, scratch_stride]  (output)
+   28:     scratch_stride,
+   29:     L,  # int64 scalar (= max_model_len)
+   30:     MIN_N: tl.constexpr,
+   31:     MAX_N: tl.constexpr,
+   32:     MAX_N_PO2: tl.constexpr,
+   33:     BLOCK_L: tl.constexpr,
+   34: ):
+   35:     b = tl.program_id(0).to(tl.int64)
+   36:     blk = tl.program_id(1).to(tl.int64)
+   37:     Lp1 = tl.cast(L, tl.int64) + 1
+   38: 
+   39:     req_state_idx = tl.load(idx_mapping_ptr + b).to(tl.int64)
+   40:     seq_len = tl.load(total_len_ptr + req_state_idx).to(tl.int64)
+   41:     num_sampled = tl.load(num_sampled_ptr + b)
+   42:     eligible_row = (num_sampled > 0) & (seq_len >= MIN_N)
+   43: 
+   44:     scratch_off = b * scratch_stride + blk
+   45: 
+   46:     # Ineligible rows, and blocks fully past the last candidate match
+   47:     # position, write 0 and exit.
+   48:     if not (eligible_row & (blk * BLOCK_L <= seq_len - MIN_N - 1)):
+   49:         tl.store(scratch_ptr + scratch_off, tl.zeros((), tl.int64))
+   50:         return
+   51: 
+   52:     row_off = req_state_idx * token_ids_stride
+   53: 
+   54:     # Load the length-MAX_N suffix once into registers.
+   55:     suf_iota = tl.arange(0, MAX_N_PO2).to(tl.int64)
+   56:     suf_pos = seq_len - MAX_N + suf_iota
+   57:     suf_in_range = (suf_iota < MAX_N) & (suf_pos >= 0) & (suf_pos < seq_len)
+   58:     suffix = tl.load(
+   59:         token_ids_ptr + row_off + suf_pos,
+   60:         mask=suf_in_range,
+   61:         other=-1,
+   62:     ).to(tl.int32)
+   63: 
+   64:     pos_iota = tl.arange(0, BLOCK_L).to(tl.int64)
+   65:     pos = blk * BLOCK_L + pos_iota  # ascending
+   66: 
+   67:     best_score = tl.zeros([BLOCK_L], dtype=tl.int64)
+   68: 
+   69:     for n_iter in tl.static_range(MIN_N, MAX_N + 1):
+   70:         max_pos_n = seq_len - n_iter - 1
+   71:         match = (pos >= 0) & (pos <= max_pos_n)
+   72:         for j in tl.static_range(0, n_iter):
+   73:             tok = tl.load(
+   74:                 token_ids_ptr + row_off + (pos + j),
+   75:                 mask=match,
+   76:                 other=0,
+   77:             ).to(tl.int32)
+   78:             suf_idx = (MAX_N - n_iter) + j
+   79:             suf_val = tl.sum(tl.where(suf_iota == suf_idx, suffix, 0))
+   80:             match = match & (tok == suf_val)
+   81: 
+   82:         # Pack (n, pos) so a single max yields longest-n, rightmost-pos.
+   83:         cand = n_iter * Lp1 + pos + 1
+   84:         best_score = tl.where(match, cand, best_score)
+   85: 
+   86:     block_best = tl.max(best_score, axis=0)
+   87:     tl.store(scratch_ptr + scratch_off, block_best)
+   88: 
+   89: 
+   90: @triton.jit
+   91: def _ngram_finalize_kernel(
+   92:     token_ids_ptr,  # *int32  [max_num_reqs, token_ids_stride]
+   93:     token_ids_stride,
+   94:     idx_mapping_ptr,  # *int64  [B]
+   95:     total_len_ptr,  # *int32  [max_num_reqs]
+   96:     num_sampled_ptr,  # *int32  [B]
+   97:     last_sampled_ptr,  # *int64  [max_num_reqs]
+   98:     scratch_ptr,  # *int64  [B, scratch_stride]
+   99:     scratch_stride,
+  100:     drafts_ptr,  # *int64  [B, K]  (output)

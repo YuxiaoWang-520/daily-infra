@@ -1,0 +1,279 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_scheduler.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_scheduler.py L26-L300 ===
+   26: class NixlPullConnectorScheduler(NixlBaseConnectorScheduler):
+   27:     """Pull-specific scheduler logic (READ-based KV transfer)."""
+   28: 
+   29:     def __init__(
+   30:         self,
+   31:         vllm_config: "VllmConfig",
+   32:         engine_id: str,
+   33:         kv_cache_config: "KVCacheConfig",
+   34:     ):
+   35:         super().__init__(vllm_config, engine_id, kv_cache_config)
+   36: 
+   37:     def get_num_new_matched_tokens(
+   38:         self, request: "Request", num_computed_tokens: int
+   39:     ) -> tuple[int, bool]:
+   40:         """For remote prefill, pull all prompt blocks from remote
+   41:         asynchronously relative to engine execution.
+   42: 
+   43:         Args:
+   44:             request (Request): the request object.
+   45:             num_computed_tokens (int): the number of locally
+   46:                 computed tokens for this request
+   47:         Returns:
+   48:             * the number of tokens that can be loaded from the
+   49:               external KV cache beyond what is already computed.
+   50:             * true if the external KV cache tokens will be loaded
+   51:               asynchronously (between scheduler steps).
+   52: 
+   53:         """
+   54:         params = request.kv_transfer_params
+   55:         logger.debug(
+   56:             "NIXLConnector get_num_new_matched_tokens: "
+   57:             "num_computed_tokens=%s, kv_transfer_params=%s",
+   58:             num_computed_tokens,
+   59:             params,
+   60:         )
+   61: 
+   62:         if params is not None and params.get("do_remote_prefill"):
+   63:             # Remote prefill: get all prompt blocks from remote.
+   64:             actual = self._get_remote_prefill_token_count(request)
+   65:             count = actual - num_computed_tokens
+   66:             if count > 0:
+   67:                 return count, True
+   68: 
+   69:         if (
+   70:             params is not None
+   71:             and params.get("do_remote_decode")
+   72:             and params.get("remote_block_ids")
+   73:             and all(
+   74:                 p in params
+   75:                 for p in (
+   76:                     "remote_engine_id",
+   77:                     "remote_request_id",
+   78:                     "remote_host",
+   79:                     "remote_port",
+   80:                 )
+   81:             )
+   82:         ):
+   83:             # Decode node has kv blocks for part of prefill request, so, provide them
+   84:             # as an external token count to scheduler.
+   85:             # The tokens will be loaded if not already present
+   86:             # in the prefill node local cache
+   87:             remote_num_tokens = params.get("remote_num_tokens") or 0
+   88:             count = (
+   89:                 min(remote_num_tokens, request.num_prompt_tokens) - num_computed_tokens
+   90:             )
+   91:             if count > 0:
+   92:                 # Check kv_recompute_threshold: skip pull if
+   93:                 # remote tokens are below the threshold.
+   94:                 if (
+   95:                     self.kv_recompute_threshold > 0
+   96:                     and count < self.kv_recompute_threshold
+   97:                 ):
+   98:                     logger.debug(
+   99:                         "Skipping remote pull for %s: %d remote tokens < threshold %d",
+  100:                         request.request_id,
+  101:                         count,
+  102:                         self.kv_recompute_threshold,
+  103:                     )
+  104:                     return 0, False
+  105:                 return count, True
+  106: 
+  107:         # No remote prefill for this request.
+  108:         return 0, False
+  109: 
+  110:     def update_state_after_alloc(
+  111:         self, request: "Request", blocks: "KVCacheBlocks", num_external_tokens: int
+  112:     ):
+  113:         params = request.kv_transfer_params
+  114:         logger.debug(
+  115:             "NIXLConnector update_state_after_alloc: "
+  116:             "num_external_tokens=%s, kv_transfer_params=%s",
+  117:             num_external_tokens,
+  118:             params,
+  119:         )
+  120: 
+  121:         if not params:
+  122:             return
+  123: 
+  124:         if params.get("do_remote_decode") or (
+  125:             params.get("do_remote_prefill") and self.is_bidirectional_kv_xfer_enabled
+  126:         ):
+  127:             self._reqs_in_batch.add(request.request_id)
+  128:         if self.use_host_buffer and params.get("do_remote_decode"):
+  129:             # NOTE: when accelerator is not directly supported by Nixl,
+  130:             # prefilled blocks need to be saved to host memory before transfer.
+  131:             self._reqs_need_save[request.request_id] = request
+  132:         elif params.get("do_remote_prefill") or (
+  133:             params.get("do_remote_decode")
+  134:             and self.is_bidirectional_kv_xfer_enabled
+  135:             and not params.get("_remote_blocks_processed")
+  136:         ):
+  137:             if params.get("remote_block_ids"):
+  138:                 if all(
+  139:                     p in params
+  140:                     for p in (
+  141:                         "remote_engine_id",
+  142:                         "remote_request_id",
+  143:                         "remote_host",
+  144:                         "remote_port",
+  145:                     )
+  146:                 ):
+  147:                     # If remote_blocks and num_external_tokens = 0, we have
+  148:                     # a full prefix cache hit on the local node. We need to call
+  149:                     # send_notif in _read_blocks to free the memory on the remote node.
+  150: 
+  151:                     unhashed_local_block_ids: BlockIds = (
+  152:                         blocks.get_unhashed_block_ids_all_groups()
+  153:                         if num_external_tokens > 0
+  154:                         else ()
+  155:                     )
+  156:                     local_block_ids = self.get_exchange_clipped_blocks(
+  157:                         unhashed_local_block_ids
+  158:                     )
+  159:                     # Blocks covered by the local prefix cache, per KV cache group.
+  160:                     # Each count fixes where that group's DCP slice starts, which the
+  161:                     # worker needs to line up with the remote's slice.
+  162:                     local_num_computed_blocks = tuple(
+  163:                         len(
+  164:                             [
+  165:                                 block
+  166:                                 for block in group
+  167:                                 if block.block_hash is not None and not block.is_null
+  168:                             ]
+  169:                         )
+  170:                         for group in blocks.blocks
+  171:                     )
+  172: 
+  173:                     # Get unhashed blocks to pull from remote. Mind that a full prefix
+  174:                     # cache hit is indicated with an empty list.
+  175:                     self._reqs_need_recv[request.request_id] = (
+  176:                         request,
+  177:                         local_block_ids,
+  178:                         local_num_computed_blocks,
+  179:                         # Parked in WAITING_FOR_REMOTE_KVS only when there is
+  180:                         # something to pull; a full local hit stays RUNNING.
+  181:                         num_external_tokens > 0,
+  182:                     )
+  183: 
+  184:                 else:
+  185:                     logger.warning(
+  186:                         "Got invalid KVTransferParams: %s. This "
+  187:                         "request will not utilize KVTransfer",
+  188:                         params,
+  189:                     )
+  190:             else:
+  191:                 assert num_external_tokens == 0
+  192:             # Only trigger 1 KV transfer per request.
+  193:             params["do_remote_prefill"] = False
+  194:             params["_remote_blocks_processed"] = True
+  195: 
+  196:     def request_finished(
+  197:         self,
+  198:         request: "Request",
+  199:         block_ids: "BlockIds",
+  200:     ) -> tuple[bool, dict[str, Any] | None]:
+  201:         """Once a request is finished, determine whether request blocks
+  202:         should be freed now or will be sent asynchronously and freed later.
+  203:         """
+  204:         from vllm.v1.request import RequestStatus
+  205: 
+  206:         params = request.kv_transfer_params
+  207:         logger.debug(
+  208:             "NIXLConnector request_finished(%s), request_status=%s, "
+  209:             "kv_transfer_params=%s",
+  210:             request.request_id,
+  211:             request.status,
+  212:             params,
+  213:         )
+  214:         if not params:
+  215:             return False, None
+  216: 
+  217:         is_p_node = bool(params.get("do_remote_decode"))
+  218:         is_d_node = not is_p_node
+  219: 
+  220:         # Stop heartbeating for aborted requests that never reached finished_recving:
+  221:         # normal path cleans up in update_connector_output.
+  222:         self._stop_heartbeat(request.request_id)
+  223: 
+  224:         if params.get("do_remote_prefill"):
+  225:             # If do_remote_prefill is still True when the request is finished,
+  226:             # update_state_after_alloc must not have been called (the request
+  227:             # must have been aborted before it was scheduled, e.g. via the
+  228:             # abort_immediately path used to clean up KV-transfer requests
+  229:             # rejected at the D-side serving layer).
+  230:             # To avoid stranding the prefill blocks in the prefill instance,
+  231:             # we must add empty block_ids to _reqs_need_recv so that our
+  232:             # worker side will notify and free blocks in the prefill instance.
+  233:             self._reqs_need_recv[request.request_id] = (request, [], (), False)
+  234:             params["do_remote_prefill"] = False
+  235:             return False, None
+  236: 
+  237:         if is_d_node and not self.is_bidirectional_kv_xfer_enabled:
+  238:             return False, None
+  239: 
+  240:         if request.status not in (
+  241:             RequestStatus.FINISHED_LENGTH_CAPPED,
+  242:             RequestStatus.FINISHED_STOPPED,
+  243:         ):
+  244:             # Also include the case of a P/D Prefill request with immediate
+  245:             # block free (eg abort). Stop tracking this request.
+  246:             self._reqs_not_processed.add(request.request_id)
+  247:             # Clear _reqs_need_save if a request is aborted as partial prefill.
+  248:             self._reqs_need_save.pop(request.request_id, None)
+  249:             return False, None
+  250: 
+  251:         # TODO: check whether block_ids actually ever be 0. If not we could
+  252:         # remove the conditional below
+  253:         delay_free_blocks = any(len(group) > 0 for group in block_ids)
+  254:         remote_num_tokens = 0
+  255:         blocks_expiry_time = None
+  256:         if delay_free_blocks:
+  257:             # Prefill request on remote. It will be read from D upon completion
+  258:             request_kv_blocks_ttl = self._kv_lease_duration
+  259:             if is_d_node:
+  260:                 # For blocks pinned on D, use a simpler timeout for now instead of a
+  261:                 # lease mechanism as turn2 request is client-driven.
+  262:                 request_kv_blocks_ttl = self.decoder_kv_blocks_ttl
+  263:             logger.debug(
+  264:                 "NIXLConnector request_finished(%s) waiting for %d seconds "
+  265:                 "before releasing blocks",
+  266:                 request.request_id,
+  267:                 request_kv_blocks_ttl,
+  268:             )
+  269:             # Lets the consumer decline reads of recycled blocks. P blocks: the
+  270:             # initial lease, extended by heartbeats; D blocks: the turn-2 TTL.
+  271:             blocks_expiry_time = time.perf_counter() + request_kv_blocks_ttl
+  272:             self._reqs_need_send[request.request_id] = blocks_expiry_time
+  273:             # NOTE HMA will "mark" empty/null blocks in groups with 0s (eg SWA ones),
+  274:             # trimming down after allocating for the whole sequence length. Empty
+  275:             # blocks are always at the start of the list.
+  276:             # Here we "unpad" blocks to send the actual remote blocks to be read.
+  277:             block_ids = self.get_exchange_clipped_blocks(block_ids)
+  278: 
+  279:             remote_num_tokens = request.num_computed_tokens
+  280: 
+  281:         return delay_free_blocks, dict(
+  282:             do_remote_prefill=is_p_node,
+  283:             do_remote_decode=is_d_node,
+  284:             remote_block_ids=block_ids,
+  285:             remote_engine_id=self.engine_id,
+  286:             remote_request_id=request.request_id,
+  287:             remote_host=self.side_channel_host,
+  288:             remote_port=self.side_channel_port,
+  289:             tp_size=self.transfer_tp_size,
+  290:             dcp_size=self.vllm_config.parallel_config.decode_context_parallel_size,
+  291:             pp_size=self.vllm_config.parallel_config.pipeline_parallel_size,
+  292:             remote_num_tokens=remote_num_tokens,
+  293:             remote_blocks_expiry_time=blocks_expiry_time,
+  294:             # Heartbeat renewal amount; turn-2 D blocks have a fixed TTL.
+  295:             remote_lease_extension=(
+  296:                 kv_lease_extension(self._kv_lease_duration) if is_p_node else None
+  297:             ),
+  298:             remote_registration_generation=self._registration_generation,
+  299:             transfer_mode=self._TRANSFER_MODE,
+  300:         )

@@ -1,0 +1,193 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/docs/design/nixl_kv_push_connector.md
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== docs/design/nixl_kv_push_connector.md L1-L100 ===
+    1: # NIXL push-mode KV transfer
+    2: 
+    3: The default NIXL connector is **pull-based**: the decode (D) instance
+    4: reads KV blocks from the prefill (P) instance via `NIXL READ` after
+    5: prefill completes. `NixlPushConnector` adds a **push-based** alternative
+    6: in which P writes the KV blocks directly into D's pre-allocated memory
+    7: via `NIXL WRITE`.
+    8: 
+    9: Enable push with `"kv_connector": "NixlPushConnector"`. Alternatively, use
+   10: `"kv_connector": "NixlConnector"` and set
+   11: `"kv_connector_extra_config": {"transfer_mode": "push"}`.
+   12: 
+   13: For the built-in `NixlConnector`, `transfer_mode` defaults to `"pull"` and accepts
+   14: only `"pull"` or `"push"`; other values raise `ValueError`.
+   15: Explicit `NixlPullConnector` and `NixlPushConnector` names ignore this option.
+   16: `kv_connector_module_path` takes precedence over built-in selection.
+   17: Under `MultiConnector`, set `transfer_mode` in the NIXL child's
+   18: `kv_connector_extra_config`.
+   19: 
+   20: This document describes the threading, queues, and scheduling
+   21: interactions specific to the push design. The pull-mode design is
+   22: unchanged; the push connector reuses the same handshake, NIXL agent
+   23: setup, and metadata path wherever possible.
+   24: 
+   25: ## High-level flow
+   26: 
+   27: ```mermaid
+   28: sequenceDiagram
+   29:     autonumber
+   30:     participant Client
+   31:     participant Proxy
+   32:     participant DSched as D Scheduler
+   33:     participant DWorker as D Worker (main)
+   34:     participant DWriter as D Writer
+   35:     participant PWriter as P Writer
+   36:     participant PWorker as P Worker (main)
+   37:     participant PSched as P Scheduler
+   38: 
+   39:     Client->>Proxy: POST /v1/completions
+   40:     Proxy->>PSched: prefill leg (do_remote_decode=True, max_tokens=1)
+   41:     Proxy->>DSched: decode leg (do_remote_prefill=True, P coordinates)
+   42: 
+   43:     note over DSched,DWriter: D side - register blocks with P
+   44:     DSched->>DSched: update_state_after_alloc, stash registration, arm watchdog
+   45:     DSched->>DWorker: build_connector_meta -> meta.push_registrations
+   46:     DWorker->>DWriter: enqueue (req_id, reg_data) on _reg_send_inbox
+   47:     DWriter->>PWriter: NIXL send_notif PUSH_REG msgpack
+   48: 
+   49:     note over PSched,PWriter: P side - prefill, stage finished blocks
+   50:     PSched->>PSched: request_finished, stash blocks
+   51:     PSched->>PWorker: build_connector_meta -> meta.push_finished_blocks
+   52:     PWorker->>PWriter: enqueue (req_id, blocks) on _finished_blocks_inbox
+   53: 
+   54:     note over PWriter: P writer matches and WRITEs
+   55:     PWriter->>PWriter: get_new_notifs returns PUSH_REG, route via _handle_push_reg_notif
+   56:     alt PUSH_REG and finished blocks both present
+   57:         PWriter->>PWriter: pop matching pair, fire WRITE
+   58:     else only one side present
+   59:         PWriter->>PWriter: stash and wait, self-poll only when blocks unmatched
+   60:     end
+   61:     PWriter->>PWriter: _ensure_handshake to D (async; defer WRITE)
+   62:     PWriter->>PWriter: handshake callback re-queues on _deferred_push_inbox, wake
+   63:     PWriter->>DWriter: NIXL WRITE direct to D GPU + completion notif
+   64: 
+   65:     note over DWorker,DWriter: D side - completion accounting
+   66:     DWriter-->>DWorker: forward HB and completion notifs via _pending_completion_notifs
+   67:     DWorker->>DWorker: _get_new_notifs drains, HB extends lease, completion marks recv done
+   68:     DWorker->>DSched: update_connector_output(finished_recving)
+   69:     DSched->>DSched: clear watchdog deadline
+   70: 
+   71:     note over PWorker,PWriter: P side - reclaim
+   72:     PWorker->>PWorker: get_finished, drain _sending_transfers, queue eviction
+   73:     PWriter->>PWriter: drain _evict_finished_inbox, drop stale state
+   74:     PWorker->>PSched: update_connector_output(finished_sending)
+   75:     PSched->>PSched: free lease
+   76: 
+   77:     DWorker-->>Proxy: stream decode tokens
+   78:     Proxy-->>Client: response
+   79: ```
+   80: 
+   81: ## Threads
+   82: 
+   83: ``NixlPushConnectorWorker`` introduces a single dedicated background
+   84: thread per worker (i.e. per TP rank), named ``nixl-push-writer``.
+   85: Each owns the new push-specific NIXL operations on its rank:
+   86: 
+   87: * ``nixl_wrapper.get_new_notifs()`` — receive notifications.
+   88: * ``nixl_wrapper.send_notif(...)`` for the ``PUSH_REG:<msgpack>`` (D
+   89:   side) and for the per-WRITE completion notif (P side).
+   90: * ``nixl_wrapper.make_prepped_xfer(...) / transfer(...)`` — submit the
+   91:   WRITE itself.
+   92: 
+   93: Heartbeats continue to go out from the engine main thread via the
+   94: existing base-worker ``_send_heartbeats`` plumbing inside
+   95: ``start_load_kv``.
+   96: 
+   97: ### Wake model
+   98: 
+   99: The writer thread blocks on ``_push_writer_wake`` (a
+  100: ``threading.Event``) when it has no work. Three callers set the
+
+=== docs/design/nixl_kv_push_connector.md L299-L385 ===
+  299: ## Scheduler-side responsibilities
+  300: 
+  301: `NixlPushConnectorScheduler` extends the base scheduler with:
+  302: 
+  303: * **D side** — `update_state_after_alloc` stashes registration data in
+  304:   `_push_pending_registrations` and arms a soft watchdog
+  305:   (`_push_registration_deadlines`). `build_connector_meta` drains the
+  306:   stash into `meta.push_registrations` and any expired entries are
+  307:   dropped with a warning.
+  308: * **P side** — `request_finished` stashes block IDs in
+  309:   `_finished_request_blocks` (for the lease and for
+  310:   `has_pending_push_work`) and `_newly_finished_push_blocks` (for the
+  311:   next worker step via `meta.push_finished_blocks`).
+  312: * **Both sides** — `has_pending_push_work` keeps the engine main loop
+  313:   stepping while there is in-flight push state, so the writer always
+  314:   gets at least one wake per step.
+  315: 
+  316: `update_connector_output`:
+  317: 
+  318: * `finished_sending` (P side) clears the lease entry.
+  319: * `finished_recving` (D side) clears the watchdog deadline.
+  320: 
+  321: ## Timeouts and watchdogs
+  322: 
+  323: Two per-request timers are armed on the scheduler:
+  324: 
+  325: * **D-side registration watchdog** — ``_push_registration_deadlines``.
+  326:   If a registered request does not see a push completion within
+  327:   ``push_registration_timeout`` seconds (defaults to
+  328:   ``decoder_kv_blocks_ttl``), ``build_connector_meta`` drops the stale
+  329:   registration and the pending entry, logs a warning, and stops trying
+  330:   to resend the registration. The corresponding request remains tracked
+  331:   in ``_reqs_need_recv``; it is the engine's request-level abort path
+  332:   (or the user / proxy timing out the HTTP call) that ultimately fails
+  333:   the request.
+  334: * **P-side block lease** — same ``_kv_lease_duration`` used by pull
+  335:   mode. ``request_finished`` sets the expiration in ``_reqs_need_send``
+  336:   and ``update_connector_output(finished_sending=...)`` clears it on
+  337:   successful WRITE. Stale leases are reaped by ``get_finished`` in the
+  338:   base worker, which then enqueues the eviction onto
+  339:   ``_evict_finished_inbox`` so the writer also stops self-polling.
+  340: 
+  341: ## Failure handling
+  342: 
+  343: * **D-side handshake failure (P→D handshake before sending PUSH_REG)** —
+  344:   the future's done-callback calls ``_handle_failed_transfer(rid, None)``,
+  345:   which marks D's pre-allocated blocks invalid and enqueues onto
+  346:   ``_failed_recv_reqs`` so the next ``get_finished`` reports the
+  347:   request as a failed recv. Same recv-side accounting as pull mode.
+  348: * **D-side ``send_notif`` failure when shipping the PUSH_REG to P** —
+  349:   identical handling: ``_handle_failed_transfer`` marks the recv as
+  350:   failed.
+  351: * **P-side handshake failure (P→D handshake before a WRITE)** — the
+  352:   future's done-callback logs ``push_handshake_failed`` and drops the
+  353:   request without re-queuing. It deliberately does *not* call
+  354:   ``_handle_failed_transfer`` (there is no ``_recving_metadata`` entry to
+  355:   invalidate on the producer side, same reasoning as the WRITE-submission
+  356:   failure below). P's blocks are reclaimed by the ``_kv_lease_duration``
+  357:   lease and D's stale registration by its watchdog.
+  358: * **P-side WRITE submission failure** — the WRITE handle (if any) is
+  359:   released and ``xfer_stats.record_failed_transfer()`` bumps the
+  360:   failure counter. We deliberately do not call
+  361:   ``_handle_failed_transfer`` here: ``req_id`` on the P side has no
+  362:   entry in ``_recving_metadata`` (P is not the receiver), so the
+  363:   helper would put a P-local request id into ``_failed_recv_reqs``
+  364:   and trip the assertion in the base worker's ``get_finished``. The
+  365:   outbound WRITE is dropped on the floor; D's lease watchdog handles
+  366:   the missing completion.
+  367: 
+  368: ## Summary
+  369: 
+  370: The push design is a small, well-contained extension on top of the
+  371: existing NIXL connector:
+  372: 
+  373: * one new connector class, one new scheduler class, one new worker
+  374:   class — all subclasses of the existing base classes;
+  375: * one dedicated background thread per worker;
+  376: * a few cross-thread queues, each with a single consumer (the writer);
+  377:   most have one producer, except the two replay queues fed by both the
+  378:   engine main thread and a handshake-completion callback:
+  379:   ``_reg_send_inbox`` (registrations replayed after their D→P handshake)
+  380:   and ``_deferred_push_inbox`` (matched pushes replayed after their P→D
+  381:   handshake);
+  382: * one new notification type (`PUSH_REG:<msgpack>`).
+  383: 
+  384: Behavior on the engine main thread is otherwise unchanged. The writer
+  385: thread is event-driven and idle when there is no push work.

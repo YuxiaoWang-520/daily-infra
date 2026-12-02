@@ -1,0 +1,143 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/config/speculative.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/config/speculative.py:L75-L124 ===
+   75: MTPModelTypes = Literal[
+   76:     "deepseek_mtp",
+   77:     "dots3_note_mtp",
+   78:     "mimo_mtp",
+   79:     "mimo_v2_mtp",
+   80:     "glm4_moe_mtp",
+   81:     "glm4_moe_lite_mtp",
+   82:     "glm_ocr_mtp",
+   83:     "ernie_mtp",
+   84:     "nemotron_h_mtp",
+   85:     "nemotron3_5_transcribe_mtp",
+   86:     "nemotron_shortcut_mtp",
+   87:     "exaone_moe_mtp",
+   88:     "exaone4_5_mtp",
+   89:     "qwen3_next_mtp",
+   90:     "qwen4_exp_mtp",
+   91:     "qwen3_5_mtp",
+   92:     "longcat_flash_mtp",
+   93:     "bailing_hybrid_v3_mtp",
+   94:     "minimax_m3_mtp",
+   95:     "bailing_hybrid_mtp",
+   96:     "mtp",
+   97:     "kimi_k3_mtp",
+   98:     "pangu_ultra_moe_mtp",
+   99:     "step3p5_mtp",
+  100:     "step5_mtp",
+  101:     "hy_v3_mtp",
+  102:     "hy_v4_mtp",
+  103:     "gemma4_mtp",
+  104:     "inkling_mtp",
+  105:     "glm5_next_mtp",
+  106: ]
+  107: NgramGPUTypes = Literal["ngram_gpu"]
+  108: DFlashModelTypes = Literal["dflash"]
+  109: DSparkModelTypes = Literal["dspark"]
+  110: EagleModelTypes = Literal[
+  111:     "eagle", "eagle3", "extract_hidden_states", MTPModelTypes, DFlashModelTypes
+  112: ]
+  113: SpeculativeMethod = Literal[
+  114:     "ngram",
+  115:     "draft_model",
+  116:     "dfly",
+  117:     "suffix",
+  118:     EagleModelTypes,
+  119:     NgramGPUTypes,
+  120:     DSparkModelTypes,
+  121: ]
+  122: RejectionSampleMethod = Literal["standard", "synthetic", "block", "fly"]
+  123: DraftSampleMethod = Literal["greedy", "probabilistic"]
+  124: 
+
+=== vllm/config/speculative.py:L564-L627 ===
+  564:     # dynamic speculative decoding control
+  565:     num_speculative_tokens_per_batch_size: list[tuple[int, int, int]] | None = None
+  566:     """Batch-size schedule used to dynamically choose speculative-token count.
+  567: 
+  568:     Each entry is `(range_start, range_end, num_speculative_tokens)` with an
+  569:     inclusive batch-size range.
+  570:     """
+  571: 
+  572:     # params generated in the post-init stage
+  573:     draft_model_config: SkipValidation[ModelConfig] = None  # type: ignore
+  574:     """The configuration of the draft model initialized internal."""
+  575:     draft_parallel_config: SkipValidation[ParallelConfig] = None  # type: ignore
+  576:     """The parallel configuration for the draft model initialized internal."""
+  577: 
+  578:     # Suffix decoding configuration
+  579:     suffix_decoding_max_tree_depth: int = 24
+  580:     """The maximum suffix match length for suffix decoding."""
+  581: 
+  582:     suffix_decoding_max_cached_requests: int = 10000
+  583:     """Set to 0 to disable the cross-request corpus of finished responses
+  584:     (equivalent to `suffix_decoding_corpus_tokens=0`), so that each request
+  585:     matches only within its own prompt and output."""
+  586: 
+  587:     suffix_decoding_corpus_tokens: int = 1 << 20
+  588:     """Token capacity of the GPU corpus of finished responses used for
+  589:     cross-request matching. Oldest responses are overwritten first. Set 0 (or
+  590:     `suffix_decoding_max_cached_requests` to 0) to match only within each
+  591:     request's own prompt and output."""
+  592: 
+  593:     suffix_decoding_max_spec_factor: float = 1.0
+  594:     """Deprecated and has no effect: the GPU suffix speculator always drafts
+  595:     `num_speculative_tokens` tokens."""
+  596: 
+  597:     suffix_decoding_min_token_prob: float = 0.1
+  598:     """Deprecated and has no effect: the GPU suffix speculator always drafts
+  599:     `num_speculative_tokens` tokens."""
+  600: 
+  601:     draft_load_config: LoadConfig | None = None
+  602:     """Load config for the draft model. If not specified, will use the load
+  603:     config from the target model."""
+  604: 
+  605:     rejection_sample_method: RejectionSampleMethod = "standard"
+  606:     """The rejection sampling method to use. 'standard' uses probabilistic
+  607:     rejection sampling (with or without cached draft logits, controlled by
+  608:     draft_sample_method). 'synthetic' accepts draft tokens with a decaying
+  609:     probability calibrated to synthetic_acceptance_rate. 'block' uses block
+  610:     verification (Sun et al.), which jointly verifies the draft tokens as a
+  611:     block instead of one at a time. 'fly' applies FLy's lossy, entropy-gated
+  612:     deferred window to the native per-token acceptance decisions."""
+  613: 
+  614:     synthetic_acceptance_rates: list[float] | None = None
+  615:     """Per-position *unconditional* acceptance rates for synthetic rejection
+  616:     sampling. Position i's entry is the marginal probability that the first
+  617:     i+1 draft tokens are all accepted; the list must have length
+  618:     num_speculative_tokens, each entry in [0, 1], and be monotonically
+  619:     non-increasing. Only valid when rejection_sample_method is 'synthetic'.
+  620:     Mutually exclusive with synthetic_acceptance_length."""
+  621: 
+  622:     synthetic_acceptance_length: float | None = None
+  623:     """Target mean acceptance length for synthetic rejection sampling, in
+  624:     [1, num_speculative_tokens + 1]. Resolved internally to
+  625:     synthetic_acceptance_rates. Only valid when rejection_sample_method is 'synthetic'.
+  626:     Mutually exclusive with synthetic_acceptance_rates."""
+  627: 
+
+=== vllm/config/speculative.py:L686-L705 ===
+  686:     draft_sample_method: DraftSampleMethod = "greedy"
+  687:     """How the draft model samples tokens. 'greedy' always picks the argmax
+  688:     token, and the draft probabilities are treated as one-hot during rejection
+  689:     sampling. 'probabilistic' samples stochastically from the draft
+  690:     distribution and uses the full draft logits for the probability ratio test
+  691:     during rejection sampling. This comes at the cost of additional GPU memory
+  692:     usage."""
+  693: 
+  694:     dspark_draft_topk: int | None = Field(default=None, ge=1)
+  695:     """For Qwen3 DSpark drafting, evaluate the Markov projection only for the
+  696:     top-k base-logit candidates. Requires draft tensor parallel size 1."""
+  697: 
+  698:     xpress_topc: int | None = Field(default=None, ge=0)
+  699:     """For XPress drafting, score each Jacobi pass only on the drafter's top-C
+  700:     base-logit candidates. 0 disables the narrowing and scores the full
+  701:     vocabulary. Takes precedence over `xpress_topc` in the draft
+  702:     checkpoint's config, which is used when this is unset."""
+  703: 
+  704:     speculator_options: dict[str, Any] | None = None
+  705:     """Options for a custom speculator, interpreted by its `SpeculatorConfig`,

@@ -1,0 +1,121 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/benchmarks/datasets/datasets.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b (origin/main, fetched 2026-12-02T15:23:12+08:00)
+# License: Apache-2.0 (see LICENSE in this directory)
+
+# --- Lines 550-665 ---
+  550 | # -----------------------------------------------------------------------------
+  551 | # Random Dataset Implementation (Synthetic Data)
+  552 | # -----------------------------------------------------------------------------
+  553 | 
+  554 | 
+  555 | class RandomDataset(BenchmarkDataset):
+  556 |     """Synthetic text-only dataset for serving/throughput benchmarks.
+  557 | 
+  558 |     Strategy:
+  559 |     - Sample input/output token lengths per request from integer-uniform ranges
+  560 |       around configured means (controlled by range_ratio).
+  561 |     - Prepend a fixed random prefix of length prefix_len.
+  562 |     - Generate the remaining tokens as a reproducible sequence:
+  563 |       (offset + index + arange(input_len)) % vocab_size.
+  564 |     - Decode then re-encode/truncate to ensure prompt token counts match.
+  565 |     - Uses numpy.default_rng seeded with random_seed for reproducible sampling.
+  566 |     """
+  567 | 
+  568 |     # Default values copied from benchmark_serving.py for the random dataset.
+  569 |     DEFAULT_PREFIX_LEN = 0
+  570 |     DEFAULT_RANGE_RATIO = 0.0
+  571 |     DEFAULT_INPUT_LEN = 1024
+  572 |     DEFAULT_OUTPUT_LEN = 128
+  573 | 
+  574 |     def __init__(self, **kwargs) -> None:
+  575 |         super().__init__(**kwargs)
+  576 |         # Use numpy's default_rng for deterministic sampling
+  577 |         # Do not use random.seed() or np.random.seed() elsewhere in this class.
+  578 |         # This ensures that the RNG is isolated from global RNG state.
+  579 |         self._rng = np.random.default_rng(self.random_seed)
+  580 | 
+  581 |     def sample(
+  582 |         self,
+  583 |         tokenizer: TokenizerLike,
+  584 |         num_requests: int,
+  585 |         request_id_prefix: str = "",
+  586 |         no_oversample: bool = False,
+  587 |         prefix_len: int = DEFAULT_PREFIX_LEN,
+  588 |         range_ratio: RangeRatio = DEFAULT_RANGE_RATIO,
+  589 |         input_len: int = DEFAULT_INPUT_LEN,
+  590 |         output_len: int = DEFAULT_OUTPUT_LEN,
+  591 |         batchsize: int = 1,
+  592 |         max_loras: int | None = None,
+  593 |         lora_path: str | None = None,
+  594 |         lora_assignment: str = "random",
+  595 |         **kwargs,
+  596 |     ) -> list[SampleRequest]:
+  597 |         resolved_input_rr, _ = _resolve_range_ratios(range_ratio)
+  598 | 
+  599 |         num_special = int(tokenizer.num_special_tokens_to_add())
+  600 |         real_input_len = max(0, int(input_len) - num_special)
+  601 |         min_sampled_input = math.floor(
+  602 |             real_input_len * (1.0 - float(resolved_input_rr))
+  603 |         )
+  604 |         min_total_input = int(prefix_len) + min_sampled_input
+  605 |         if min_total_input < 1:
+  606 |             raise ValueError(
+  607 |                 "--random-input-len is too small: with tokenizer special "
+  608 |                 f"tokens {num_special} and "
+  609 |                 f"input range ratio {resolved_input_rr}, "
+  610 |                 "the minimum possible total input tokens (prefix + sampled) is "
+  611 |                 f"{min_total_input}. Increase --random-input-len and/or "
+  612 |                 "--random-prefix-len, or decrease the input range ratio "
+  613 |                 "so that prefix_len + floor(max(0, random_input_len - "
+  614 |                 "num_special)) * (1 - input_range_ratio) >= 1."
+  615 |             )
+  616 | 
+  617 |         input_lens, output_lens, offsets = get_sampling_params(
+  618 |             self._rng,
+  619 |             num_requests,
+  620 |             range_ratio,
+  621 |             input_len,
+  622 |             output_len,
+  623 |             tokenizer,
+  624 |         )
+  625 | 
+  626 |         vocab_size = tokenizer.vocab_size
+  627 |         prohibited_tokens = tokenizer.all_special_ids
+  628 |         all_tokens = np.arange(vocab_size)
+  629 |         allowed_tokens = np.array(list(set(all_tokens) - set(prohibited_tokens)))
+  630 | 
+  631 |         # Generate prefix once
+  632 |         prefix_token_ids = self.get_prefix(tokenizer, allowed_tokens, prefix_len)
+  633 | 
+  634 |         requests: list[SampleRequest] = []
+  635 |         token_mismatch_total = 0
+  636 |         for i in range(num_requests):
+  637 |             prompt, total_input_len, token_mismatch = self.generate_token_sequence(  # noqa: E501
+  638 |                 tokenizer=tokenizer,
+  639 |                 prefix_token_ids=prefix_token_ids,
+  640 |                 prefix_len=prefix_len,
+  641 |                 vocab_size=vocab_size,
+  642 |                 input_len=int(input_lens[i]),
+  643 |                 offset=int(offsets[i]),
+  644 |                 index=i,
+  645 |                 allowed_tokens=allowed_tokens,
+  646 |             )
+  647 |             token_mismatch_total += token_mismatch
+  648 |             lora_req = self.get_lora_request(
+  649 |                 index=i,
+  650 |                 max_loras=max_loras,
+  651 |                 lora_path=lora_path,
+  652 |                 lora_assignment=lora_assignment,
+  653 |             )
+  654 |             requests.append(
+  655 |                 SampleRequest(
+  656 |                     prompt=prompt,
+  657 |                     prompt_len=total_input_len,
+  658 |                     expected_output_len=int(output_lens[i]),
+  659 |                     lora_request=lora_req,
+  660 |                     request_id=request_id_prefix + str(i),
+  661 |                 )
+  662 |             )
+  663 |         # only used for embeddings benchmark.
+  664 |         if batchsize > 1:
+  665 |             batch_requests: list[SampleRequest] = []

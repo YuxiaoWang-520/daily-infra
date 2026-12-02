@@ -1,0 +1,274 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/connector.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/connector.py L1-L100 ===
+    1: # SPDX-License-Identifier: Apache-2.0
+    2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    3: """NIXL connector facades.
+    4: 
+    5: This module hosts the thin facade classes that vLLM's KV-connector layer
+    6: instantiates. Almost all the real work lives in the per-mode scheduler
+    7: and worker classes; the connector classes here only forward calls.
+    8: 
+    9: * `NixlBaseConnector` – common logic shared by pull and push.
+   10: * `NixlPullConnector` – pull-based (READ) KV transfer.
+   11: * `NixlPushConnector` – push-based (WRITE) KV transfer.
+   12: * `NixlConnector` – backward-compatible alias for `NixlPullConnector`.
+   13: """
+   14: 
+   15: from typing import TYPE_CHECKING, Any
+   16: 
+   17: import torch
+   18: 
+   19: from vllm.config import KVTransferConfig, VllmConfig
+   20: from vllm.config.kv_transfer import KVCacheAccess
+   21: from vllm.distributed.kv_transfer.kv_connector.utils import (
+   22:     EngineId,
+   23: )
+   24: from vllm.distributed.kv_transfer.kv_connector.v1.base import (
+   25:     CopyBlocksOp,
+   26:     KVConnectorBase_V1,
+   27:     KVConnectorHandshakeMetadata,
+   28:     KVConnectorMetadata,
+   29:     KVConnectorRole,
+   30:     KVConnectorTransferResults,
+   31:     SupportsHMA,
+   32: )
+   33: from vllm.distributed.kv_transfer.kv_connector.v1.metrics import (
+   34:     KVConnectorPromMetrics,
+   35:     KVConnectorStats,
+   36:     PromMetric,
+   37:     PromMetricT,
+   38: )
+   39: from vllm.distributed.kv_transfer.kv_connector.v1.nixl.metadata import (
+   40:     NixlConnectorMetadata,
+   41: )
+   42: from vllm.distributed.kv_transfer.kv_connector.v1.nixl.pull_scheduler import (
+   43:     NixlPullConnectorScheduler,
+   44: )
+   45: from vllm.distributed.kv_transfer.kv_connector.v1.nixl.pull_worker import (
+   46:     NixlPullConnectorWorker,
+   47: )
+   48: from vllm.distributed.kv_transfer.kv_connector.v1.nixl.push_scheduler import (
+   49:     NixlPushConnectorScheduler,
+   50: )
+   51: from vllm.distributed.kv_transfer.kv_connector.v1.nixl.push_worker import (
+   52:     NixlPushConnectorWorker,
+   53: )
+   54: from vllm.distributed.kv_transfer.kv_connector.v1.nixl.stats import (
+   55:     NixlKVConnectorStats,
+   56:     NixlPromMetrics,
+   57: )
+   58: from vllm.forward_context import ForwardContext
+   59: from vllm.logger import init_logger
+   60: from vllm.v1.attention.backend import AttentionMetadata
+   61: from vllm.v1.core.sched.output import SchedulerOutput
+   62: from vllm.v1.metrics.cache_hit_source import CacheHitSource
+   63: from vllm.v1.outputs import KVConnectorOutput
+   64: 
+   65: if TYPE_CHECKING:
+   66:     from vllm.distributed.kv_transfer.kv_connector.v1.nixl.base_scheduler import (
+   67:         NixlBaseConnectorScheduler,
+   68:     )
+   69:     from vllm.distributed.kv_transfer.kv_connector.v1.nixl.base_worker import (
+   70:         NixlBaseConnectorWorker,
+   71:     )
+   72:     from vllm.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
+   73:     from vllm.v1.kv_cache_interface import KVCacheConfig
+   74:     from vllm.v1.request import Request
+   75: 
+   76: logger = init_logger(__name__)
+   77: 
+   78: 
+   79: class NixlBaseConnector(KVConnectorBase_V1, SupportsHMA):
+   80:     """Base connector with common logic shared by pull and push modes."""
+   81: 
+   82:     _cache_hit_source = CacheHitSource.P2P
+   83: 
+   84:     @classmethod
+   85:     def kv_cache_access(cls, kv_transfer_config: KVTransferConfig) -> KVCacheAccess:
+   86:         # With a CPU kv_buffer_device, NIXL registers host staging buffers.
+   87:         if kv_transfer_config.kv_buffer_device == "cpu":
+   88:             return KVCacheAccess.IN_PROCESS
+   89:         # Peers within a host map it through UCX cuda_ipc.
+   90:         return KVCacheAccess.REGISTERS | KVCacheAccess.EXPORTS_FABRIC
+   91: 
+   92:     @property
+   93:     def supports_divergent_local_hybrid_hits(self) -> bool:
+   94:         return True
+   95: 
+   96:     @property
+   97:     def supports_transfer_polling(self) -> bool:
+   98:         return True
+   99: 
+  100:     def __init__(
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/connector.py L282-L356 ===
+  282:     def get_finished(self, finished_req_ids: set[str]) -> tuple[set[str], set[str]]:
+  283:         """Get the finished recving and sending requests."""
+  284:         assert self.connector_worker is not None
+  285:         return self.connector_worker.get_finished()
+  286: 
+  287:     def get_transfer_results(
+  288:         self, finished_req_ids: set[str]
+  289:     ) -> KVConnectorTransferResults:
+  290:         assert self.connector_worker is not None
+  291:         results = self.connector_worker.get_transfer_results()
+  292:         if (
+  293:             self.kv_transfer_config.kv_role == "kv_producer"
+  294:             and self.connector_worker.pcp_rank > 0
+  295:             and not self.connector_worker.pcp_dcp_sharded
+  296:         ):
+  297:             results.finished_sending.clear()
+  298:         return results
+  299: 
+  300:     def get_block_ids_with_load_errors(self) -> set[int]:
+  301:         """Get block IDs that failed to load via NIXL."""
+  302:         assert self.connector_worker is not None
+  303:         return self.connector_worker.get_block_ids_with_load_errors()
+  304: 
+  305:     def get_kv_connector_stats(self) -> KVConnectorStats | None:
+  306:         if self.connector_worker is None:
+  307:             return None
+  308:         return self.connector_worker.get_kv_connector_stats()
+  309: 
+  310:     @classmethod
+  311:     def build_kv_connector_stats(
+  312:         cls, data: dict[str, Any] | None = None
+  313:     ) -> KVConnectorStats | None:
+  314:         return (
+  315:             NixlKVConnectorStats(data=data)
+  316:             if data is not None
+  317:             else NixlKVConnectorStats()
+  318:         )
+  319: 
+  320:     @classmethod
+  321:     def build_prom_metrics(
+  322:         cls,
+  323:         vllm_config: VllmConfig,
+  324:         metric_types: dict[type[PromMetric], type[PromMetricT]],
+  325:         labelnames: list[str],
+  326:         per_engine_labelvalues: dict[int, list[object]],
+  327:     ) -> KVConnectorPromMetrics:
+  328:         return NixlPromMetrics(
+  329:             vllm_config, metric_types, labelnames, per_engine_labelvalues
+  330:         )
+  331: 
+  332:     def wait_for_layer_load(self, layer_name: str) -> None:
+  333:         """NixlConnector does not do layerwise saving."""
+  334:         pass
+  335: 
+  336:     def save_kv_layer(
+  337:         self,
+  338:         layer_name: str,
+  339:         kv_layer: torch.Tensor,
+  340:         attn_metadata: AttentionMetadata,
+  341:         **kwargs,
+  342:     ) -> None:
+  343:         """NixlConnector does not save explicitly."""
+  344:         pass
+  345: 
+  346:     def wait_for_save(self):
+  347:         assert self.connector_worker is not None
+  348:         assert isinstance(self._connector_metadata, NixlConnectorMetadata)
+  349:         if self.connector_worker.use_host_buffer and self.connector_worker.copy_blocks:
+  350:             self.connector_worker.save_kv_to_host(self._connector_metadata)
+  351: 
+  352:     def has_pending_push_work(self) -> bool:
+  353:         if self.connector_scheduler is not None:
+  354:             return self.connector_scheduler.has_pending_push_work()
+  355:         return False
+  356: 
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/connector.py L383-L473 ===
+  383: class NixlPullConnector(NixlBaseConnector):
+  384:     """Pull-based (READ) NIXL KV transfer connector."""
+  385: 
+  386:     def __init__(
+  387:         self,
+  388:         vllm_config: VllmConfig,
+  389:         role: KVConnectorRole,
+  390:         kv_cache_config: "KVCacheConfig",
+  391:     ):
+  392:         super().__init__(vllm_config, role, kv_cache_config)
+  393:         if role == KVConnectorRole.SCHEDULER:
+  394:             self.connector_scheduler = NixlPullConnectorScheduler(
+  395:                 vllm_config, self.engine_id, kv_cache_config
+  396:             )
+  397:             self.connector_worker = None
+  398:         elif role == KVConnectorRole.WORKER:
+  399:             self.connector_scheduler = None
+  400:             self.connector_worker = NixlPullConnectorWorker(
+  401:                 vllm_config, self.engine_id, kv_cache_config
+  402:             )
+  403: 
+  404:     @classmethod
+  405:     def supports_sleep_mode(cls, kv_transfer_config: KVTransferConfig) -> bool:
+  406:         # Sleep mode is only validated with the UCX backend.
+  407:         return kv_transfer_config.get_from_extra_config("backends", ["UCX"]) == ["UCX"]
+  408: 
+  409:     def unregister_kv_caches(self) -> None:
+  410:         assert self.connector_worker is not None
+  411:         self.connector_worker.unregister_kv_caches()
+  412: 
+  413:     def restore_kv_caches(self) -> None:
+  414:         assert self.connector_worker is not None
+  415:         self.connector_worker.restore_kv_caches()
+  416: 
+  417:     def start_load_kv(self, forward_context: "ForwardContext", **kwargs) -> None:
+  418:         assert self.connector_worker is not None
+  419:         assert isinstance(self.connector_worker, NixlPullConnectorWorker)
+  420:         assert isinstance(self._connector_metadata, NixlConnectorMetadata)
+  421:         self.connector_worker.start_load_kv(self._connector_metadata)
+  422: 
+  423: 
+  424: class NixlPushConnector(NixlBaseConnector):
+  425:     """Push-based (WRITE) NIXL KV transfer connector."""
+  426: 
+  427:     def __init__(
+  428:         self,
+  429:         vllm_config: VllmConfig,
+  430:         role: KVConnectorRole,
+  431:         kv_cache_config: "KVCacheConfig",
+  432:     ):
+  433:         super().__init__(vllm_config, role, kv_cache_config)
+  434:         if vllm_config.parallel_config.decode_context_parallel_size > 1:
+  435:             raise ValueError(
+  436:                 "NixlPushConnector does not support decode_context_parallel_size > 1."
+  437:             )
+  438:         self.connector_scheduler: NixlPushConnectorScheduler | None = None
+  439:         self.connector_worker: NixlPushConnectorWorker | None = None
+  440:         if role == KVConnectorRole.SCHEDULER:
+  441:             self.connector_scheduler = NixlPushConnectorScheduler(
+  442:                 vllm_config, self.engine_id, kv_cache_config
+  443:             )
+  444:         elif role == KVConnectorRole.WORKER:
+  445:             self.connector_worker = NixlPushConnectorWorker(
+  446:                 vllm_config, self.engine_id, kv_cache_config
+  447:             )
+  448:         else:
+  449:             raise ValueError(f"Unsupported KVConnectorRole: {role}")
+  450: 
+  451:     def start_load_kv(self, forward_context: "ForwardContext", **kwargs) -> None:
+  452:         """Drive push processing on the worker.
+  453: 
+  454:         The worker enqueues registrations / finished blocks for the
+  455:         background `nixl-push-writer` thread; the writer issues the
+  456:         WRITE transfers and polls NIXL notifs without further
+  457:         engine-thread involvement.
+  458:         """
+  459:         assert self.connector_worker is not None
+  460:         assert isinstance(self._connector_metadata, NixlConnectorMetadata)
+  461:         self.connector_worker.start_load_kv(self._connector_metadata)
+  462: 
+  463: 
+  464: # Backward compatibility: NixlConnector is the pull-based connector.
+  465: NixlConnector = NixlPullConnector
+  466: 
+  467: 
+  468: __all__ = [
+  469:     "NixlBaseConnector",
+  470:     "NixlConnector",
+  471:     "NixlPullConnector",
+  472:     "NixlPushConnector",
+  473: ]

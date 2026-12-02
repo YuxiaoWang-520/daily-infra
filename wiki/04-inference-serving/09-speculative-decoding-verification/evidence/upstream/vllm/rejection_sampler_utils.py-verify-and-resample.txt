@@ -1,0 +1,352 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py:L582-L645 ===
+  582:     req_idx = tl.program_id(0)
+  583:     req_state_idx = tl.load(idx_mapping_ptr + req_idx).to(tl.int64)
+  584:     start_idx = tl.load(cu_num_logits_ptr + req_idx).to(tl.int64)
+  585:     end_idx = tl.load(cu_num_logits_ptr + req_idx + 1)
+  586:     num_draft_tokens = end_idx - start_idx - 1
+  587:     seed = tl.load(seed_ptr + req_state_idx)
+  588:     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
+  589:     is_greedy = temp == 0.0
+  590: 
+  591:     accepted_length = tl.zeros((), tl.int64)
+  592:     # Freeze the accepted prefix and recovery stats until the window is confirmed.
+  593:     pending_rejection = tl.full((), -1, tl.int64)
+  594:     rejected_argmax = tl.full((), 0, tl.int64)
+  595:     target_lse = 0.0
+  596:     draft_lse = 0.0
+  597:     verifying = True
+  598:     for i in range(num_draft_tokens):
+  599:         logit_idx = start_idx + i
+  600:         draft_sampled = tl.load(draft_sampled_ptr + logit_idx + 1).to(tl.int64)
+  601:         # -1 is used for placeholder draft token ids that should be rejected.
+  602:         is_valid_draft = draft_sampled >= 0
+  603:         # Avoid possible OOB ptr access.
+  604:         draft_sampled = tl.maximum(0, draft_sampled)
+  605:         if not is_greedy and FLY_WINDOW_SIZE == 0:
+  606:             # A -1 placeholder ends verification. Greedy is excluded because it
+  607:             # stores the target argmax upon first rejection, so it rejects the
+  608:             # placeholder via `accepted` instead.
+  609:             verifying &= is_valid_draft
+  610:         if verifying:
+  611:             target_argmax = tl.full((), 0, tl.int64)
+  612:             can_defer = False
+  613:             accepted = False
+  614:             pos = tl.load(pos_ptr + logit_idx)
+  615:             step_seed = spec_step_seed(seed, i) if USE_BLOCK_VERIFICATION else seed
+  616:             u = tl_rand32(step_seed, pos, includes_zero=False)
+  617:             if is_greedy:
+  618:                 # Greedy sampling. Accept IFF draft matches target argmax.
+  619:                 # NOTE: Target argmax is stored directly so that resampling
+  620:                 # can be skipped upon rejection.
+  621:                 target_argmax = _compute_global_target_argmax(
+  622:                     target_local_max_ptr,
+  623:                     target_local_max_stride,
+  624:                     target_local_argmax_ptr,
+  625:                     target_local_argmax_stride,
+  626:                     logit_idx,
+  627:                     vocab_num_blocks,
+  628:                     PADDED_VOCAB_NUM_BLOCKS,
+  629:                 )
+  630:                 if SYNTHETIC_MODE:
+  631:                     rate = tl.load(synthetic_conditional_rates_ptr + i)
+  632:                     accepted = u < rate
+  633:                 else:
+  634:                     accepted = target_argmax == draft_sampled
+  635:                 accepted &= is_valid_draft
+  636:                 if FLY_WINDOW_SIZE > 0:
+  637:                     target_logit = tl.load(
+  638:                         target_logits_ptr
+  639:                         + logit_idx * target_logits_stride
+  640:                         + draft_sampled,
+  641:                         mask=is_valid_draft,
+  642:                         other=float("-inf"),
+  643:                     ).to(tl.float32)
+  644:                     can_defer = is_valid_draft and target_logit > float("-inf")
+  645:             elif USE_BLOCK_VERIFICATION:
+
+=== vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py:L678-L762 ===
+  678:             else:
+  679:                 # Speculative decoding (Leviathan et al., 2023): https://arxiv.org/abs/2211.17192
+  680:                 target_logprob, draft_logprob, step_target_lse, step_draft_lse = (
+  681:                     _compute_global_logprobs_and_logsumexp(
+  682:                         draft_sampled,
+  683:                         is_valid_draft,
+  684:                         logit_idx,
+  685:                         req_state_idx,
+  686:                         i,
+  687:                         temp,
+  688:                         target_logits_ptr,
+  689:                         target_logits_stride,
+  690:                         target_local_max_ptr,
+  691:                         target_local_max_stride,
+  692:                         target_local_sumexp_ptr,
+  693:                         target_local_sumexp_stride,
+  694:                         draft_logits_ptr,
+  695:                         draft_logits_stride_0,
+  696:                         draft_logits_stride_1,
+  697:                         draft_logits_row_mapping_ptr,
+  698:                         draft_local_max_ptr,
+  699:                         draft_local_max_stride,
+  700:                         draft_local_sumexp_ptr,
+  701:                         draft_local_sumexp_stride,
+  702:                         vocab_num_blocks,
+  703:                         PADDED_VOCAB_NUM_BLOCKS,
+  704:                         HAS_DRAFT_LOGITS,
+  705:                     )
+  706:                 )
+  707:                 if FLY_WINDOW_SIZE == 0 or pending_rejection < 0:
+  708:                     target_lse = step_target_lse
+  709:                     draft_lse = step_draft_lse
+  710:                 if SYNTHETIC_MODE:
+  711:                     rate = tl.load(synthetic_conditional_rates_ptr + i)
+  712:                     accepted = u < rate
+  713:                 else:
+  714:                     # Probability ratio test: p(x) > u * q(x)
+  715:                     # Equivalent log form: log_p(x) > log(u) + log_q(x)
+  716:                     accepted = target_logprob > tl.log(u) + draft_logprob
+  717:                 if FLY_WINDOW_SIZE > 0:
+  718:                     accepted &= is_valid_draft
+  719:                     can_defer = (
+  720:                         is_valid_draft
+  721:                         and target_logprob > float("-inf")
+  722:                         and draft_logprob > float("-inf")
+  723:                     )
+  724: 
+  725:             if not USE_BLOCK_VERIFICATION or is_greedy:
+  726:                 if FLY_WINDOW_SIZE > 0:
+  727:                     if pending_rejection >= 0:
+  728:                         # Only native acceptance can confirm a pending window.
+  729:                         verifying = accepted
+  730:                         if accepted and i - pending_rejection == FLY_WINDOW_SIZE:
+  731:                             accepted_length = i + 1
+  732:                             pending_rejection = tl.full((), -1, tl.int64)
+  733:                     elif accepted:
+  734:                         accepted_length = i + 1
+  735:                     else:
+  736:                         rejected_argmax = target_argmax
+  737:                         entropy = tl.load(fly_entropy_ptr + logit_idx)
+  738:                         # Synthetic acceptance never defers, so the pinned
+  739:                         # acceptance length is unchanged by the FLy overlay.
+  740:                         verifying = (
+  741:                             (not SYNTHETIC_MODE)
+  742:                             and can_defer
+  743:                             and i + FLY_WINDOW_SIZE < num_draft_tokens
+  744:                             and entropy >= fly_entropy_threshold
+  745:                         )
+  746:                         if verifying:
+  747:                             pending_rejection = i
+  748:                     tl.store(sampled_ptr + req_idx * sampled_stride + i, draft_sampled)
+  749:                 else:
+  750:                     verifying = accepted
+  751:                     accepted_length += accepted
+  752:                     tl.store(
+  753:                         sampled_ptr + req_idx * sampled_stride + i,
+  754:                         target_argmax if is_greedy and not accepted else draft_sampled,
+  755:                     )
+  756:     if FLY_WINDOW_SIZE > 0 and is_greedy and accepted_length < num_draft_tokens:
+  757:         tl.store(
+  758:             sampled_ptr + req_idx * sampled_stride + accepted_length,
+  759:             rejected_argmax,
+  760:         )
+  761: 
+  762:     tl.store(rejected_steps_ptr + req_idx, accepted_length)
+
+=== vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py:L880-L1005 ===
+  880:     req_idx = tl.program_id(0)
+  881:     resample_idx = tl.load(rejected_step_ptr + req_idx)
+  882:     start_idx = tl.load(cu_num_logits_ptr + req_idx).to(tl.int64)
+  883:     end_idx = tl.load(cu_num_logits_ptr + req_idx + 1)
+  884:     resample_token_idx = start_idx + resample_idx
+  885:     req_state_idx = tl.load(expanded_idx_mapping_ptr + resample_token_idx).to(tl.int64)
+  886: 
+  887:     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
+  888:     is_bonus = resample_token_idx == end_idx - 1
+  889:     if temp == 0.0 and not is_bonus:
+  890:         # Greedy + non-bonus token. No resampling needed because
+  891:         # the target argmax is already in the sampled tensor.
+  892:         return
+  893: 
+  894:     rejected_draft_token = tl.load(
+  895:         draft_sampled_ptr + resample_token_idx + 1,
+  896:         mask=not is_bonus,
+  897:         other=0,
+  898:     )
+  899:     is_valid_rejected_draft = rejected_draft_token >= 0
+  900: 
+  901:     block_idx = tl.program_id(1)
+  902:     block = block_idx * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+  903:     mask = block < vocab_size
+  904:     target_logits = tl.load(
+  905:         target_logits_ptr + resample_token_idx * target_logits_stride + block,
+  906:         mask=mask,
+  907:         other=float("-inf"),
+  908:     ).to(tl.float32)
+  909: 
+  910:     if SKIP_MASKED_BLOCKS and tl.max(target_logits, axis=0) == float("-inf"):
+  911:         # No target token survives in this block (e.g. top-k/top-p masked it),
+  912:         # so neither does the residual: skip the draft load and the Gumbel draw.
+  913:         tl.store(
+  914:             resampled_local_argmax_ptr
+  915:             + req_idx * resampled_local_argmax_stride
+  916:             + block_idx,
+  917:             block_idx * BLOCK_SIZE,
+  918:         )
+  919:         tl.store(
+  920:             resampled_local_max_ptr + req_idx * resampled_local_max_stride + block_idx,
+  921:             float("-inf"),
+  922:         )
+  923:         return
+  924: 
+  925:     # Compute the residual logits to resample the rejected token from.
+  926:     is_watermarked = False
+  927:     if WATERMARK:
+  928:         is_watermarked = (
+  929:             tl.load(
+  930:                 watermarking_ptr + req_state_idx,
+  931:                 mask=req_state_idx >= 0,
+  932:                 other=0,
+  933:             )
+  934:             != 0
+  935:         )
+  936: 
+  937:     skip_watermarking = False
+  938:     if DEDUPLICATE_CONTEXTS:
+  939:         skip_watermarking = (
+  940:             (tl.load(watermarking_skip_mask_ptr + resample_token_idx) != 0)
+  941:             & is_watermarked
+  942:             & (temp != 0.0)
+  943:         )
+  944: 
+  945:     if is_bonus or not is_valid_rejected_draft:
+  946:         # Bonus token (no rejections) or -1 placeholder token. In either case,
+  947:         # directly use the target logits.
+  948:         residual_logits = target_logits
+  949:     elif HAS_DRAFT_LOGITS:
+  950:         # draft_logits is stored pre-temperature, so apply scale first.
+  951:         draft_logits = (
+  952:             tl.load(
+  953:                 draft_logits_ptr
+  954:                 + tl.maximum(
+  955:                     draft_logits_row(req_state_idx, draft_logits_row_mapping_ptr), 0
+  956:                 )
+  957:                 * draft_logits_stride_0
+  958:                 + resample_idx * draft_logits_stride_1
+  959:                 + block,
+  960:                 mask=mask,
+  961:                 other=float("-inf"),
+  962:             ).to(tl.float32)
+  963:             / temp
+  964:         )
+  965:         target_lse = tl.load(target_rejected_logsumexp_ptr + req_idx)
+  966:         draft_lse = tl.load(draft_rejected_logsumexp_ptr + req_idx)
+  967:         target_log_probs = target_logits - target_lse
+  968:         if USE_BLOCK_VERIFICATION:
+  969:             # Block residual is:
+  970:             #   max(p_tau * M_b(x) - M_s(x), 0) / Z.
+  971:             # Scale the target logprobs by log(p_tau). p_0 = 1, so skip
+  972:             # shifting when nothing was accepted (tau == 0).
+  973:             log_p_tau = 0.0
+  974:             if resample_idx > 0:
+  975:                 log_p_tau = tl.load(cumulative_log_p_ptr + resample_token_idx - 1).to(
+  976:                     tl.float32
+  977:                 )
+  978:             target_log_probs += log_p_tau
+  979:         draft_log_probs = draft_logits - draft_lse
+  980:         # Compute the residual:
+  981:         #   r(x) = max(p(x) - q(x), 0)
+  982:         # Gumbel sampling needs logits, so we compute it in log space:
+  983:         #   log(r(x)) = log(max(exp(log_p(x)) - exp(log_q(x)), 0))
+  984:         # The more numerically stable form is:
+  985:         #   log(max(exp(a) - exp(b), 0)) = a + log(max(1 - exp(b - a), 0))
+  986:         ratio = tl.exp(draft_log_probs - target_log_probs)
+  987:         residual_logits = tl.where(
+  988:             ratio < 1.0,
+  989:             target_log_probs + tldevice.log1p(-ratio),
+  990:             float("-inf"),
+  991:         ).to(tl.float32)
+  992:     else:
+  993:         # One-hot draft. The residual is just the target distribution with
+  994:         # the rejected draft token probability zeroed out.
+  995:         # NOTE: During block verification, the residual becomes:
+  996:         #   0                   if x == rejected_draft_token
+  997:         #   p_tau * M_b(x) / Z  otherwise
+  998:         # Therefore p_tau is a constant that cancels under normalization,
+  999:         # and does not need to be applied.
+ 1000:         residual_logits = tl.where(
+ 1001:             block != rejected_draft_token,
+ 1002:             target_logits,
+ 1003:             float("-inf"),
+ 1004:         ).to(tl.float32)
+ 1005: 
+
+=== vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py:L1061-L1126 ===
+ 1061: @triton.jit
+ 1062: def _insert_resampled_kernel(
+ 1063:     # [num_reqs, num_speculative_steps + 1]
+ 1064:     sampled_ptr,
+ 1065:     sampled_stride,
+ 1066:     # [num_reqs]
+ 1067:     num_sampled_ptr,
+ 1068:     # [num_reqs, num_blocks]
+ 1069:     resampled_local_argmax_ptr,
+ 1070:     resampled_local_argmax_stride,
+ 1071:     # [num_reqs, num_blocks]
+ 1072:     resampled_local_max_ptr,
+ 1073:     resampled_local_max_stride,
+ 1074:     resample_num_blocks,
+ 1075:     # [num_reqs + 1]
+ 1076:     cu_num_logits_ptr,
+ 1077:     # [num_reqs]
+ 1078:     expanded_idx_mapping_ptr,
+ 1079:     # [max_num_reqs]
+ 1080:     temp_ptr,
+ 1081:     PADDED_RESAMPLE_NUM_BLOCKS: tl.constexpr,
+ 1082: ):
+ 1083:     req_idx = tl.program_id(0)
+ 1084:     num_sampled = tl.load(num_sampled_ptr + req_idx)
+ 1085:     start_idx = tl.load(cu_num_logits_ptr + req_idx)
+ 1086:     end_idx = tl.load(cu_num_logits_ptr + req_idx + 1)
+ 1087:     resample_token_idx = start_idx + num_sampled
+ 1088:     req_state_idx = tl.load(expanded_idx_mapping_ptr + resample_token_idx)
+ 1089: 
+ 1090:     # Increment the number of sampled tokens.
+ 1091:     tl.store(num_sampled_ptr + req_idx, num_sampled + 1)
+ 1092: 
+ 1093:     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
+ 1094:     is_bonus = resample_token_idx == end_idx - 1
+ 1095:     if temp == 0.0 and not is_bonus:
+ 1096:         # Greedy + non-bonus token. The target argmax is already
+ 1097:         # in the sampled tensor.
+ 1098:         return
+ 1099: 
+ 1100:     # Insert the resampled token.
+ 1101:     block = tl.arange(0, PADDED_RESAMPLE_NUM_BLOCKS)
+ 1102:     mask = block < resample_num_blocks
+ 1103:     resampled_local_max = tl.load(
+ 1104:         resampled_local_max_ptr + req_idx * resampled_local_max_stride + block,
+ 1105:         mask=mask,
+ 1106:         other=float("-inf"),
+ 1107:     )
+ 1108:     # NaN max values (from NaN target logits) make tl.argmax return an
+ 1109:     # out-of-range block index (into the padded region), causing an OOB read
+ 1110:     # of resampled_local_argmax. Map NaN to -inf so argmax stays in range.
+ 1111:     resampled_local_max = tl.where(
+ 1112:         resampled_local_max != resampled_local_max,
+ 1113:         float("-inf"),
+ 1114:         resampled_local_max,
+ 1115:     )
+ 1116:     resampled_max_block_idx = tl.argmax(resampled_local_max, axis=0)
+ 1117:     resampled = tl.load(
+ 1118:         resampled_local_argmax_ptr
+ 1119:         + req_idx * resampled_local_argmax_stride
+ 1120:         + resampled_max_block_idx,
+ 1121:     )
+ 1122:     tl.store(
+ 1123:         sampled_ptr + req_idx * sampled_stride + num_sampled,
+ 1124:         resampled,
+ 1125:     )
+ 1126: 

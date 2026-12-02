@@ -1,0 +1,126 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/input_batch.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/worker/gpu/input_batch.py:L516-L563 ===
+  516: @triton.jit
+  517: def _get_num_sampled_and_rejected_kernel(
+  518:     num_sampled_ptr,
+  519:     num_rejected_ptr,
+  520:     seq_lens_ptr,
+  521:     cu_num_logits_ptr,
+  522:     idx_mapping_ptr,
+  523:     prefill_len_ptr,
+  524: ):
+  525:     batch_idx = tl.program_id(0)
+  526:     req_state_idx = tl.load(idx_mapping_ptr + batch_idx)
+  527: 
+  528:     seq_len = tl.load(seq_lens_ptr + batch_idx)
+  529:     prefill_len = tl.load(prefill_len_ptr + req_state_idx)
+  530:     is_chunked_prefilling = seq_len < prefill_len
+  531: 
+  532:     num_sampled = tl.load(num_sampled_ptr + batch_idx)
+  533:     num_sampled = tl.where(is_chunked_prefilling, 0, num_sampled)
+  534:     tl.store(num_sampled_ptr + batch_idx, num_sampled)
+  535: 
+  536:     logits_start = tl.load(cu_num_logits_ptr + batch_idx)
+  537:     logits_end = tl.load(cu_num_logits_ptr + batch_idx + 1)
+  538:     num_logits = logits_end - logits_start
+  539: 
+  540:     num_rejected = num_logits - num_sampled
+  541:     num_rejected = tl.where(is_chunked_prefilling, 0, num_rejected)
+  542:     tl.store(num_rejected_ptr + batch_idx, num_rejected)
+  543: 
+  544: 
+  545: def get_num_sampled_and_rejected(
+  546:     num_sampled: torch.Tensor,
+  547:     seq_lens: torch.Tensor,
+  548:     cu_num_logits: torch.Tensor,
+  549:     idx_mapping: torch.Tensor,
+  550:     prefill_len: torch.Tensor,
+  551: ) -> tuple[torch.Tensor, torch.Tensor]:
+  552:     num_reqs = idx_mapping.shape[0]
+  553:     num_rejected = torch.empty_like(num_sampled)
+  554:     _get_num_sampled_and_rejected_kernel[(num_reqs,)](
+  555:         num_sampled,
+  556:         num_rejected,
+  557:         seq_lens,
+  558:         cu_num_logits,
+  559:         idx_mapping,
+  560:         prefill_len,
+  561:     )
+  562:     return num_sampled, num_rejected
+  563: 
+
+=== vllm/v1/worker/gpu/input_batch.py:L565-L635 ===
+  565: @triton.jit
+  566: def _post_update_kernel(
+  567:     idx_mapping_ptr,
+  568:     num_computed_tokens_ptr,
+  569:     last_sampled_tokens_ptr,
+  570:     output_bin_counts_ptr,
+  571:     output_bin_counts_stride,
+  572:     sampled_tokens_ptr,
+  573:     sampled_tokens_stride,
+  574:     num_sampled_ptr,
+  575:     num_rejected_ptr,
+  576:     query_start_loc_ptr,
+  577:     all_token_ids_ptr,
+  578:     all_token_ids_stride,
+  579:     total_len_ptr,
+  580:     draft_tokens_ptr,
+  581:     draft_tokens_out_ptr,
+  582:     num_draft_tokens,
+  583: ):
+  584:     req_id = tl.program_id(0)
+  585:     req_state_idx = tl.load(idx_mapping_ptr + req_id)
+  586:     if req_state_idx < 0:
+  587:         # Filter rows with negative index entries.
+  588:         return
+  589: 
+  590:     if draft_tokens_ptr is not None:
+  591:         for i in range(num_draft_tokens):
+  592:             token_id = tl.load(draft_tokens_ptr + req_id * num_draft_tokens + i)
+  593:             tl.store(
+  594:                 draft_tokens_out_ptr + req_state_idx * num_draft_tokens + i, token_id
+  595:             )
+  596: 
+  597:     total_len = tl.load(total_len_ptr + req_state_idx)
+  598:     num_sampled = tl.load(num_sampled_ptr + req_id)
+  599:     if num_sampled > 0:
+  600:         token_id = tl.load(
+  601:             sampled_tokens_ptr + req_id * sampled_tokens_stride + num_sampled - 1
+  602:         )
+  603:         tl.store(last_sampled_tokens_ptr + req_state_idx, token_id)
+  604:         tl.store(total_len_ptr + req_state_idx, total_len + num_sampled)
+  605: 
+  606:     for i in range(num_sampled):
+  607:         token_id = tl.load(sampled_tokens_ptr + req_id * sampled_tokens_stride + i)
+  608:         tl.store(
+  609:             all_token_ids_ptr + req_state_idx * all_token_ids_stride + total_len + i,
+  610:             token_id,
+  611:         )
+  612: 
+  613:         if output_bin_counts_ptr is not None:
+  614:             token_ptr = (
+  615:                 output_bin_counts_ptr
+  616:                 + req_state_idx * output_bin_counts_stride
+  617:                 + token_id
+  618:             )
+  619:             count = tl.load(token_ptr)
+  620:             tl.store(token_ptr, count + 1)
+  621: 
+  622:     if query_start_loc_ptr is None:
+  623:         query_len = 0
+  624:     else:
+  625:         query_start = tl.load(query_start_loc_ptr + req_id)
+  626:         query_end = tl.load(query_start_loc_ptr + req_id + 1)
+  627:         query_len = query_end - query_start
+  628:     num_rejected = tl.load(num_rejected_ptr + req_id)
+  629: 
+  630:     computed_delta = query_len - num_rejected
+  631:     if computed_delta != 0:
+  632:         num_computed = tl.load(num_computed_tokens_ptr + req_state_idx)
+  633:         tl.store(num_computed_tokens_ptr + req_state_idx, num_computed + computed_delta)
+  634: 
+  635: 

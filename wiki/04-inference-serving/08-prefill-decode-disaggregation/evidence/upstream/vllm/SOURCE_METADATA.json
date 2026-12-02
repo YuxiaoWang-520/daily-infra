@@ -1,0 +1,188 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "commit_date": "2026-12-02 14:22:14 +0800",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0",
+  "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "snippets": [
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/base.py",
+      "ranges": [
+        "L1-L49",
+        "L89-L185",
+        "L395-L512",
+        "L579-L767",
+        "L787-L815"
+      ],
+      "output": "base.py-kv-connector-v1.txt",
+      "full_file_lines": 883,
+      "full_file_sha256": "fa4fff4a4499fd9a345c6498b46b5d7008ccc033be583934a0835a4c8408e004",
+      "snippet_sha256": "b9056d6d48ead6fdf088efaa778ad312696c7abed6030281621a39ac64f21ff9",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L1-L49"
+    },
+    {
+      "file": "vllm/model_executor/layers/attention/kv_transfer_utils.py",
+      "ranges": [
+        "L1-L61"
+      ],
+      "output": "kv_transfer_utils.py-L1-L61.txt",
+      "full_file_lines": 61,
+      "full_file_sha256": "b41712c6f762d336a740c04402e8a5eb1302b0ec7bcd50ea2f23d007c03e7572",
+      "snippet_sha256": "8d2866f0e993ced07c6424d94c550701bf82b6d22280f18e4ecb9a555b7a3269",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/model_executor/layers/attention/kv_transfer_utils.py#L1-L61"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/kv_connector.py",
+      "ranges": [
+        "L153-L260"
+      ],
+      "output": "gpu-kv_connector.py-L153-L260.txt",
+      "full_file_lines": 378,
+      "full_file_sha256": "2846d039055f8afdf6b0415b9eaa6ed4d2d5a86c156842746bd2f75789f0c33c",
+      "snippet_sha256": "0a13e78b6010827e066a8b0285aa1c8c895cd7df5ad68837de19ba780b5f5155",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/kv_connector.py#L153-L260"
+    },
+    {
+      "file": "vllm/v1/core/sched/scheduler.py",
+      "ranges": [
+        "L1185-L1206",
+        "L1555-L1575",
+        "L1864-L1868",
+        "L3670-L3726"
+      ],
+      "output": "scheduler.py-kv-connector-hooks.txt",
+      "full_file_lines": 4127,
+      "full_file_sha256": "8a16b4f3f01c341efb5944aaf35dc62a7d97eb7394fa81e28cb52ddb69ef548b",
+      "snippet_sha256": "1677e2b790760a34c3bb7d53468534f5c601af0b5d4d428b86c4704b5ecbff14",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/sched/scheduler.py#L1185-L1206"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/connector.py",
+      "ranges": [
+        "L1-L100",
+        "L282-L356",
+        "L383-L473"
+      ],
+      "output": "nixl-connector.py-facades.txt",
+      "full_file_lines": 473,
+      "full_file_sha256": "20acec5b58c28cf96bd62a8297fe4aa1e05421c7c171de8de0ff61f641203f32",
+      "snippet_sha256": "f70018a0da6ee88d61054bf3f4cae6d65945f95545ae121b0df571e4fd2e6f98",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/connector.py#L1-L100"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_scheduler.py",
+      "ranges": [
+        "L26-L300"
+      ],
+      "output": "nixl-pull_scheduler.py-L26-L300.txt",
+      "full_file_lines": 300,
+      "full_file_sha256": "02b2179346073444fb9af5463c8444f647eb9e434f7d02318e230302c2eb4a11",
+      "snippet_sha256": "4294ad0a1aeb4aa21f92285405164d51680aabc94f40ab20128d9affc76784e4",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_scheduler.py#L26-L300"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_scheduler.py",
+      "ranges": [
+        "L54-L96",
+        "L271-L356"
+      ],
+      "output": "nixl-push_scheduler.py-push-hooks.txt",
+      "full_file_lines": 356,
+      "full_file_sha256": "e86d9e671e114d1d2995a6251e3d73bcd81b684a43b7bdbfb6f289e42a9844d1",
+      "snippet_sha256": "c988d55b54a46be0714d6c216da2d6b1405baf48d67e4d54d030ebbfbb0f49a1",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_scheduler.py#L54-L96"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py",
+      "ranges": [
+        "L3680-L3743"
+      ],
+      "output": "nixl-base_worker.py-lease-heartbeat.txt",
+      "full_file_lines": 4570,
+      "full_file_sha256": "2b513ba6cc4f21f8e94ab8b76ba89837402dfd8da4fde116af3c015079c2cb0a",
+      "snippet_sha256": "4cc535ddd5ee405b1dc24421853f351f3aebb6db1cf1993ea07efcacf7b9c80a",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py#L3680-L3743"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py",
+      "ranges": [
+        "L49-L206"
+      ],
+      "output": "nixl-pull_worker.py-stale-read.txt",
+      "full_file_lines": 829,
+      "full_file_sha256": "252ab7040b028ae37f526e7ebe8c76bbedcc46fa676351a9595b0312023aeb2c",
+      "snippet_sha256": "527ffeef3c4f0e86b585b39c905cf7488bbbc13240cf281f2c6bfb2a813b1240",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py#L49-L206"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/tp_mapping.py",
+      "ranges": [
+        "L1-L175"
+      ],
+      "output": "nixl-tp_mapping.py-L1-L175.txt",
+      "full_file_lines": 175,
+      "full_file_sha256": "92c04bd9818eb6e88becdc5ab4e5e4b9f0a947922a249124f31846b65f0261f6",
+      "snippet_sha256": "745555fef9a7a0d377f91bceac427f5b3cb61f64582cb9c40cf083fa25c6006f",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/tp_mapping.py#L1-L175"
+    },
+    {
+      "file": "docs/design/nixl_kv_cache_lease.md",
+      "ranges": [
+        "L1-L219"
+      ],
+      "output": "nixl_kv_cache_lease.md-L1-L219.txt",
+      "full_file_lines": 219,
+      "full_file_sha256": "a1514275f0957478a6027c6e9d02075fd0f64dbbca39a1928dc010462dbb99d1",
+      "snippet_sha256": "69f49d5f1db750eed1234c1b86e4e646c23b3c65ac6ec294a3bdc5146dccabfa",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/docs/design/nixl_kv_cache_lease.md#L1-L219"
+    },
+    {
+      "file": "docs/design/nixl_kv_push_connector.md",
+      "ranges": [
+        "L1-L100",
+        "L299-L385"
+      ],
+      "output": "nixl_kv_push_connector.md-design.txt",
+      "full_file_lines": 385,
+      "full_file_sha256": "f98611b4d8058cb5dd5d667885eff936b15d9afcf9a20875662d38f1c5feef36",
+      "snippet_sha256": "7117368c47b9130613a9f9b8c619b6323a6c6a4551d0a922a53d4268743cf29e",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/docs/design/nixl_kv_push_connector.md#L1-L100"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py",
+      "ranges": [
+        "L53-L95",
+        "L207-L265"
+      ],
+      "output": "nixl-base_scheduler.py-heartbeat.txt",
+      "full_file_lines": 649,
+      "full_file_sha256": "e7cf37f001d5b55a4676f8d78a768a530e982d498950c9df9e87ac90c57ddc4c",
+      "snippet_sha256": "ac3e3cee95cd8b24e75519385b60b06a17ca12abf1cb95c947955fd7cc0b1d2d",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py#L53-L95"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/utils.py",
+      "ranges": [
+        "L70-L83"
+      ],
+      "output": "nixl-utils.py-lease-ext.txt",
+      "full_file_lines": 83,
+      "full_file_sha256": "626cd8f969696ac33623cfdf37d6ab0a32d4fc1b6cb982cccfc5e7226ef264a8",
+      "snippet_sha256": "904120828525faa5ada886dfab258a3131d6a403c6f011e20d88487f50b5727b",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/utils.py#L70-L83"
+    },
+    {
+      "file": "vllm/distributed/kv_transfer/kv_connector/v1/lmcache_connector.py",
+      "ranges": [
+        "L165-L213"
+      ],
+      "output": "lmcache_connector.py-layerwise.txt",
+      "full_file_lines": 371,
+      "full_file_sha256": "533bfb9e08083308741c7e448b8eefa632be006f580a45c5495035fdd5ebf138",
+      "snippet_sha256": "f71c951572022cffed72a10c3be323c86bead74c1d55949743ee355cf8f805eb",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/lmcache_connector.py#L165-L213"
+    }
+  ]
+}

@@ -1,0 +1,494 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/base.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/base.py L1-L49 ===
+    1: # SPDX-License-Identifier: Apache-2.0
+    2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    3: """KVConnectorBase_V1 Class for Distributed KV Cache & Hidden State
+    4: communication in vLLM v1
+    5: 
+    6: The class provides the following primitives:
+    7:     Scheduler-side: runs in the scheduler, binds metadata, which
+    8:     is used by the worker-side to load/save KV cache.
+    9:         get_num_new_matched_tokens() - get number of new tokens
+   10:             that exist in the remote KV cache. Might be called multiple
+   11:             times for a given request and should be side-effect free.
+   12:         update_state_after_alloc() - update KVConnector state after
+   13:             temporary buffer alloc by the CacheManager.
+   14:         update_connector_output() - update KVConnector state after
+   15:             output is received from worker-side connectors.
+   16:         request_finished() - called once when a request is finished,
+   17:             with the computed kv cache blocks for the request.
+   18:             Returns whether KV cache should be freed now or if the
+   19:             connector now assumes responsibility for freeing the
+   20:             the blocks asynchronously. Also optionally returns KV
+   21:             transfer params.
+   22:         take_events() - returns new KV events that were collected
+   23:             by the connector since the last call.
+   24: 
+   25:     Worker-side: runs in each worker, loads/saves KV cache to/from
+   26:     the Connector based on the metadata.
+   27:         handle_preemptions() - called for handling preempted requests
+   28:             or request evicted blocks before they are overwritten
+   29: 
+   30:         start_load_kv() - starts loading all KVs (maybe async)
+   31:         wait_for_layer_load() - blocks until layer i load is done
+   32: 
+   33:         save_kv_layer() - starts saving KV for layer i (maybe async)
+   34:         wait_for_save() - submits saves and performs required synchronization
+   35: 
+   36:         get_transfer_results() - returns async send/receive completions and
+   37:             receive failures in one snapshot.
+   38:         build_connector_worker_meta() - builds metadata to be sent
+   39:             back to the scheduler-side connector
+   40: """
+   41: 
+   42: import enum
+   43: from abc import ABC, abstractmethod
+   44: from collections.abc import Callable, Iterable
+   45: from contextlib import AbstractContextManager
+   46: from dataclasses import dataclass, field
+   47: from typing import TYPE_CHECKING, Any, Literal
+   48: 
+   49: import torch
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/base.py L89-L185 ===
+   89: @dataclass(slots=True)
+   90: class KVConnectorTransferResults:
+   91:     """Asynchronous transfer completions from one worker snapshot.
+   92: 
+   93:     Failed receives also appear in `finished_recving` so the scheduler can
+   94:     release the request from its transfer wait state.
+   95:     """
+   96: 
+   97:     finished_sending: set[str] = field(default_factory=set)
+   98:     finished_recving: set[str] = field(default_factory=set)
+   99:     failed_recving: set[str] = field(default_factory=set)
+  100: 
+  101: 
+  102: class SupportsHMA(ABC):
+  103:     """The class that indicates the corresponding connector supports hybrid memory
+  104:     allocator (HMA).
+  105:     This is required to use the connector together with hybrid memory allocator.
+  106:     """
+  107: 
+  108:     @abstractmethod
+  109:     def request_finished_all_groups(
+  110:         self,
+  111:         request: "Request",
+  112:         block_ids: tuple[list[int], ...],
+  113:     ) -> tuple[bool, dict[str, Any] | None]:
+  114:         """Called exactly once when a request has finished for all kv cache groups,
+  115:         before its blocks are freed for each group.
+  116: 
+  117:         NOTE(Kuntai): This function is only supported by connectors that support HMA.
+  118: 
+  119:         The connector may assumes responsibility for freeing the blocks
+  120:         asynchronously by returning True.
+  121: 
+  122:         Returns:
+  123:             True if the request is being saved/sent asynchronously and blocks
+  124:             should not be freed until the request_id is returned from
+  125:             get_finished().
+  126:             Optional KVTransferParams to be included in the request outputs
+  127:             returned by the engine.
+  128: 
+  129:         """
+  130:         raise NotImplementedError
+  131: 
+  132: 
+  133: def supports_hma(connector: Any) -> bool:
+  134:     if isinstance(connector, type):
+  135:         return issubclass(connector, SupportsHMA)
+  136:     else:
+  137:         return isinstance(connector, SupportsHMA)
+  138: 
+  139: 
+  140: class KVConnectorRole(enum.Enum):
+  141:     # Connector running in the scheduler process
+  142:     SCHEDULER = 0
+  143: 
+  144:     # Connector running in the worker process
+  145:     WORKER = 1
+  146: 
+  147: 
+  148: class KVConnectorHandshakeMetadata(ABC):  # noqa: B024
+  149:     """Metadata used for out of band connector handshake between
+  150:     P/D workers. This needs to serializable.
+  151:     """
+  152: 
+  153:     pass
+  154: 
+  155: 
+  156: class KVConnectorMetadata(ABC):  # noqa: B024
+  157:     """Abstract Metadata used to communicate
+  158:     Scheduler KVConnector -> Worker KVConnector.
+  159:     """
+  160: 
+  161:     pass
+  162: 
+  163: 
+  164: class KVConnectorWorkerMetadata(ABC):
+  165:     """Abstract Metadata used to communicate back
+  166:     Worker KVConnector -> Scheduler KVConnector.
+  167: 
+  168:     Each worker can output its own metadata.
+  169:     For a single engine step, all metadata objects returned by workers
+  170:     will be aggregated using the `aggregate` method below, before
+  171:     being passed to the Scheduler KVConnector.
+  172:     """
+  173: 
+  174:     @abstractmethod
+  175:     def aggregate(
+  176:         self, other: "KVConnectorWorkerMetadata"
+  177:     ) -> "KVConnectorWorkerMetadata":
+  178:         """Aggregate metadata with another `KVConnectorWorkerMetadata` object."""
+  179:         pass
+  180: 
+  181: 
+  182: class KVConnectorBase_V1(ABC):
+  183:     """Base class for KV connectors."""
+  184: 
+  185:     # Source label for this connector's external hits. Subclasses must set
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/base.py L395-L512 ===
+  395: 
+  396:     @abstractmethod
+  397:     def start_load_kv(self, forward_context: "ForwardContext", **kwargs: Any) -> None:
+  398:         """Start loading the KV cache from the connector to vLLM's paged
+  399:         KV buffer. Loads required by the current forward start before it;
+  400:         independent asynchronous loads may start after it is submitted.
+  401: 
+  402:         Args:
+  403:             forward_context (ForwardContext): the forward context.
+  404:             **kwargs: additional arguments for the load operation
+  405: 
+  406:         Note:
+  407:             The number of elements in kv_caches and layer_names should be
+  408:             the same.
+  409: 
+  410:         """
+  411:         pass
+  412: 
+  413:     @abstractmethod
+  414:     def wait_for_layer_load(self, layer_name: str) -> None:
+  415:         """Block until the KV for a specific layer is loaded into vLLM's
+  416:         paged buffer. This is called from within attention layer to ensure
+  417:         async copying from start_load_kv is complete.
+  418: 
+  419:         This interface will be useful for layer-by-layer pipelining.
+  420: 
+  421:         Args:
+  422:             layer_name: the name of that layer
+  423: 
+  424:         """
+  425:         pass
+  426: 
+  427:     @abstractmethod
+  428:     def save_kv_layer(
+  429:         self,
+  430:         layer_name: str,
+  431:         kv_layer: torch.Tensor,
+  432:         attn_metadata: "AttentionMetadata",
+  433:         **kwargs: Any,
+  434:     ) -> None:
+  435:         """Start saving a layer of KV cache from vLLM's paged buffer
+  436:         to the connector. This is called from within attention layer to
+  437:         enable async copying during execution.
+  438: 
+  439:         Args:
+  440:             layer_name (str): the name of the layer.
+  441:             kv_layer (torch.Tensor): the paged KV buffer of the current
+  442:                 layer in vLLM.
+  443:             attn_metadata (AttentionMetadata): the attention metadata.
+  444:             **kwargs: additional arguments for the save operation.
+  445: 
+  446:         """
+  447:         pass
+  448: 
+  449:     @abstractmethod
+  450:     def wait_for_save(self):
+  451:         """Submit saves and perform required synchronization.
+  452: 
+  453:         Called once per step, including empty steps, after any target and draft
+  454:         forwards. Metadata remains bound during this call. Do nothing if there
+  455:         is no save work.
+  456: 
+  457:         Async saves must retain their source blocks until completion is reported
+  458:         to the scheduler. Otherwise, wait for saves to finish before returning.
+  459:         """
+  460:         pass
+  461: 
+  462:     def get_finished(
+  463:         self, finished_req_ids: set[str]
+  464:     ) -> tuple[set[str] | None, set[str] | None]:
+  465:         """Notifies worker-side connector ids of requests that have
+  466:         finished generating tokens on the worker.
+  467:         The scheduler process (via the Executors) will use this output
+  468:         to track which workers are done.
+  469: 
+  470:         Returns:
+  471:             ids of requests that have finished asynchronous transfer
+  472:             (requests that previously returned True from request_finished()),
+  473:             tuple of (sending/saving ids, recving/loading ids).
+  474:             The finished saves/sends req ids must belong to a set provided in a
+  475:             call to this method (this call or a prior one).
+  476: 
+  477:         """
+  478:         return None, None
+  479: 
+  480:     def get_transfer_results(
+  481:         self, finished_req_ids: set[str]
+  482:     ) -> KVConnectorTransferResults:
+  483:         """Return completed sends, receives, and receive failures together."""
+  484:         finished_sending, finished_recving = self.get_finished(finished_req_ids)
+  485:         return KVConnectorTransferResults(
+  486:             finished_sending=set(finished_sending or ()),
+  487:             finished_recving=set(finished_recving or ()),
+  488:         )
+  489: 
+  490:     def get_block_ids_with_load_errors(self) -> set[int]:
+  491:         """Get the set of block IDs that failed to load.
+  492: 
+  493:         Returns:
+  494:             Set of block IDs that encountered load errors.
+  495:             Empty set if no load errors occurred.
+  496: 
+  497:         Notes:
+  498:             - Applies to both sync- and async-loading requests.
+  499:             - Async loading: failed blocks may be reported in any forward pass
+  500:               up to and including the pass where the request ID is returned by
+  501:               `get_transfer_results()`. Even if failures occur, the request
+  502:               must still be reported as finished receiving, and the failed
+  503:               block IDs must appear here no later than that same pass.
+  504:             - Sync loading: failed blocks should be reported in the forward
+  505:               pass in which they are detected.
+  506: 
+  507:         """
+  508:         return set()
+  509: 
+  510:     def shutdown(self):
+  511:         """Shutdown the connector. This is called when the worker process
+  512:         is shutting down to ensure that all the async operations are
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/base.py L579-L767 ===
+  579:     @abstractmethod
+  580:     def get_num_new_matched_tokens(
+  581:         self,
+  582:         request: "Request",
+  583:         num_computed_tokens: int,
+  584:     ) -> tuple[int | None, bool]:
+  585:         """Get number of new tokens that can be loaded from the
+  586:         external KV cache beyond the num_computed_tokens.
+  587: 
+  588:         Args:
+  589:             request (Request): the request object.
+  590:             num_computed_tokens (int): the number of locally
+  591:                 computed tokens for this request
+  592: 
+  593:         Returns:
+  594:             A tuple with the following elements:
+  595:                 - An optional number of tokens that can be loaded from the
+  596:                   external KV cache beyond what is already computed.
+  597:                   If None, it means that the connector needs more time to
+  598:                   determine the number of matched tokens, and the scheduler
+  599:                   should query for this request again later.
+  600:                 - `True` if external KV cache tokens will be loaded
+  601:                   asynchronously (between scheduler steps). Must be
+  602:                   'False' if the first element is 0.
+  603: 
+  604:         Notes:
+  605:             The connector should only consider the largest prefix of prompt-
+  606:             tokens for which KV cache is actually available at the time of the
+  607:             call. If the cache cannot be loaded for some tokens (e.g., due to
+  608:             connectivity issues or eviction), those tokens must not be taken
+  609:             into account.
+  610: 
+  611:         """
+  612:         pass
+  613: 
+  614:     def get_external_cache_hit_sources(
+  615:         self,
+  616:         request: "Request",
+  617:         num_external_tokens: int,
+  618:     ) -> dict[CacheHitSource, int]:
+  619:         """Split `num_external_tokens` by the cache tier that supplied them.
+  620: 
+  621:         Called after `update_state_after_alloc`, so the load plan is
+  622:         known. Counts must sum to `num_external_tokens`; a mismatch is
+  623:         reported as `external_unspecified`. Only non-zero counts are
+  624:         included.
+  625: 
+  626:         Default: all tokens under `_cache_hit_source`.
+  627:         """
+  628:         if num_external_tokens == 0:
+  629:             return {}
+  630:         return {self._cache_hit_source: num_external_tokens}
+  631: 
+  632:     @abstractmethod
+  633:     def update_state_after_alloc(
+  634:         self, request: "Request", blocks: "KVCacheBlocks", num_external_tokens: int
+  635:     ):
+  636:         """Update KVConnector state after block allocation.
+  637: 
+  638:         If get_num_new_matched_tokens previously returned True for a
+  639:         request, this function may be called twice for that same request -
+  640:         first when blocks are allocated for the connector tokens to be
+  641:         asynchronously loaded into, and second when any additional blocks
+  642:         are allocated, after the load/transfer is complete.
+  643: 
+  644:         Decide whether to load based on `num_external_tokens`, not on
+  645:         whether `blocks` is empty: `blocks` may be non-empty even when
+  646:         `num_external_tokens == 0` (e.g. a non-chosen sub-connector of
+  647:         MultiConnector still receives the request's real blocks).
+  648: 
+  649:         Args:
+  650:             request (Request): the request object.
+  651:             blocks (KVCacheBlocks): the blocks allocated for the request.
+  652:             num_external_tokens (int): the number of tokens to load from the
+  653:                 external KV cache. 0 means nothing should be loaded.
+  654: 
+  655:         """
+  656:         pass
+  657: 
+  658:     @abstractmethod
+  659:     def build_connector_meta(
+  660:         self, scheduler_output: SchedulerOutput
+  661:     ) -> KVConnectorMetadata:
+  662:         """Build the connector metadata for this step.
+  663: 
+  664:         This function should NOT modify fields in the scheduler_output.
+  665:         FIXME: one exception:
+  666:         synchronous READ connectors may remove attention blocks they fully
+  667:         overwrite this step from new_block_ids_to_zero. They must complete
+  668:         those loads before the blocks are used. If a load fails, they must fail
+  669:         the step, or add the removed blocks to new_block_ids_to_zero in the next
+  670:         step, before the scheduler recomputes into them or reuses them.
+  671:         Calling this function will reset the state of the connector.
+  672: 
+  673:         Args:
+  674:             scheduler_output (SchedulerOutput): the scheduler output object.
+  675: 
+  676:         """
+  677:         pass
+  678: 
+  679:     def on_new_request(self, request: "Request") -> None:
+  680:         """Called by the scheduler when a new request is added.
+  681: 
+  682:         Connectors can override this to inspect the request and perform
+  683:         bookkeeping. The default implementation is a no-op.
+  684:         """
+  685:         return
+  686: 
+  687:     def may_load_async(self, request: "Request") -> bool:
+  688:         """Whether `get_num_new_matched_tokens` may return
+  689:         `load_kv_async=True` for this request. With --max-num-inflight-kv-loads,
+  690:         such requests can start loading while the running batch is full.
+  691: 
+  692:         Called whenever the request enters the waiting queues, so must be cheap.
+  693:         A false positive holds back other async loads until a slot is free.
+  694:         Defaults to the P/D `do_remote_prefill` flag.
+  695:         """
+  696:         params = request.kv_transfer_params
+  697:         return bool(params and params.get("do_remote_prefill"))
+  698: 
+  699:     def update_connector_output(self, connector_output: KVConnectorOutput):
+  700:         """Update KVConnector state from worker-side connectors output.
+  701: 
+  702:         Args:
+  703:             connector_output (KVConnectorOutput): the worker-side
+  704:                 connectors output.
+  705: 
+  706:         """
+  707:         return
+  708: 
+  709:     def request_finished(
+  710:         self,
+  711:         request: "Request",
+  712:         block_ids: list[int],
+  713:     ) -> tuple[bool, dict[str, Any] | None]:
+  714:         """Called exactly once when a request has finished, before its blocks are
+  715:         freed.
+  716: 
+  717:         The connector may assume responsibility for freeing the blocks
+  718:         asynchronously by returning True.
+  719: 
+  720:         Returns:
+  721:             True if the request is being saved/sent asynchronously and blocks
+  722:             should not be freed until the request_id is returned from
+  723:             get_finished().
+  724:             Optional KVTransferParams to be included in the request outputs
+  725:             returned by the engine.
+  726: 
+  727:         """
+  728:         return False, None
+  729: 
+  730:     def register_finished_partial_tail(
+  731:         self,
+  732:         request: "Request",
+  733:         block_ids: tuple[list[int], ...],
+  734:         partial_tail_offloads: list[tuple[int, int, int]],
+  735:     ) -> bool:
+  736:         """Register finish-time partial-tail sources before block cleanup.
+  737: 
+  738:         Returns True when the connector accepts responsibility for the sources
+  739:         and the request's blocks must remain alive until `get_finished()`.
+  740:         """
+  741:         return False
+  742: 
+  743:     def take_events(self) -> Iterable["KVCacheEvent"]:
+  744:         """Take the KV cache events from the connector.
+  745: 
+  746:         Yields:
+  747:             New KV cache events since the last call.
+  748: 
+  749:         """
+  750:         return ()
+  751: 
+  752:     def has_pending_block_frees(self) -> bool:
+  753:         """Whether pending transfers can release blocks instead of preemption."""
+  754:         return False
+  755: 
+  756:     def has_pending_push_work(self) -> bool:
+  757:         """Return True if the connector has push-mode work that requires
+  758:         the engine main loop to keep stepping (e.g. a P-side request whose
+  759:         KV blocks are waiting to be WRITTEN to a D node).
+  760: 
+  761:         Connectors that don't implement push-based KV transfer should
+  762:         leave this as False.
+  763:         """
+  764:         # TODO: replace with a more general connector hook for keeping the
+  765:         # scheduler alive (e.g. extend has_unfinished_requests).
+  766:         return False
+  767: 
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/base.py L787-L815 ===
+  787:     @classmethod
+  788:     def requires_piecewise_for_cudagraph(cls, extra_config: dict[str, Any]) -> bool:
+  789:         """Check if this connector requires PIECEWISE CUDA graph mode.
+  790: 
+  791:         Connectors that use asynchronous layer-by-layer operations
+  792:         (wait_for_layer_load/save_kv_layer) should override this method
+  793:         to return True when those operations are enabled. These operations
+  794:         cannot be captured in CUDA graphs and will be skipped during replay,
+  795:         causing data races. PIECEWISE mode allows Python code to execute
+  796:         between graph pieces, ensuring proper synchronization.
+  797: 
+  798:         Args:
+  799:             extra_config: The kv_connector_extra_config dict from
+  800:                 KVTransferConfig.
+  801: 
+  802:         Returns:
+  803:             True if this connector requires PIECEWISE CUDA graph mode,
+  804:             False otherwise.
+  805: 
+  806:         """
+  807:         return False
+  808: 
+  809:     def get_finished_count(self) -> int | None:
+  810:         """Get the count of requests expected to complete send/receive operations
+  811:         via this connector. This method is used to initialize the
+  812:         KVOutputAggregator, overwriting the default world_size.
+  813: 
+  814:         Returns:
+  815:             int: expected sending or receiving completion count.

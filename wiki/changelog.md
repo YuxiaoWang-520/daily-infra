@@ -7,6 +7,9 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | `04.09` | — | [第 4 章](04-inference-serving/README.md) | [投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](04-inference-serving/09-speculative-decoding-verification/README.md) |
+| 2026-12-02 | `04.08` | — | [第 4 章](04-inference-serving/README.md) | [Prefill 与 Decode 为什么要分离部署（PD Disaggregation），KV 传输瓶颈在哪里？](04-inference-serving/08-prefill-decode-disaggregation/README.md) |
+| 2026-12-02 | `04.07` | — | [第 4 章](04-inference-serving/README.md) | [在线推理压测怎样区分开环与闭环，吞吐和尾延迟为何可能误导容量规划？](04-inference-serving/07-serving-benchmark-open-vs-closed-loop/README.md) |
 | 2026-12-02 | `08.06` | — | [第 8 章](08-quantization/README.md) | [KV Cache 量化怎样与分页块表和 Attention 结合，上线前应如何设计精度与吞吐验收？](08-quantization/06-kv-cache-quantization-and-serving/README.md) |
 | 2026-12-02 | `08.05` | — | [第 8 章](08-quantization/README.md) | [为什么朴素的“先反量化再矩阵乘”反而更慢，量化 GEMM 的打包布局与融合算子如何设计？](08-quantization/05-quantized-gemm-kernels-and-layout/README.md) |
 | 2026-12-02 | `08.04` | — | [第 8 章](08-quantization/README.md) | [FP8（E4M3／E5M2）与 INT8 有何区别，延迟缩放、动态缩放与块级缩放怎样影响硬件执行？](08-quantization/04-fp8-quantization-and-scaling/README.md) |

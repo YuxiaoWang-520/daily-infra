@@ -1,0 +1,162 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py L49-L206 ===
+   49:     def start_load_kv(self, metadata: NixlConnectorMetadata):
+   50:         """Start loading by triggering non-blocking nixl_xfer.
+   51:         We check for these trnxs to complete in each step().
+   52:         """
+   53:         # Heartbeats keep P's blocks alive while requests wait on D. Sent first so
+   54:         # replicated-PCP ranks > 0 (which return early) and this step's reads see
+   55:         # this round's renewals.
+   56:         self._send_heartbeats(metadata)
+   57: 
+   58:         for req_id, meta in metadata.reqs_to_recv.items():
+   59:             meta.local_physical_block_ids = self._logical_to_kernel_block_ids(
+   60:                 meta.local_block_ids, self._physical_blocks_per_logical_kv_block
+   61:             )
+   62:             assert meta.remote is not None
+   63:             # Remote block IDs are kept logical here; expanded in
+   64:             # _read_blocks_for_req using the remote engine's phys ratio.
+   65:             remote_engine_id = meta.remote.engine_id
+   66:             logger.debug(
+   67:                 "start_load_kv for request %s from remote engine %s. "
+   68:                 "Num local_block_ids: %s. Num remote_block_ids: %s. ",
+   69:                 req_id,
+   70:                 remote_engine_id,
+   71:                 len(meta.local_physical_block_ids),
+   72:                 len(meta.remote.block_ids),
+   73:             )
+   74:             # Full local hits and aborted cleanup only notify P; no recv is awaited.
+   75:             # On a full local hit:
+   76:             # - Notification failure must not fail the request: its KV is local.
+   77:             # - Receive completion must not be reported: num_external_tokens == 0,
+   78:             #   so the scheduler never entered WAITING_FOR_REMOTE_KVS to begin with.
+   79:             # Aborted cleanup requests have already been removed from the scheduler.
+   80:             if meta.awaiting_kvs or any(meta.local_block_ids):
+   81:                 self._recving_metadata[req_id] = meta
+   82:             self._read_blocks_for_req(req_id, meta)
+   83: 
+   84:         # Start transfers for requests whose handshakes have now finished.
+   85:         while not self._ready_requests.empty():
+   86:             self._read_blocks_for_req(*self._ready_requests.get_nowait())
+   87: 
+   88:         if self.pcp_rank > 0 and not self.pcp_dcp_sharded:
+   89:             # Replicated-KV PCP: only PCP rank 0 serves the KV, so this rank
+   90:             # has nothing to send. Report the requests as sent right away so
+   91:             # the scheduler-side aggregation (world_size workers, and any
+   92:             # sibling connector inside a MultiConnector) still completes.
+   93:             self._replicated_pcp_done_sending.update(metadata.reqs_to_send)
+   94:             self._step_housekeeping()
+   95:             return
+   96: 
+   97:         # Keep around the requests that have been part of a batch. This is
+   98:         # needed because async scheduling pushes the misalignment between the
+   99:         # moment in which requests expiration is set (P side) and the moment in
+  100:         # which blocks are read from D. As P can now more easily lag behind D
+  101:         # while processing the next batch, we make sure to only set an
+  102:         # expiration for requests that have not been read from D yet.
+  103:         for req_id in metadata.reqs_in_batch:
+  104:             self._reqs_to_process.add(req_id)
+  105: 
+  106:         # Remove all requests that are not to be processed (eg aborted).
+  107:         for req_id in metadata.reqs_not_processed:
+  108:             self._reqs_to_process.discard(req_id)
+  109:             # We should never get an abort after setting an expiry timer
+  110:             assert req_id not in self._reqs_to_send
+  111: 
+  112:         # Add to requests that are waiting to be read and track expiration.
+  113:         # Deadlines are stamped with the scheduler process's perf_counter,
+  114:         # which is not comparable to ours when the worker runs in another
+  115:         # process on another node (perf_counter epochs differ by boot time).
+  116:         # Rebase the remaining TTL onto our clock; broadcast latency only
+  117:         # lengthens the lease, which is the safe direction. A cross-node
+  118:         # epoch gap larger than the TTL otherwise expires the lease on
+  119:         # arrival and the blocks are freed before D reads them.
+  120:         now_local = time.perf_counter()
+  121:         for req_id, expiration_time in metadata.reqs_to_send.items():
+  122:             if req_id in self._reqs_to_process:
+  123:                 if metadata.scheduler_clock:
+  124:                     expiration_time = now_local + (
+  125:                         expiration_time - metadata.scheduler_clock
+  126:                     )
+  127:                 self._reqs_to_send[req_id] = expiration_time
+  128: 
+  129:         self._step_housekeeping()
+  130: 
+  131:     def _is_remote_read_expired(self, meta: ReqMeta) -> bool:
+  132:         """Whether the remote's lease on the blocks has (nearly) run out, after
+  133:         which they may hold other requests' KV. Uses the exported deadline, rebased
+  134:         by the clock offset and extended by our heartbeats' renewals."""
+  135:         remote = meta.remote
+  136:         assert remote is not None
+  137:         clock_offset = self._engine_clock_offset.get(remote.engine_id)
+  138:         # No read for a full local hit; no deadline (older peer): read as before.
+  139:         if (
+  140:             not meta.local_physical_block_ids
+  141:             or remote.blocks_expiry_time is None
+  142:             or clock_offset is None
+  143:         ):
+  144:             return False
+  145:         deadline = max(
+  146:             remote.blocks_expiry_time - clock_offset,
+  147:             self._remote_leases.get((remote.engine_id, remote.request_id), -math.inf),
+  148:         )
+  149:         return time.perf_counter() + self._lease_safety_margin >= deadline
+  150: 
+  151:     def _get_lease_lapsed_recvs(self, done_recving: set[ReqId]) -> set[ReqId]:
+  152:         """Completed reads that may have overlapped the remote's lease expiry,
+  153:         so the blocks could have been recycled while being read."""
+  154:         lapsed: set[ReqId] = set()
+  155:         for req_id in done_recving:
+  156:             meta = self._recving_metadata.get(req_id)
+  157:             if meta is None or meta.remote is None:
+  158:                 continue
+  159:             # Completion is observed no earlier than it happened: conservative.
+  160:             if self._is_remote_read_expired(meta):
+  161:                 logger.debug(
+  162:                     "Lease of %s (remote %s on engine %s) may have run out "
+  163:                     "before its read completed",
+  164:                     req_id,
+  165:                     meta.remote.request_id,
+  166:                     meta.remote.engine_id,
+  167:                 )
+  168:                 self.xfer_stats.record_declined_expired_read()
+  169:                 lapsed.add(req_id)
+  170:         return lapsed
+  171: 
+  172:     def _read_blocks_for_req(self, req_id: str, meta: ReqMeta):
+  173:         assert meta.remote is not None and self.transfer_topo is not None
+  174:         engine_id = meta.remote.engine_id
+  175:         if engine_id in self._invalid_remote_engines:
+  176:             self._handle_failed_transfer(
+  177:                 req_id, None, self._recv_failures, record_failed_transfer=False
+  178:             )
+  179:             return
+  180:         generation = meta.remote.registration_generation
+  181:         if self._remote_registration_generations.get(engine_id, 0) < generation:
+  182:             # The remote registered its KV cache again, eg after a sleep.
+  183:             if engine_id in self._remote_agents:
+  184:                 self._cleanup_remote_engine(engine_id, log_eviction=False)
+  185:             self._remote_registration_generations[engine_id] = generation
+  186:         if engine_id not in self._remote_agents:
+  187:             # Also re-handshakes queued requests that outlived invalid-peer cleanup.
+  188:             self._background_nixl_handshake(req_id, engine_id, meta)
+  189:             return
+  190:         if self._is_remote_read_expired(meta):
+  191:             # Warn once per engine; each decline is counted and debug-logged.
+  192:             logger.warning_once(
+  193:                 "Declining remote KV reads from engine %s whose lease ran out "
+  194:                 "before the read (router held the request longer than "
+  195:                 "kv_lease_duration?); kv_load_failure_policy applies. Counted "
+  196:                 "in vllm:nixl_num_declined_expired_reads.",
+  197:                 engine_id,
+  198:             )
+  199:             logger.debug(
+  200:                 "Declined expired remote read for %s (remote %s on engine %s)",
+  201:                 req_id,
+  202:                 meta.remote.request_id,
+  203:                 engine_id,
+  204:             )
+  205:             self.xfer_stats.record_declined_expired_read()
+  206:             # Reported separately from transport failures, so only the state

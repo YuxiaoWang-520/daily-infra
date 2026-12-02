@@ -1,0 +1,32 @@
+test_70b_gqa_exact_byte_ledger (test_answers.TestExercise1KVTransferOverlap.test_70b_gqa_exact_byte_ledger) ... ok
+test_closed_form_matches_discrete_pipeline (test_answers.TestExercise1KVTransferOverlap.test_closed_form_matches_discrete_pipeline)
+Verify two-stage flow-shop identity across compute- and network-bound. ... ok
+test_crossover_bandwidth_exact_boundary (test_answers.TestExercise1KVTransferOverlap.test_crossover_bandwidth_exact_boundary)
+Above B* transfer is hidden behind compute; below B* it is exposed. ... ok
+test_exercise1_invalid_inputs (test_answers.TestExercise1KVTransferOverlap.test_exercise1_invalid_inputs) ... ok
+test_fp8_halves_transfer_time_and_crossover (test_answers.TestExercise1KVTransferOverlap.test_fp8_halves_transfer_time_and_crossover) ... ok
+test_parallel_rail_links_scale_bandwidth_linearly (test_answers.TestExercise1KVTransferOverlap.test_parallel_rail_links_scale_bandwidth_linearly)
+Multi-rail NICs (num_parallel_links > 1) scale aggregate BW linearly. ... ok
+test_single_layer_always_exposed (test_answers.TestExercise1KVTransferOverlap.test_single_layer_always_exposed)
+For L=1, transfer cannot overlap behind compute even with zero overhead. ... ok
+test_small_prompt_layerwise_overhead_fallback (test_answers.TestExercise1KVTransferOverlap.test_small_prompt_layerwise_overhead_fallback)
+Mirror Splitwise: tiny prompts can be slower layer-wise than sequential. ... ok
+test_heterogeneous_tp_budget (test_answers.TestExercise2PlannerAndLeaseSim.test_heterogeneous_tp_budget)
+Verify hetero TP_P != TP_D planning respects total GPU budget. ... ok
+test_kv_capacity_constraint_and_balanced_bottleneck (test_answers.TestExercise2PlannerAndLeaseSim.test_kv_capacity_constraint_and_balanced_bottleneck)
+Tight KV memory caps decode QPS via Little's Law; exact match -> balanced. ... ok
+test_lease_policies_catch_stranding_corruption_and_guard (test_answers.TestExercise2PlannerAndLeaseSim.test_lease_policies_catch_stranding_corruption_and_guard) ... ok
+test_pd_ratio_shifts_sharply_between_rag_and_cot (test_answers.TestExercise2PlannerAndLeaseSim.test_pd_ratio_shifts_sharply_between_rag_and_cot) ... ok
+test_post_read_expired_guard_records_read_end (test_answers.TestExercise2PlannerAndLeaseSim.test_post_read_expired_guard_records_read_end)
+Read starting safely then lapsing mid-read triggers post-read guard. ... ok
+test_pre_read_decline_stops_zombie_heartbeats_and_clears_read_end (test_answers.TestExercise2PlannerAndLeaseSim.test_pre_read_decline_stops_zombie_heartbeats_and_clears_read_end)
+D stops heartbeating past modelled_expiry and sets read_end_s=None. ... ok
+test_small_auto_scaled_coloc_kv_cap_no_zero_division (test_answers.TestExercise2PlannerAndLeaseSim.test_small_auto_scaled_coloc_kv_cap_no_zero_division)
+Auto-scaled coloc_kv_cap < 0.5 must stay positive float, not round to 0. ... ok
+test_validation_and_cli_safety (test_answers.TestExercise2PlannerAndLeaseSim.test_validation_and_cli_safety)
+Verify NaN crash times, bad policy, negative HB, and CLI x-mode guard. ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.039s
+
+OK

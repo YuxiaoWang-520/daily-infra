@@ -1,0 +1,47 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py:L32-L73 ===
+   32: class StandaloneARSpeculator(AutoRegressiveSpeculator):
+   33:     """Standalone autoregressive (AR) drafting with a separate smaller LM.
+   34: 
+   35:     Unlike Eagle, the draft model runs fully independently of the target model.
+   36:     Step 0 builds an expanded buffer (accepted + correction token + rejected
+   37:     slots) via a Triton kernel; steps 1..k-1 are single-token decode steps.
+   38:     """
+   39: 
+   40:     def __init__(self, vllm_config: VllmConfig, device: torch.device):
+   41:         super().__init__(vllm_config, device)
+   42: 
+   43:         # draft_max_seq_len is read by the parent's attention metadata builder.
+   44:         # Standalone AR drafting doesn't do per-batch adjustment; cap at max.
+   45:         self.draft_max_seq_len = self.max_model_len
+   46: 
+   47:         # GPU-side arange for decode query_start_loc initialisation.
+   48:         self.arange_gpu = torch.arange(
+   49:             self.max_num_reqs + 1, dtype=torch.int32, device=device
+   50:         )
+   51:         _expanded_max = self.max_num_tokens + self.max_num_reqs
+   52:         self.expanded_input_ids = torch.zeros(
+   53:             _expanded_max, dtype=torch.int32, device=device
+   54:         )
+   55:         self.expanded_positions = torch.zeros(
+   56:             _expanded_max, dtype=torch.int64, device=device
+   57:         )
+   58:         self.expanded_slot_mappings: torch.Tensor
+   59:         self.supports_mm_inputs = False
+   60: 
+   61:     def init_cudagraph_manager(self, cudagraph_mode: CUDAGraphMode) -> None:
+   62:         # The expanded prefill adds a correction token to each request.
+   63:         self.prefill_cudagraph_manager = SpeculatorCudaGraphManager(
+   64:             self.vllm_config,
+   65:             self.device,
+   66:             cudagraph_mode,
+   67:             self.vllm_config.get_decode_cudagraph_query_lens(
+   68:                 self.num_speculative_steps + 2
+   69:             ),
+   70:             varlen_decode=self.enable_adaptive_verification,
+   71:         )
+   72:         super().init_cudagraph_manager(cudagraph_mode)
+   73: 

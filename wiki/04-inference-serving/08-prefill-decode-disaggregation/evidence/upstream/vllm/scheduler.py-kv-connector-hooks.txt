@@ -1,0 +1,115 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/sched/scheduler.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/v1/core/sched/scheduler.py L1185-L1206 ===
+ 1185:                         # Present a block-aligned local hit to the connector so
+ 1186:                         # a strictly longer remote hit can supersede a local
+ 1187:                         # sub-block tail without racing its copy-on-write.
+ 1188:                         partial_tail = num_new_local_computed_tokens % self.block_size
+ 1189:                         block_aligned_local = (
+ 1190:                             num_new_local_computed_tokens - partial_tail
+ 1191:                         )
+ 1192:                         ext_tokens, load_kv_async = (
+ 1193:                             self.connector.get_num_new_matched_tokens(
+ 1194:                                 request, block_aligned_local
+ 1195:                             )
+ 1196:                         )
+ 1197:                         if request.skip_reading_external_kv:
+ 1198:                             ext_tokens, load_kv_async = 0, False
+ 1199: 
+ 1200:                         if ext_tokens is None:
+ 1201:                             # The request cannot be scheduled because
+ 1202:                             # the KVConnector couldn't determine
+ 1203:                             # the number of matched tokens.
+ 1204:                             skip_request(request_queue)
+ 1205:                             continue
+ 1206: 
+
+=== vllm/v1/core/sched/scheduler.py L1555-L1575 ===
+ 1555:                         load_kv_async
+ 1556:                         and self.defer_async_loads
+ 1557:                         and self.sched_step_seq > self.processed_step_seq
+ 1558:                     )
+ 1559:                     if defer_load:
+ 1560:                         request.last_sched_seq = self.sched_step_seq
+ 1561:                         self.deferred_loads[request_id] = (
+ 1562:                             self.sched_step_seq,
+ 1563:                             num_external_computed_tokens,
+ 1564:                             connector_prefix_cache_queries,
+ 1565:                             connector_prefix_cache_hits,
+ 1566:                         )
+ 1567:                     else:
+ 1568:                         self.connector.update_state_after_alloc(
+ 1569:                             request,
+ 1570:                             self.kv_cache_manager.get_blocks(request_id),
+ 1571:                             num_external_computed_tokens,
+ 1572:                         )
+ 1573:                     if (
+ 1574:                         self.connector_prefix_cache_stats is not None
+ 1575:                         and connector_prefix_cache_queries != 0
+
+=== vllm/v1/core/sched/scheduler.py L1864-L1868 ===
+ 1864:     def _build_kv_connector_meta(
+ 1865:         self, connector: KVConnectorBase_V1, scheduler_output: SchedulerOutput
+ 1866:     ) -> KVConnectorMetadata:
+ 1867:         return connector.build_connector_meta(scheduler_output)
+ 1868: 
+
+=== vllm/v1/core/sched/scheduler.py L3670-L3726 ===
+ 3670:         """Invoke the KV connector request_finished() method if applicable.
+ 3671: 
+ 3672:         Returns optional kv transfer parameters to be included with the
+ 3673:         request outputs.
+ 3674:         """
+ 3675:         if self.connector is None:
+ 3676:             return False, None
+ 3677: 
+ 3678:         finished_partial_tails: list[tuple[int, int, int]] = []
+ 3679:         kv_transfer_config = self.vllm_config.kv_transfer_config
+ 3680:         if kv_transfer_config is not None and kv_transfer_config.is_kv_producer:
+ 3681:             finished_partial_tails = (
+ 3682:                 self.kv_cache_manager.finalize_partial_tail_offloads(request)
+ 3683:             )
+ 3684: 
+ 3685:         # Free any out-of-window prefix blocks before we hand the block table to
+ 3686:         # the connector, on the processed-token basis (see `allocate_slots`).
+ 3687:         self.kv_cache_manager.remove_skipped_blocks(
+ 3688:             request_id=request.request_id,
+ 3689:             processed_computed_tokens=max(
+ 3690:                 0, request.num_computed_tokens - request.num_in_flight_tokens
+ 3691:             ),
+ 3692:             num_prompt_tokens=request.num_prompt_tokens,
+ 3693:         )
+ 3694: 
+ 3695:         block_ids = self.kv_cache_manager.get_block_ids_for_computed_tokens(
+ 3696:             request_id=request.request_id,
+ 3697:             num_computed_tokens=request.num_computed_tokens,
+ 3698:         )
+ 3699:         partial_tail_delay = False
+ 3700:         if finished_partial_tails:
+ 3701:             partial_tail_delay = self.connector.register_finished_partial_tail(
+ 3702:                 request,
+ 3703:                 block_ids,
+ 3704:                 finished_partial_tails,
+ 3705:             )
+ 3706: 
+ 3707:         if not isinstance(self.connector, SupportsHMA):
+ 3708:             # NOTE(Kuntai): We should deprecate this code path after we enforce
+ 3709:             # all connectors to support HMA.
+ 3710:             # Hybrid memory allocator should be already turned off for this
+ 3711:             # code path, but let's double-check here.
+ 3712:             assert len(self.kv_cache_config.kv_cache_groups) == 1
+ 3713:             delay_free, kv_xfer_params = self.connector.request_finished(
+ 3714:                 request, block_ids[0]
+ 3715:             )
+ 3716:         else:
+ 3717:             delay_free, kv_xfer_params = self.connector.request_finished_all_groups(
+ 3718:                 request, block_ids
+ 3719:             )
+ 3720:         if kv_xfer_params is not None and request.mrope_position_delta is not None:
+ 3721:             kv_xfer_params = {
+ 3722:                 **kv_xfer_params,
+ 3723:                 MROPE_POSITION_DELTA_KEY: request.mrope_position_delta,
+ 3724:             }
+ 3725:         return delay_free or partial_tail_delay, kv_xfer_params
+ 3726: 

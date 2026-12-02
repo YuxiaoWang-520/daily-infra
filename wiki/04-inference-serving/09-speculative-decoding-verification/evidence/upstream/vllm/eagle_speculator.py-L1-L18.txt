@@ -1,0 +1,23 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/eagle/speculator.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/worker/gpu/spec_decode/eagle/speculator.py:L1-L18 ===
+    1: # SPDX-License-Identifier: Apache-2.0
+    2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    3: 
+    4: import torch.nn as nn
+    5: 
+    6: from vllm.v1.worker.gpu.spec_decode.eagle.utils import load_eagle_model
+    7: from vllm.v1.worker.gpu.spec_decode.target_dependent_ar.speculator import (
+    8:     TargetDependentARSpeculator,
+    9: )
+   10: 
+   11: 
+   12: class EagleSpeculator(TargetDependentARSpeculator):
+   13:     def load_draft_model(
+   14:         self,
+   15:         target_model: nn.Module,
+   16:         target_attn_layer_names: set[str],
+   17:     ) -> nn.Module:
+   18:         return load_eagle_model(target_model, self.vllm_config)

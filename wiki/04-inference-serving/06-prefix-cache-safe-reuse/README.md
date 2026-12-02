@@ -16,7 +16,7 @@ source_checked_at: "2026-11-02T11:15:49+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 4 章：大模型推理引擎与服务调度](../README.md) ｜ 本节编号：`04.06`（原第 16 篇） ｜ 发布日期：`2026-11-02`
-> 上一节：[长 Prompt 干扰与 Chunked Prefill](../05-chunked-prefill-interference/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[长 Prompt 干扰与 Chunked Prefill](../05-chunked-prefill-interference/README.md) ｜ 下一节：[在线推理压测开环 vs 闭环与容量规划](../07-serving-benchmark-open-vs-closed-loop/README.md) ｜ [全书总目录](../../index.md)
 
 > 多条请求可以复用同一段前缀已经算好的 KV，省去重复处理这段输入的工作。前提是模型与计算语义兼容、从开头到复用边界的有效输入相同、缓存仍然有效，并且请求属于允许共享的范围。
 >

@@ -1,0 +1,53 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/lmcache_connector.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/lmcache_connector.py L165-L213 ===
+  165: 
+  166:         """
+  167:         self._lmcache_engine.start_load_kv(forward_context, **kwargs)
+  168: 
+  169:     def wait_for_layer_load(self, layer_name: str) -> None:
+  170:         """Block until the KV for a specific layer is loaded into vLLM's
+  171:         paged buffer. This is called from within attention layer to ensure
+  172:         async copying from start_load_kv is complete.
+  173: 
+  174:         This interface will be useful for layer-by-layer pipelining.
+  175: 
+  176:         Args:
+  177:             layer_name: the name of that layer
+  178: 
+  179:         """
+  180:         self._lmcache_engine.wait_for_layer_load(layer_name)
+  181: 
+  182:     def save_kv_layer(
+  183:         self,
+  184:         layer_name: str,
+  185:         kv_layer: torch.Tensor,
+  186:         attn_metadata: AttentionMetadata,
+  187:         **kwargs: Any,
+  188:     ) -> None:
+  189:         """Start saving the a layer of KV cache from vLLM's paged buffer
+  190:         to the connector. This is called from within attention layer to
+  191:         enable async copying during execution.
+  192: 
+  193:         Args:
+  194:             layer_name (str): the name of the layer.
+  195:             kv_layer (torch.Tensor): the paged KV buffer of the current
+  196:                 layer in vLLM.
+  197:             attn_metadata (AttentionMetadata): the attention metadata.
+  198:             **kwargs: additional arguments for the save operation.
+  199: 
+  200:         """
+  201:         self._lmcache_engine.save_kv_layer(
+  202:             layer_name, kv_layer, attn_metadata, **kwargs
+  203:         )
+  204: 
+  205:     def wait_for_save(self):
+  206:         """Block until all the save operations is done. This is called
+  207:         as the forward context exits to ensure that the async saving
+  208:         from save_kv_layer is complete before finishing the forward.
+  209: 
+  210:         This prevents overwrites of paged KV buffer before saving done.
+  211:         """
+  212:         self._lmcache_engine.wait_for_save()
+  213: 

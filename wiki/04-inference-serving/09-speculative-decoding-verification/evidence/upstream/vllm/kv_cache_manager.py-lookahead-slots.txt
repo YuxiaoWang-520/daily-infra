@@ -1,0 +1,103 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/kv_cache_manager.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/core/kv_cache_manager.py:L428-L525 ===
+  428:     def allocate_slots(
+  429:         self,
+  430:         request: Request,
+  431:         num_new_tokens: int,
+  432:         num_new_computed_tokens: int = 0,
+  433:         new_computed_blocks: KVCacheBlocks | None = None,
+  434:         num_lookahead_tokens: int = 0,
+  435:         num_external_computed_tokens: int = 0,
+  436:         delay_cache_blocks: bool = False,
+  437:         num_encoder_tokens: int = 0,
+  438:         full_sequence_must_fit: bool = False,
+  439:         reserved_blocks: int = 0,
+  440:         has_scheduled_reqs: bool = True,
+  441:         skip_zeroing_group_ids: tuple[int, ...] = (),
+  442:     ) -> KVCacheBlocks | None:
+  443:         """Add slots for a request with new tokens to append.
+  444: 
+  445:         Args:
+  446:             request: The request to allocate slots.
+  447:             num_new_tokens: The number of new tokens to be allocated and computed.
+  448:             num_new_computed_tokens: The number of new computed tokens just
+  449:                 hitting the prefix caching, excluding external tokens.
+  450:             new_computed_blocks: The cached blocks for the above new computed
+  451:                 tokens, grouped as a tuple by kv cache groups.
+  452:             num_lookahead_tokens: The number of speculative tokens to allocate.
+  453:                 This is used by spec decode proposers with kv-cache such
+  454:                 as eagle.
+  455:             num_external_computed_tokens: The number of tokens that their
+  456:                 KV caches are not cached by vLLM but cached by the connector.
+  457:             delay_cache_blocks: Whether to skip caching the blocks. This is
+  458:                 used by P/D when allocating blocks used in a KV transfer
+  459:                 which will complete in a future step.
+  460:             num_encoder_tokens: The number of encoder tokens to allocate for
+  461:                 cross-attention in encoder-decoder models(e.g., Whisper).
+  462:                 For decoder-only models, this should be 0.
+  463:             full_sequence_must_fit: Only allocate blocks if the KV cache has enough
+  464:                 free blocks to hold the full sequence, accounting for prefix cache hits
+  465:                 and sliding window. Used as an admission gate to prevent over-admitting
+  466:                 requests when chunked prefill would otherwise only check the first chunk
+  467:             reserved_blocks: Number of free blocks that must be left available for
+  468:                 other in-flight sequences to complete. The actual allocation is only
+  469:                 made if it fits within (free blocks - reserved_blocks). Used to gate
+  470:                 async KV-connector loads so their initial allocation cannot consume
+  471:                 blocks an already in-flight (prefilling) sequence is relying on.
+  472:             has_scheduled_reqs: Whether any requests are already scheduled to run
+  473:                 this step, controls whether watermark is applied.
+  474:             skip_zeroing_group_ids: Groups whose external-token blocks will be
+  475:                 written by an async load and must not be zeroed concurrently.
+  476: 
+  477:         Blocks layout:
+  478:         ```
+  479:         ----------------------------------------------------------------------
+  480:         | < comp > | < new_comp > | < ext_comp >  | < new >  | < lookahead > |
+  481:         ----------------------------------------------------------------------
+  482:                                                   |   < to be computed >     |
+  483:         ----------------------------------------------------------------------
+  484:                                   |            < to be allocated >           |
+  485:         ----------------------------------------------------------------------
+  486:                                   | < to be cached (roughly, |
+  487:                                   | details below)>          |
+  488:         ----------------------------------------------------------------------
+  489:         | Prefix-cached tokens from either vLLM   |
+  490:         | or connector. Can be safely removed if  |
+  491:         | they are outside sliding window.        |
+  492:         ----------------------------------------------------------------------
+  493:         |   < cached by vLLM >    | not cached by |
+  494:                                   | vLLM, but     |
+  495:         | ref_cnt  | ref_cnt not  | cached by     |
+  496:         | increased| increased yet| connector     |
+  497:         ----------------------------------------------------------------------
+  498:         ```
+  499: 
+  500:         Abbreviations:
+  501: 
+  502:         ```
+  503:         comp      = request.num_computed_tokens
+  504:         new_comp  = num_new_computed_tokens
+  505:                   = len(new_computed_blocks) * block_size
+  506:         ext_comp  = num_external_computed_tokens, cached by the connector
+  507:         new       = num_new_tokens, including unverified draft tokens
+  508:         lookahead = num_lookahead_tokens
+  509:         ```
+  510: 
+  511:         NOTE: for new tokens which include both verified and unverified draft
+  512:         tokens, we only cache the verified tokens (by capping the number at
+  513:         `request.num_tokens`).
+  514: 
+  515:         The allocation has three stages:
+  516:         - Free unnecessary blocks in `comp` and check
+  517:            if we have sufficient free blocks (return None if not).
+  518:         - Handle prefix tokens (`comp + new_comp + ext_comp`):
+  519:             - Free unnecessary blocks (e.g. outside sliding window)
+  520:             - Allocate new blocks for `ext_comp` tokens inside
+  521:               sliding window
+  522:         - Allocate new blocks for tokens to be computed (`new + lookahead`)
+  523: 
+  524:         Returns:
+  525:             A list of new allocated blocks.

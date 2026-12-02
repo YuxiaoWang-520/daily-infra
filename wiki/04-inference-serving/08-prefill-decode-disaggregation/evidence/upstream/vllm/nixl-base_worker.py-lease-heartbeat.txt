@@ -1,0 +1,68 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+
+=== vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py L3680-L3743 ===
+ 3680:     def _step_housekeeping(self) -> None:
+ 3681:         """Per-step work kept out of get_transfer_results(), which may be
+ 3682:         polled between steps. Called at the end of start_load_kv()."""
+ 3683:         # Reap expired leases, so as not to strand blocks on remote.
+ 3684:         self._reap_expired_send_leases(self._expired_send_reqs)
+ 3685:         self._cleanup_remote_engines()
+ 3686: 
+ 3687:     def _reap_expired_send_leases(self, done_sending: set[str]) -> None:
+ 3688:         """Reclaim expired send-side KV leases into `done_sending`.
+ 3689: 
+ 3690:         `_reqs_to_send` is not ordered by expiry: heartbeats update the
+ 3691:         deadline in place, and mixed TTLs share the map, so a live head
+ 3692:         entry can sit in front of already-expired ones. Scan every entry
+ 3693:         rather than stopping at the first still-live request.
+ 3694:         """
+ 3695:         if not self._reqs_to_send:
+ 3696:             return
+ 3697:         now = time.perf_counter()
+ 3698:         # Blocks still being sent stay leased until their transfer ends.
+ 3699:         expired = [
+ 3700:             req_id
+ 3701:             for req_id, expires in self._reqs_to_send.items()
+ 3702:             if now >= expires and not self._has_inflight_send(req_id)
+ 3703:         ]
+ 3704:         for req_id in expired:
+ 3705:             count = self.consumer_notification_counts_by_req.pop(req_id, 0)
+ 3706:             self.expected_consumer_notifications_by_req.pop(req_id, None)
+ 3707:             self.xfer_stats.record_kv_expired_req()
+ 3708:             logger.warning(
+ 3709:                 "Releasing expired KV blocks for request %s which were "
+ 3710:                 "retrieved by %d remote worker(s) before lease expired.",
+ 3711:                 req_id,
+ 3712:                 count,
+ 3713:             )
+ 3714:             self._reqs_to_process.remove(req_id)
+ 3715:             del self._reqs_to_send[req_id]
+ 3716:             done_sending.add(req_id)
+ 3717: 
+ 3718:     def _has_inflight_send(self, req_id: str) -> bool:
+ 3719:         """Whether this worker is still sending the request's KV blocks."""
+ 3720:         return False
+ 3721: 
+ 3722:     def _handle_heartbeat(self, payload: str) -> None:
+ 3723:         """Extend leases for requests referenced in a heartbeat.
+ 3724: 
+ 3725:         Args:
+ 3726:             payload: comma-separated P-side request IDs, e.g.
+ 3727:                      "req_abc,req_def".
+ 3728: 
+ 3729:         """
+ 3730:         new_expiry = time.perf_counter() + self._lease_extension
+ 3731:         for req_id in payload.split(","):
+ 3732:             if req_id in self._reqs_to_send:
+ 3733:                 old = self._reqs_to_send[req_id]
+ 3734:                 self._reqs_to_send[req_id] = max(old, new_expiry)
+ 3735:                 logger.debug(
+ 3736:                     "Heartbeat extended lease for request %s "
+ 3737:                     "by %ds (old_expiry=%.1f, new_expiry=%.1f)",
+ 3738:                     req_id,
+ 3739:                     self._lease_extension,
+ 3740:                     old,
+ 3741:                     new_expiry,
+ 3742:                 )
+ 3743: 

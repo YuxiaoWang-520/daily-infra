@@ -1,0 +1,181 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/model_runner.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/worker/gpu/model_runner.py:L1783-L1810 ===
+ 1783:         sampler_output: SamplerOutput | None
+ 1784:         if input_batch.num_reqs == 0:
+ 1785:             # This rank owns no requests this step. It contributes an
+ 1786:             # all-padding block to the gather below.
+ 1787:             sampler_output = None
+ 1788:         elif input_batch.num_draft_tokens == 0 or self.rejection_sampler is None:
+ 1789:             assert self.sampler is not None
+ 1790:             sampler_output = self.sampler(logits, input_batch)
+ 1791:         else:
+ 1792:             # Rejection sampling for spec decoding.
+ 1793:             assert self.rejection_sampler is not None
+ 1794:             assert self.speculator is not None
+ 1795:             sampler_output = self.rejection_sampler(
+ 1796:                 logits,
+ 1797:                 input_batch,
+ 1798:                 # Draft logits are needed for probabilistic rejection sampling.
+ 1799:                 self.speculator.draft_logits,
+ 1800:             )
+ 1801: 
+ 1802:         if shard_metadata is not None:
+ 1803:             # Gather the sharded sampler outputs from the TP ranks into a single
+ 1804:             # sampler output.
+ 1805:             assert self.sampler is not None
+ 1806:             sampler_output = gather_sampler_output(
+ 1807:                 sampler_output,
+ 1808:                 shard_metadata,
+ 1809:                 device=self.device,
+ 1810:                 global_batch=global_input_batch,
+
+=== vllm/v1/worker/gpu/model_runner.py:L2330-L2475 ===
+ 2330:         sampler_output, num_sampled, num_rejected = self.sample(
+ 2331:             hidden_states, input_batch, grammar_output
+ 2332:         )
+ 2333: 
+ 2334:         if self.pp_handler is not None:
+ 2335:             # Broadcast to non-last PP ranks (handles spec decode multi-token).
+ 2336:             self.pp_handler.broadcast(
+ 2337:                 sampler_output.sampled_token_ids,
+ 2338:                 num_sampled,
+ 2339:                 num_rejected,
+ 2340:                 input_batch,
+ 2341:             )
+ 2342: 
+ 2343:         assert self.prompt_logprobs_worker is not None
+ 2344:         prompt_logprobs_dict = self.prompt_logprobs_worker.compute_prompt_logprobs(
+ 2345:             self.model.compute_logits,
+ 2346:             hidden_states,
+ 2347:             input_batch,
+ 2348:             self.req_states.all_token_ids.gpu,
+ 2349:             self.req_states.num_computed_tokens.gpu,
+ 2350:             self.req_states.prompt_len.np,
+ 2351:         )
+ 2352:         prompt_token_id_logprobs_dict = (
+ 2353:             self.prompt_logprobs_worker.compute_prompt_token_id_logprobs(
+ 2354:                 self.model.compute_logits,
+ 2355:                 hidden_states,
+ 2356:                 input_batch,
+ 2357:                 self.req_states.prompt_len.np,
+ 2358:             )
+ 2359:         )
+ 2360: 
+ 2361:         # Prepare the model runner output.
+ 2362:         model_runner_output = ModelRunnerOutput(
+ 2363:             req_ids=input_batch.req_ids,
+ 2364:             sampled_token_ids=None,  # type: ignore
+ 2365:             prompt_logprobs_dict=prompt_logprobs_dict,  # type: ignore[arg-type]
+ 2366:             prompt_token_id_logprobs_dict=prompt_token_id_logprobs_dict,
+ 2367:             cudagraph_stats=cudagraph_stats,
+ 2368:         )
+ 2369:         pending_aux_output = None
+ 2370:         if self.aux_output_connector is not None:
+ 2371:             pending_aux_output = self.aux_output_connector.prepare_output(input_batch)
+ 2372: 
+ 2373:         num_drafted_tokens_per_req, num_verified_tokens_per_req = (
+ 2374:             self._get_num_drafted_and_verified(input_batch)
+ 2375:         )
+ 2376:         # Start async output copy here so that it can overlap with speculator proposal.
+ 2377:         async_output = AsyncOutput(
+ 2378:             model_runner_output=model_runner_output,
+ 2379:             sampler_output=sampler_output,
+ 2380:             num_sampled_tokens=num_sampled,
+ 2381:             main_stream=self.main_stream,
+ 2382:             copy_stream=self.output_copy_stream,
+ 2383:             check_ep_fault=self.check_ep_fault,
+ 2384:             pending_aux_output=pending_aux_output,
+ 2385:             num_drafted_tokens_per_req=num_drafted_tokens_per_req,
+ 2386:             num_verified_tokens_per_req=num_verified_tokens_per_req,
+ 2387:             take_kv_transfer_results=self.kv_connector.transfer_results_taker(),
+ 2388:         )
+ 2389: 
+ 2390:         # Collect KV transfer results now; finalize saves after the drafter runs.
+ 2391:         defer_kv_finalize = self.speculator is not None
+ 2392:         model_runner_output.kv_connector_output = self.kv_connector.post_forward(
+ 2393:             finished_req_ids, defer_finalize=defer_kv_finalize
+ 2394:         )
+ 2395: 
+ 2396:         mm_inputs: tuple[list[torch.Tensor], torch.Tensor] | None = None
+ 2397:         # The encoder runner exists only on the first PP rank, so later ranks
+ 2398:         # have no cached embeddings to gather.
+ 2399:         if (
+ 2400:             self.speculator is not None
+ 2401:             and self.speculator.supports_mm_inputs
+ 2402:             and self.model_state.supports_mm_inputs
+ 2403:         ):
+ 2404:             # Get cached multimodal embeddings for draft forward.
+ 2405:             # NOTE: This is done here because postprocess updates
+ 2406:             # num_computed_prefill_tokens.
+ 2407:             # The EAGLE/MTP drafter reads one position ahead of the target.
+ 2408:             # TODO(TheEpicDolphin): Gather MM embeddings for all speculative
+ 2409:             # steps during multi-module MTP.
+ 2410:             mm_inputs = self.model_state.gather_mm_embeddings(
+ 2411:                 input_batch, draft_lookahead=1
+ 2412:             )
+ 2413: 
+ 2414:         # Postprocess results and update request states.
+ 2415:         # NOTE: This is intentionally done after creating the AsyncOutput,
+ 2416:         # ensuring that `copy_event` is recorded before calling postprocess.
+ 2417:         # This sequencing may slightly reduce latency as async D2H copy does not
+ 2418:         # need to wait for the postprocess to finish.
+ 2419:         self.postprocess_sampled(
+ 2420:             input_batch.idx_mapping,
+ 2421:             sampler_output.sampled_token_ids,
+ 2422:             num_sampled,
+ 2423:             num_rejected,
+ 2424:             input_batch.query_start_loc,
+ 2425:         )
+ 2426: 
+ 2427:         if self.speculator is not None:
+ 2428:             assert self.sampler is not None
+ 2429:             if isinstance(self.speculator, DraftModelSpeculator):
+ 2430:                 self.speculator.prepare_propose(
+ 2431:                     input_batch, num_sampled, num_rejected, self.sampler
+ 2432:                 )
+ 2433:             spec_hidden_states = get_drafter_hidden_states(
+ 2434:                 self.model, draft_hidden_states
+ 2435:             )
+ 2436:             with self.draft_context():
+ 2437:                 draft_tokens = self.speculator.propose(
+ 2438:                     input_batch,
+ 2439:                     attn_metadata,
+ 2440:                     slot_mappings_by_layer,
+ 2441:                     spec_hidden_states,
+ 2442:                     aux_hidden_states,
+ 2443:                     num_sampled,
+ 2444:                     num_rejected,
+ 2445:                     self.req_states.last_sampled_tokens,
+ 2446:                     self.req_states.next_prefill_tokens,
+ 2447:                     self.sampler.sampling_states.temperature.gpu,
+ 2448:                     self.sampler.sampling_states.seeds.gpu,
+ 2449:                     num_speculative_tokens=num_spec_tokens,
+ 2450:                     dp_sync_state=dp_sync_state,
+ 2451:                     mm_inputs=mm_inputs,
+ 2452:                 )
+ 2453:             if self.pcp_manager is not None:
+ 2454:                 self.pcp_manager.sync_drafts(
+ 2455:                     draft_tokens, input_batch.idx_mapping, self.speculator.draft_logits
+ 2456:                 )
+ 2457:             if num_spec_tokens < self.num_speculative_steps:
+ 2458:                 draft_tokens[:, num_spec_tokens:] = -1
+ 2459:             self.req_states.draft_tokens[input_batch.idx_mapping] = draft_tokens
+ 2460:             if self.adaptive_verification is not None:
+ 2461:                 self.adaptive_verification.record_confidences(
+ 2462:                     self.speculator.draft_token_confidence_probs, input_batch
+ 2463:                 )
+ 2464: 
+ 2465:         if self.num_speculative_steps > 0:
+ 2466:             # Spec-decode and diffusion LLMs both use draft tokens but the latter does
+ 2467:             # not have a speculator (i.e. self.speculator is None)
+ 2468:             draft_tokens = self.req_states.draft_tokens[input_batch.idx_mapping]
+ 2469:             self.draft_tokens_handler.set_draft_tokens(
+ 2470:                 input_batch, draft_tokens[:, :num_spec_tokens]
+ 2471:             )
+ 2472:             # Drafts aren't used when none were proposed this step (e.g. skip_drafts).
+ 2473:             if self.pp_handler is not None and num_spec_tokens > 0:
+ 2474:                 self.pp_handler.broadcast_drafts(draft_tokens)
+ 2475: 

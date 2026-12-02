@@ -1,0 +1,520 @@
+{
+  "at": "2026-12-02T16:29:19.541557+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "dependencies": "Python standard library only (CPU)"
+  },
+  "exercise1": {
+    "textbook_3token_exact_residual": {
+      "target_p": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "draft_q": [
+        0.6,
+        0.3,
+        0.1
+      ],
+      "resample_mode": "residual",
+      "acceptance_prob": 0.8,
+      "rejection_prob": 0.19999999999999996,
+      "residual_p": [
+        0.0,
+        0.5000000000000001,
+        0.49999999999999994
+      ],
+      "output_p": [
+        0.4,
+        0.4,
+        0.19999999999999996
+      ],
+      "max_abs_error": 5.551115123125783e-17,
+      "total_variation_distance": 2.7755575615628914e-17
+    },
+    "textbook_3token_exact_naive_bug": {
+      "target_p": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "draft_q": [
+        0.6,
+        0.3,
+        0.1
+      ],
+      "resample_mode": "naive_target",
+      "acceptance_prob": 0.8,
+      "rejection_prob": 0.19999999999999996,
+      "residual_p": [
+        0.0,
+        0.5000000000000001,
+        0.49999999999999994
+      ],
+      "output_p": [
+        0.48,
+        0.38,
+        0.14
+      ],
+      "max_abs_error": 0.07999999999999996,
+      "total_variation_distance": 0.07999999999999999
+    },
+    "onehot_greedy_draft_exact_residual": {
+      "target_p": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "draft_q": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "resample_mode": "residual",
+      "acceptance_prob": 0.4,
+      "rejection_prob": 0.6,
+      "residual_p": [
+        0.0,
+        0.6666666666666666,
+        0.3333333333333333
+      ],
+      "output_p": [
+        0.4,
+        0.39999999999999997,
+        0.19999999999999998
+      ],
+      "max_abs_error": 5.551115123125783e-17,
+      "total_variation_distance": 4.163336342344337e-17
+    },
+    "mc_single_position_residual": {
+      "resample_mode": "residual",
+      "num_trials": 200000,
+      "seed": 20261202,
+      "empirical_p": [
+        0.401275,
+        0.399765,
+        0.19896
+      ],
+      "target_p": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "analytical_output_p": [
+        0.4,
+        0.4,
+        0.19999999999999996
+      ],
+      "empirical_acceptance_rate": 0.801505,
+      "analytical_acceptance_rate": 0.8,
+      "max_abs_error_vs_target": 0.0012749999999999706,
+      "tv_distance_vs_target": 0.0012750000000000122,
+      "max_abs_error_vs_analytical": 0.0012749999999999706
+    },
+    "mc_single_position_naive_bug": {
+      "resample_mode": "naive_target",
+      "num_trials": 200000,
+      "seed": 20261202,
+      "empirical_p": [
+        0.480195,
+        0.380535,
+        0.13927
+      ],
+      "target_p": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "analytical_output_p": [
+        0.48,
+        0.38,
+        0.14
+      ],
+      "empirical_acceptance_rate": 0.801505,
+      "analytical_acceptance_rate": 0.8,
+      "max_abs_error_vs_target": 0.08019499999999996,
+      "tv_distance_vs_target": 0.08019499999999999,
+      "max_abs_error_vs_analytical": 0.0007300000000000084
+    },
+    "markov_multi_step_residual": {
+      "resample_mode": "residual",
+      "gamma": 3,
+      "num_episodes": 20000,
+      "mean_tokens_per_target_forward": 3.092931243597141,
+      "draft_acceptance_rate": 0.6976437478657136,
+      "bonus_token_rate": 0.5768284210402365,
+      "mean_rolled_back_kv_slots_per_step": 0.9070687564028591,
+      "step1_exact": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "step1_empirical": [
+        0.40095,
+        0.39865,
+        0.2004
+      ],
+      "step1_tv_distance": 0.0013499999999999762,
+      "step2_exact": [
+        0.30000000000000004,
+        0.4,
+        0.30000000000000004
+      ],
+      "step2_empirical": [
+        0.2958,
+        0.39825,
+        0.30595
+      ],
+      "step2_tv_distance": 0.005950000000000011
+    },
+    "markov_multi_step_naive_bug": {
+      "resample_mode": "naive_target",
+      "gamma": 3,
+      "num_episodes": 20000,
+      "mean_tokens_per_target_forward": 3.086924856985117,
+      "draft_acceptance_rate": 0.6956416189950391,
+      "bonus_token_rate": 0.5748082367175295,
+      "mean_rolled_back_kv_slots_per_step": 0.9130751430148829,
+      "step1_exact": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "step1_empirical": [
+        0.48415,
+        0.3733,
+        0.14255
+      ],
+      "step1_tv_distance": 0.08415,
+      "step2_exact": [
+        0.30000000000000004,
+        0.4,
+        0.30000000000000004
+      ],
+      "step2_empirical": [
+        0.34495,
+        0.4145,
+        0.24055
+      ],
+      "step2_tv_distance": 0.05944999999999996
+    }
+  },
+  "exercise2": {
+    "reference_spec": {
+      "target_params": 14000000000.0,
+      "bytes_per_param": 2.0,
+      "effective_peak_tflops": 512.0,
+      "effective_hbm_bw_gb_s": 2560.0,
+      "draft_param_ratio": 0.05,
+      "kv_bytes_per_req": 0.0
+    },
+    "weight_only_ridge_tokens": 200.0,
+    "ideal_theorem38_grid": [
+      {
+        "alpha": 0.5,
+        "cost_ratio": 0.02,
+        "optimal_gamma": 4,
+        "optimal_speedup": 1.7939814814814814,
+        "expected_tokens_at_opt": 1.9375
+      },
+      {
+        "alpha": 0.5,
+        "cost_ratio": 0.05,
+        "optimal_gamma": 3,
+        "optimal_speedup": 1.6304347826086958,
+        "expected_tokens_at_opt": 1.875
+      },
+      {
+        "alpha": 0.5,
+        "cost_ratio": 0.1,
+        "optimal_gamma": 2,
+        "optimal_speedup": 1.4583333333333335,
+        "expected_tokens_at_opt": 1.75
+      },
+      {
+        "alpha": 0.7,
+        "cost_ratio": 0.02,
+        "optimal_gamma": 8,
+        "optimal_speedup": 2.7576045775862066,
+        "expected_tokens_at_opt": 3.1988213099999996
+      },
+      {
+        "alpha": 0.7,
+        "cost_ratio": 0.05,
+        "optimal_gamma": 6,
+        "optimal_speedup": 2.352937692307692,
+        "expected_tokens_at_opt": 3.0588189999999997
+      },
+      {
+        "alpha": 0.7,
+        "cost_ratio": 0.1,
+        "optimal_gamma": 4,
+        "optimal_speedup": 1.9807857142857144,
+        "expected_tokens_at_opt": 2.7731
+      },
+      {
+        "alpha": 0.75,
+        "cost_ratio": 0.02,
+        "optimal_gamma": 9,
+        "optimal_speedup": 3.198937238272974,
+        "expected_tokens_at_opt": 3.7747459411621094
+      },
+      {
+        "alpha": 0.75,
+        "cost_ratio": 0.05,
+        "optimal_gamma": 7,
+        "optimal_speedup": 2.666332103587963,
+        "expected_tokens_at_opt": 3.59954833984375
+      },
+      {
+        "alpha": 0.75,
+        "cost_ratio": 0.1,
+        "optimal_gamma": 5,
+        "optimal_speedup": 2.1920572916666665,
+        "expected_tokens_at_opt": 3.2880859375
+      },
+      {
+        "alpha": 0.85,
+        "cost_ratio": 0.02,
+        "optimal_gamma": 14,
+        "optimal_speedup": 4.75336344218098,
+        "expected_tokens_at_opt": 6.0843052059916545
+      },
+      {
+        "alpha": 0.85,
+        "cost_ratio": 0.05,
+        "optimal_gamma": 10,
+        "optimal_speedup": 3.7006966947128253,
+        "expected_tokens_at_opt": 5.551045042069238
+      },
+      {
+        "alpha": 0.85,
+        "cost_ratio": 0.1,
+        "optimal_gamma": 7,
+        "optimal_speedup": 2.8529783331801464,
+        "expected_tokens_at_opt": 4.850063166406249
+      },
+      {
+        "alpha": 0.9,
+        "cost_ratio": 0.02,
+        "optimal_gamma": 16,
+        "optimal_speedup": 6.312334719722229,
+        "expected_tokens_at_opt": 8.332281830033343
+      },
+      {
+        "alpha": 0.9,
+        "cost_ratio": 0.05,
+        "optimal_gamma": 13,
+        "optimal_speedup": 4.674133790608424,
+        "expected_tokens_at_opt": 7.7123207545039
+      },
+      {
+        "alpha": 0.9,
+        "cost_ratio": 0.1,
+        "optimal_gamma": 10,
+        "optimal_speedup": 3.4309470195500005,
+        "expected_tokens_at_opt": 6.861894039100001
+      }
+    ],
+    "batch_sweep_alpha075_gamma4": [
+      {
+        "batch_size": 1,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 10.9375,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "memory_bound",
+        "effective_speedup": 2.542317708333334,
+        "throughput_tok_s": 232.4404761904762,
+        "baseline_throughput_tok_s": 91.42857142857142
+      },
+      {
+        "batch_size": 8,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 10.9375,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "memory_bound",
+        "effective_speedup": 2.542317708333334,
+        "throughput_tok_s": 1859.5238095238096,
+        "baseline_throughput_tok_s": 731.4285714285713
+      },
+      {
+        "batch_size": 16,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 10.9375,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "memory_bound",
+        "effective_speedup": 2.542317708333334,
+        "throughput_tok_s": 3719.0476190476193,
+        "baseline_throughput_tok_s": 1462.8571428571427
+      },
+      {
+        "batch_size": 32,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 10.9375,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "memory_bound",
+        "effective_speedup": 2.542317708333334,
+        "throughput_tok_s": 7438.0952380952385,
+        "baseline_throughput_tok_s": 2925.7142857142853
+      },
+      {
+        "batch_size": 40,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 10.9375,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "memory_bound",
+        "effective_speedup": 2.5423177083333335,
+        "throughput_tok_s": 9297.619047619048,
+        "baseline_throughput_tok_s": 3657.142857142857
+      },
+      {
+        "batch_size": 64,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 17.5,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "compute_bound",
+        "effective_speedup": 1.6948784722222225,
+        "throughput_tok_s": 9917.460317460318,
+        "baseline_throughput_tok_s": 5851.428571428571
+      },
+      {
+        "batch_size": 96,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 26.25,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "compute_bound",
+        "effective_speedup": 1.1733774038461537,
+        "throughput_tok_s": 10298.901098901099,
+        "baseline_throughput_tok_s": 8777.142857142857
+      },
+      {
+        "batch_size": 128,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 35.0,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "compute_bound",
+        "effective_speedup": 0.8972886029411765,
+        "throughput_tok_s": 10500.840336134454,
+        "baseline_throughput_tok_s": 11702.857142857141
+      },
+      {
+        "batch_size": 160,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 43.75,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "compute_bound",
+        "effective_speedup": 0.7263764880952381,
+        "throughput_tok_s": 10625.850340136054,
+        "baseline_throughput_tok_s": 14628.571428571428
+      },
+      {
+        "batch_size": 200,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 10.9375,
+        "target_verify_ms": 54.6875,
+        "draft_total_ms": 2.1875,
+        "baseline_regime": "memory_bound",
+        "verify_regime": "compute_bound",
+        "effective_speedup": 0.586688701923077,
+        "throughput_tok_s": 10728.021978021978,
+        "baseline_throughput_tok_s": 18285.714285714283
+      },
+      {
+        "batch_size": 256,
+        "gamma": 4,
+        "alpha": 0.75,
+        "expected_tokens": 3.05078125,
+        "target_base_ms": 14.0,
+        "target_verify_ms": 70.0,
+        "draft_total_ms": 2.8,
+        "baseline_regime": "compute_bound",
+        "verify_regime": "compute_bound",
+        "effective_speedup": 0.5866887019230769,
+        "throughput_tok_s": 10728.021978021978,
+        "baseline_throughput_tok_s": 18285.714285714286
+      }
+    ],
+    "crossover_batch_size_alpha075_gamma4": 115,
+    "synthesized_dynamic_sd_schedule_alpha075": [
+      [
+        1,
+        25,
+        7
+      ],
+      [
+        26,
+        29,
+        6
+      ],
+      [
+        30,
+        34,
+        5
+      ],
+      [
+        35,
+        43,
+        4
+      ],
+      [
+        44,
+        57,
+        3
+      ],
+      [
+        58,
+        85,
+        2
+      ],
+      [
+        86,
+        169,
+        1
+      ],
+      [
+        170,
+        256,
+        0
+      ]
+    ]
+  }
+}

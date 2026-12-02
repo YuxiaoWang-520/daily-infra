@@ -1,0 +1,108 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/sched/scheduler.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/core/sched/scheduler.py:L344-L378 ===
+  344:         speculative_config = vllm_config.speculative_config
+  345:         self.num_spec_tokens = vllm_config.num_scheduled_spec_tokens
+  346:         self.num_lookahead_tokens = vllm_config.num_lookahead_tokens
+  347:         # DSV41 SWA bounded replay: groups that declare a replay window are rebuilt
+  348:         # after a prefix hit by recomputing its trailing tokens. One window
+  349:         # for all such groups, so the rewind matches every group's allocation.
+  350:         self.prefix_replay_group_ids = tuple(
+  351:             group_id
+  352:             for group_id, group in enumerate(kv_cache_config.kv_cache_groups)
+  353:             if group.prefix_replay_tokens > 0
+  354:         )
+  355:         replay_windows = {
+  356:             kv_cache_config.kv_cache_groups[group_id].prefix_replay_tokens
+  357:             for group_id in self.prefix_replay_group_ids
+  358:         }
+  359:         assert len(replay_windows) <= 1, (
+  360:             f"Prefix replay windows should agree: {sorted(replay_windows)}"
+  361:         )
+  362:         self.prefix_replay_tokens = replay_windows.pop() if replay_windows else 0
+  363:         self.num_prefill_lookahead = vllm_config.num_prefill_lookahead_tokens
+  364:         # The model runner skips drafting in steps where no scheduled request
+  365:         # can use the drafts. Only drafters with their own forward pass reserve
+  366:         # lookahead slots.
+  367:         self.can_skip_drafts = self.num_lookahead_tokens > 0
+  368:         self.dynamic_sd_lookup: list[int] | None = None
+  369:         if (
+  370:             speculative_config is not None
+  371:             and speculative_config.num_speculative_tokens_per_batch_size
+  372:         ):
+  373:             self.dynamic_sd_lookup = build_dynamic_sd_schedule_lookup(
+  374:                 speculative_config.num_speculative_tokens_per_batch_size,
+  375:                 vllm_max_batch_size=self.scheduler_config.max_num_seqs,
+  376:                 vllm_num_speculative_tokens=self.num_spec_tokens,
+  377:             )
+  378: 
+
+=== vllm/v1/core/sched/scheduler.py:L1030-L1047 ===
+ 1030:             # Speculative decode related.
+ 1031:             if request.spec_token_ids:
+ 1032:                 num_scheduled_spec_tokens = (
+ 1033:                     num_new_tokens
+ 1034:                     + request.num_computed_tokens
+ 1035:                     - request.num_tokens
+ 1036:                     - request.num_output_placeholders
+ 1037:                 )
+ 1038:                 if num_scheduled_spec_tokens > 0:
+ 1039:                     spec_token_ids = request.spec_token_ids
+ 1040:                     if len(spec_token_ids) > num_scheduled_spec_tokens:
+ 1041:                         spec_token_ids = spec_token_ids[:num_scheduled_spec_tokens]
+ 1042:                     scheduled_spec_decode_tokens[request.request_id] = spec_token_ids
+ 1043: 
+ 1044:                 # New spec tokens will be set in `update_draft_token_ids` before the
+ 1045:                 # next step when applicable.
+ 1046:                 request.spec_token_ids = []
+ 1047: 
+
+=== vllm/v1/core/sched/scheduler.py:L1788-L1794 ===
+ 1788:         # Dynamic speculative decoding: compute optimal K
+ 1789:         num_spec_tokens_to_schedule = self.num_spec_tokens
+ 1790:         if self.dynamic_sd_lookup is not None and len(num_scheduled_tokens) > 0:
+ 1791:             num_spec_tokens_to_schedule = self.dynamic_sd_lookup[
+ 1792:                 len(num_scheduled_tokens)
+ 1793:             ]
+ 1794: 
+
+=== vllm/v1/core/sched/scheduler.py:L2511-L2547 ===
+ 2511:             if scheduled_spec_token_ids and (
+ 2512:                 generated_token_ids or self.num_sampled_tokens_per_step == 0
+ 2513:             ):
+ 2514:                 if num_drafted_tokens_per_req is not None:
+ 2515:                     assert num_verified_tokens_per_req is not None
+ 2516:                     num_draft_tokens = num_drafted_tokens_per_req[req_index]
+ 2517:                     num_verified = num_verified_tokens_per_req[req_index]
+ 2518:                 else:
+ 2519:                     # The (out-of-tree) model runner does not report the counts.
+ 2520:                     num_draft_tokens = num_verified = len(scheduled_spec_token_ids)
+ 2521:                 num_sampled = self.num_sampled_tokens_per_step
+ 2522:                 num_accepted = max(len(generated_token_ids) - num_sampled, 0)
+ 2523:                 num_rejected = len(scheduled_spec_token_ids) - num_accepted
+ 2524:                 # Rejections roll back num_computed_tokens (and, under async
+ 2525:                 # scheduling, num_output_placeholders, which covers the spec
+ 2526:                 # tokens). A stale rejection count predates the preemption
+ 2527:                 # rollback and must not apply.
+ 2528:                 if not output_is_stale:
+ 2529:                     if request.num_computed_tokens > 0:
+ 2530:                         request.num_computed_tokens -= num_rejected
+ 2531:                     if request.num_output_placeholders > 0:
+ 2532:                         request.num_output_placeholders -= num_rejected
+ 2533: 
+ 2534:                 spec_decoding_stats = self.make_spec_decoding_stats(
+ 2535:                     spec_decoding_stats,
+ 2536:                     num_draft_tokens=num_draft_tokens,
+ 2537:                     num_accepted_tokens=num_accepted,
+ 2538:                     num_verified_tokens=num_verified,
+ 2539:                 )
+ 2540:                 if request.spec_decode_metrics is not None:
+ 2541:                     request.spec_decode_metrics.observe(
+ 2542:                         num_draft_tokens=num_draft_tokens,
+ 2543:                         num_accepted=num_accepted,
+ 2544:                         detailed=self.spec_decode_metrics_level == "detailed",
+ 2545:                         num_verified_tokens=num_verified,
+ 2546:                     )
+ 2547: 

@@ -1,0 +1,112 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/worker/gpu/spec_decode/rejection_sampler.py:L263-L315 ===
+  263:     def _verify(
+  264:         self,
+  265:         logits: torch.Tensor,
+  266:         draft_logits: DraftLogitsCache | None,
+  267:         draft_sampled: torch.Tensor,
+  268:         pos: torch.Tensor,
+  269:         cu_num_logits: torch.Tensor,
+  270:         idx_mapping: torch.Tensor,
+  271:         idx_mapping_np: np.ndarray,
+  272:         expanded_idx_mapping: torch.Tensor,
+  273:         expanded_local_pos: torch.Tensor,
+  274:         seq_lens_upper_bound_np: np.ndarray,
+  275:     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+  276:         processed_logits = self.sampler.apply_sampling_params(
+  277:             logits,
+  278:             expanded_idx_mapping,
+  279:             idx_mapping,
+  280:             idx_mapping_np,
+  281:             pos,
+  282:             draft_sampled,
+  283:             expanded_local_pos,
+  284:             seq_lens_upper_bound_np,
+  285:         )
+  286:         sampled, num_sampled = rejection_sample(
+  287:             processed_logits,
+  288:             draft_logits,
+  289:             draft_sampled,
+  290:             cu_num_logits,
+  291:             pos,
+  292:             idx_mapping,
+  293:             expanded_idx_mapping,
+  294:             expanded_local_pos,
+  295:             self.sampler.sampling_states.temperature.gpu,
+  296:             self.sampler.sampling_states.seeds.gpu,
+  297:             self.num_speculative_steps,
+  298:             self.synthetic_conditional_rates,
+  299:             use_fp64=self.sampler.use_fp64_gumbel,
+  300:             use_block_verification=self.use_block_verification,
+  301:             fly_window_size=self.fly_window_size,
+  302:             fly_entropy_threshold=self.fly_entropy_threshold,
+  303:             fly_entropy_top_k=self.fly_entropy_top_k,
+  304:             skip_masked_vocab_blocks=bool(
+  305:                 np.any(self.sampler.may_mask_logits[idx_mapping_np])
+  306:             ),
+  307:             **self._watermarking_kwargs(
+  308:                 draft_sampled, expanded_idx_mapping, expanded_local_pos
+  309:             ),
+  310:         )
+  311:         if self.sampler.trace_replay_state is not None:
+  312:             self.sampler.trace_replay_state.apply_trace_to_verified(
+  313:                 sampled, num_sampled, draft_sampled, cu_num_logits, idx_mapping
+  314:             )
+  315:         return processed_logits, sampled, num_sampled
+
+=== vllm/v1/worker/gpu/spec_decode/rejection_sampler.py:L432-L483 ===
+  432:     def __call__(
+  433:         self,
+  434:         logits: torch.Tensor,
+  435:         input_batch: InputBatch,
+  436:         draft_logits: DraftLogitsCache | None = None,
+  437:     ) -> SamplerOutput:
+  438:         # NOTE(woosuk): We intentionally compute num_nans before sampling to make clear
+  439:         # that num_nans is computed before applying penalties and temperature.
+  440:         num_nans = get_num_nans(logits) if self.sampler.compute_nans else None
+  441: 
+  442:         draft_sampled, pos = gather_draft_sampled(
+  443:             input_batch.input_ids,
+  444:             input_batch.positions,
+  445:             input_batch.logits_indices,
+  446:             input_batch.expanded_idx_mapping,
+  447:             input_batch.expanded_local_pos,
+  448:             self.sampler.req_states.prefill_len.gpu,
+  449:         )
+  450: 
+  451:         logprobs_dims = self.sampler.get_logprobs_dims(input_batch.idx_mapping_np)
+  452:         chunk_logit_limit = get_max_chunk_logits(logits.shape[1])
+  453:         (
+  454:             sampled,
+  455:             num_sampled,
+  456:             logprobs_tensors,
+  457:             sampling_mask_tensors,
+  458:         ) = self._verify_in_chunks(
+  459:             logits,
+  460:             input_batch,
+  461:             draft_logits,
+  462:             draft_sampled,
+  463:             pos,
+  464:             chunk_logit_limit,
+  465:             logprobs_dims,
+  466:         )
+  467: 
+  468:         num_sampled, num_rejected = get_num_sampled_and_rejected(
+  469:             num_sampled,
+  470:             input_batch.seq_lens,
+  471:             input_batch.cu_num_logits,
+  472:             input_batch.idx_mapping,
+  473:             self.sampler.req_states.prefill_len.gpu,
+  474:         )
+  475: 
+  476:         return SamplerOutput(
+  477:             sampled_token_ids=sampled,
+  478:             logprobs_tensors=logprobs_tensors,
+  479:             num_nans=num_nans,
+  480:             num_sampled=num_sampled,
+  481:             num_rejected=num_rejected,
+  482:             sampling_mask_tensors=sampling_mask_tensors,
+  483:         )

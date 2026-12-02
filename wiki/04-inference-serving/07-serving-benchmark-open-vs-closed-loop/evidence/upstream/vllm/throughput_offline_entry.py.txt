@@ -1,0 +1,197 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/benchmarks/throughput.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b (origin/main, fetched 2026-12-02T15:23:12+08:00)
+# License: Apache-2.0 (see LICENSE in this directory)
+
+# --- Lines 1-38 ---
+    1 | # SPDX-License-Identifier: Apache-2.0
+    2 | # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    3 | """Benchmark offline inference throughput."""
+    4 | 
+    5 | import argparse
+    6 | import json
+    7 | import os
+    8 | import random
+    9 | import time
+   10 | import warnings
+   11 | from typing import Any
+   12 | 
+   13 | import torch
+   14 | import uvloop
+   15 | from tqdm import tqdm
+   16 | from transformers import AutoModelForCausalLM, PreTrainedTokenizerBase
+   17 | 
+   18 | from vllm.benchmarks.datasets import (
+   19 |     BenchmarkDataset,
+   20 |     PrefixRepetitionRandomDataset,
+   21 |     RandomDataset,
+   22 |     SampleRequest,
+   23 |     add_random_dataset_base_args,
+   24 |     add_random_multimodal_dataset_args,
+   25 |     get_samples,
+   26 | )
+   27 | from vllm.benchmarks.lib.utils import convert_to_pytorch_benchmark_format, write_to_json
+   28 | from vllm.engine.arg_utils import AsyncEngineArgs, EngineArgs
+   29 | from vllm.inputs import TextPrompt, TokensPrompt
+   30 | from vllm.lora.request import LoRARequest
+   31 | from vllm.outputs import RequestOutput
+   32 | from vllm.platforms import current_platform
+   33 | from vllm.sampling_params import BeamSearchParams
+   34 | from vllm.tokenizers import TokenizerLike, get_tokenizer
+   35 | from vllm.utils.argparse_utils import FlexibleArgumentParser
+   36 | from vllm.utils.async_utils import merge_async_iterators
+   37 | 
+   38 | 
+
+# --- Lines 39-190 ---
+   39 | def run_vllm(
+   40 |     requests: list[SampleRequest],
+   41 |     n: int,
+   42 |     engine_args: EngineArgs,
+   43 |     do_profile: bool,
+   44 |     disable_detokenize: bool = False,
+   45 |     warmup_requests: list[SampleRequest] | None = None,
+   46 |     prequeue_requests: bool = False,
+   47 | ) -> tuple[float, list[RequestOutput] | None]:
+   48 |     from vllm import LLM
+   49 | 
+   50 |     llm = LLM.from_engine_args(engine_args)
+   51 |     all_requests = list(warmup_requests or []) + requests
+   52 |     assert all(
+   53 |         llm.llm_engine.model_config.max_model_len
+   54 |         >= (request.prompt_len + request.expected_output_len)
+   55 |         for request in all_requests
+   56 |     ), (
+   57 |         "Please ensure that max_model_len is greater than the sum of"
+   58 |         " prompt_len and expected_output_len for all requests."
+   59 |     )
+   60 | 
+   61 |     if warmup_requests:
+   62 |         print(f"Warming up with {len(warmup_requests)} requests...")
+   63 |         _run_vllm_requests(
+   64 |             llm,
+   65 |             warmup_requests,
+   66 |             n,
+   67 |             disable_detokenize,
+   68 |             do_profile=False,
+   69 |             prequeue_requests=prequeue_requests,
+   70 |             enable_lora=engine_args.enable_lora,
+   71 |         )
+   72 | 
+   73 |     return _run_vllm_requests(
+   74 |         llm,
+   75 |         requests,
+   76 |         n,
+   77 |         disable_detokenize,
+   78 |         do_profile=do_profile,
+   79 |         prequeue_requests=prequeue_requests,
+   80 |         enable_lora=engine_args.enable_lora,
+   81 |     )
+   82 | 
+   83 | 
+   84 | def _run_vllm_requests(
+   85 |     llm: Any,
+   86 |     requests: list[SampleRequest],
+   87 |     n: int,
+   88 |     disable_detokenize: bool,
+   89 |     do_profile: bool,
+   90 |     prequeue_requests: bool,
+   91 |     enable_lora: bool,
+   92 | ) -> tuple[float, list[RequestOutput] | None]:
+   93 |     from vllm import SamplingParams
+   94 | 
+   95 |     prompts: list[TextPrompt | TokensPrompt] = []
+   96 |     sampling_params: list[SamplingParams] = []
+   97 |     lora_requests: list[LoRARequest | None] | None = [] if enable_lora else None
+   98 |     for request in requests:
+   99 |         if isinstance(request.prompt, dict) and "prompt_token_ids" in request.prompt:
+  100 |             prompt_token_ids = request.prompt["prompt_token_ids"]
+  101 |             assert isinstance(prompt_token_ids, list)
+  102 |             prompt = TokensPrompt(prompt_token_ids=prompt_token_ids)
+  103 |         else:
+  104 |             assert isinstance(request.prompt, str)
+  105 |             prompt = TextPrompt(prompt=request.prompt)
+  106 |         if request.multi_modal_data:
+  107 |             assert isinstance(request.multi_modal_data, dict)
+  108 |             prompt["multi_modal_data"] = request.multi_modal_data
+  109 |         prompts.append(prompt)
+  110 | 
+  111 |         sampling_params.append(
+  112 |             SamplingParams(
+  113 |                 n=n,
+  114 |                 temperature=1.0,
+  115 |                 top_p=1.0,
+  116 |                 ignore_eos=True,
+  117 |                 max_tokens=request.expected_output_len,
+  118 |                 detokenize=not disable_detokenize,
+  119 |             )
+  120 |         )
+  121 |         if lora_requests is not None:
+  122 |             lora_requests.append(request.lora_request)
+  123 | 
+  124 |     use_beam_search = False
+  125 | 
+  126 |     outputs = None
+  127 |     if not use_beam_search:
+  128 |         if prequeue_requests:
+  129 |             llm.sleep(level=0, mode="abort")
+  130 | 
+  131 |         start = time.perf_counter()
+  132 |         if do_profile:
+  133 |             llm.start_profile()
+  134 | 
+  135 |         if prequeue_requests:
+  136 |             try:
+  137 |                 llm.enqueue(
+  138 |                     prompts,
+  139 |                     sampling_params,
+  140 |                     lora_request=lora_requests,
+  141 |                     use_tqdm=True,
+  142 |                 )
+  143 |             finally:
+  144 |                 llm.wake_up(tags=["scheduling"])
+  145 |             outputs = llm.wait_for_completion(output_type=RequestOutput, use_tqdm=True)
+  146 |         else:
+  147 |             outputs = llm.generate(
+  148 |                 prompts, sampling_params, lora_request=lora_requests, use_tqdm=True
+  149 |             )
+  150 | 
+  151 |         if do_profile:
+  152 |             llm.stop_profile()
+  153 |         end = time.perf_counter()
+  154 |     else:
+  155 |         assert lora_requests is None, "BeamSearch API does not support LoRA"
+  156 |         beam_prompts: list[TextPrompt | TokensPrompt] = []
+  157 |         for request in requests:
+  158 |             if isinstance(request.prompt, str):
+  159 |                 beam_prompts.append(TextPrompt(prompt=request.prompt))
+  160 |             elif (
+  161 |                 isinstance(request.prompt, dict)
+  162 |                 and "prompt_token_ids" in request.prompt
+  163 |             ):
+  164 |                 token_ids = request.prompt["prompt_token_ids"]
+  165 |                 assert isinstance(token_ids, list)
+  166 |                 beam_prompts.append(TokensPrompt(prompt_token_ids=token_ids))
+  167 |             else:
+  168 |                 # Fallback: convert to string
+  169 |                 beam_prompts.append(TextPrompt(prompt=str(request.prompt)))
+  170 |         # output_len should be the same for all requests.
+  171 |         output_len = requests[0].expected_output_len
+  172 |         for request in requests:
+  173 |             assert request.expected_output_len == output_len
+  174 |         start = time.perf_counter()
+  175 |         if do_profile:
+  176 |             llm.start_profile()
+  177 |         llm.beam_search(
+  178 |             beam_prompts,
+  179 |             BeamSearchParams(
+  180 |                 beam_width=n,
+  181 |                 max_tokens=output_len,
+  182 |                 ignore_eos=True,
+  183 |                 watermarking=False,
+  184 |             ),
+  185 |         )
+  186 |         if do_profile:
+  187 |             llm.stop_profile()
+  188 |         end = time.perf_counter()
+  189 |     return end - start, outputs
+  190 | 

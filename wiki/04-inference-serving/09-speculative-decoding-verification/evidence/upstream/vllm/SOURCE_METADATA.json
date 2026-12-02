@@ -1,0 +1,166 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "commit_date": "2026-12-02 14:22:14 +0800",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0",
+  "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "snippets": [
+    {
+      "file": "vllm/v1/worker/gpu/spec_decode/rejection_sampler.py",
+      "ranges": [
+        "L263-L315",
+        "L432-L483"
+      ],
+      "output": "rejection_sampler.py-verify-and-call.txt",
+      "full_file_lines": 483,
+      "full_file_sha256": "feed4269ecfb348f05d99c28205966f61022ecade6cd74069745af0826691bef",
+      "snippet_sha256": "142c65af84d452b7bb678c39169ac70fbe0efa7915de85058337e78732085674",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py#L263-L315"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py",
+      "ranges": [
+        "L582-L645",
+        "L678-L762",
+        "L880-L1005",
+        "L1061-L1126"
+      ],
+      "output": "rejection_sampler_utils.py-verify-and-resample.txt",
+      "full_file_lines": 1468,
+      "full_file_sha256": "5059fa1d31b875a4b225a33a96c1357981b9882063ebd1da757ef5107deb3717",
+      "snippet_sha256": "b3e237df0ef7289f287aa20f3f18315ba2e9bd9b952ce2d7b84a20f78c7061d1",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py#L582-L645"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/input_batch.py",
+      "ranges": [
+        "L516-L563",
+        "L565-L635"
+      ],
+      "output": "input_batch.py-sampled-rejected-post-update.txt",
+      "full_file_lines": 759,
+      "full_file_sha256": "de4115b7e9e169ff920acccf20a137582321ed696e9802aa7b48f074cd6aac4b",
+      "snippet_sha256": "fa22122f660d7aa8816a6156d9e6c1793be4cfa2f125ba8dffc2c501d2df2163",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/input_batch.py#L516-L563"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/model_runner.py",
+      "ranges": [
+        "L1783-L1810",
+        "L2330-L2475"
+      ],
+      "output": "model_runner.py-sample-and-propose.txt",
+      "full_file_lines": 2684,
+      "full_file_sha256": "8ee0bbf9fbb00e62274df713bab8a926cbf7af42a0081e81d5c02e05e1a49692",
+      "snippet_sha256": "009e34219cdf52571909c2206df3d8f2c72cbbecaed1c1d8b282604ceafb17ca",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/model_runner.py#L1783-L1810"
+    },
+    {
+      "file": "vllm/v1/core/sched/scheduler.py",
+      "ranges": [
+        "L344-L378",
+        "L1030-L1047",
+        "L1788-L1794",
+        "L2511-L2547"
+      ],
+      "output": "scheduler.py-spec-rollback-and-dynamic.txt",
+      "full_file_lines": 4127,
+      "full_file_sha256": "8a16b4f3f01c341efb5944aaf35dc62a7d97eb7394fa81e28cb52ddb69ef548b",
+      "snippet_sha256": "f2d2fa2c6c7605e0ba80e6b9c895a4f4f71c9c54d67a0229893e096bc0525570",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/sched/scheduler.py#L344-L378"
+    },
+    {
+      "file": "vllm/v1/spec_decode/dynamic/utils.py",
+      "ranges": [
+        "L1-L148"
+      ],
+      "output": "dynamic_utils.py-schedule-lookup.txt",
+      "full_file_lines": 148,
+      "full_file_sha256": "7cc7cab06083bb80c6f6d0adafddaf96877a55e765b7da04c70559c95b6b210a",
+      "snippet_sha256": "87dda66d20e9d46304a2b200d548a3b0cc1075e741189d1efd27ffe004d587f0",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/spec_decode/dynamic/utils.py#L1-L148"
+    },
+    {
+      "file": "vllm/v1/spec_decode/metrics.py",
+      "ranges": [
+        "L18-L62",
+        "L96-L156"
+      ],
+      "output": "metrics.py-spec-decoding-stats.txt",
+      "full_file_lines": 342,
+      "full_file_sha256": "8f66a22169f291a1d186ae0e217f5a921434896a69822eee4043557aa6e22a7c",
+      "snippet_sha256": "9c7c075127be1e238ae1727a2247dba181a0b9982142c631d037b5a6a86eff18",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/spec_decode/metrics.py#L18-L62"
+    },
+    {
+      "file": "vllm/config/speculative.py",
+      "ranges": [
+        "L75-L124",
+        "L564-L627",
+        "L686-L705"
+      ],
+      "output": "speculative.py-config-methods.txt",
+      "full_file_lines": 2131,
+      "full_file_sha256": "b94605b68bb3e5ef0712eafef932e34d38d360569848b02955101d2516abd0a2",
+      "snippet_sha256": "db49190c12f9d5ed3b1fde25f0a8cd8c462a5a271639427bc2833bc259d24497",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/config/speculative.py#L75-L124"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/spec_decode/eagle/speculator.py",
+      "ranges": [
+        "L1-L18"
+      ],
+      "output": "eagle_speculator.py-L1-L18.txt",
+      "full_file_lines": 18,
+      "full_file_sha256": "5d0b455880a166ced9cf7adcd56e6e9e9f73802670975bd1eae3b9755796bf01",
+      "snippet_sha256": "d9c09ef409ebf4839549a08ab54ebc1032d0ecd8bf63eff098e56403a7877967",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/eagle/speculator.py#L1-L18"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/spec_decode/mtp/speculator.py",
+      "ranges": [
+        "L1-L63"
+      ],
+      "output": "mtp_speculator.py-L1-L63.txt",
+      "full_file_lines": 63,
+      "full_file_sha256": "f622a9b19e787065cb16ca91e375c0f7f8187721f33dd0ecf58cd20657f7737c",
+      "snippet_sha256": "789d7feba9a10c6a03d5be353839abc8d6365d7738deceb204a5f270b3351b9b",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/mtp/speculator.py#L1-L63"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/spec_decode/ngram/speculator.py",
+      "ranges": [
+        "L20-L100"
+      ],
+      "output": "ngram_speculator.py-L20-L100.txt",
+      "full_file_lines": 276,
+      "full_file_sha256": "ca599d3e0e8f34213e16d34d0e5ad583212a59b5e080bdd2a6cab801b951c6eb",
+      "snippet_sha256": "68360059ee5f3a33ed0309f828377c5d978871f2c10f3367d0ad5094f61871b3",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/ngram/speculator.py#L20-L100"
+    },
+    {
+      "file": "vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py",
+      "ranges": [
+        "L32-L73"
+      ],
+      "output": "standalone_ar_speculator.py-L32-L73.txt",
+      "full_file_lines": 582,
+      "full_file_sha256": "4a2a61e2c04c4f40d45e771615ae4c817fe94e9f1a56559f67fd9ae0586b964b",
+      "snippet_sha256": "54bad5ccaba09034affe15fddea08256ce4cbc022f748cd59863dae0eab75e29",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py#L32-L73"
+    },
+    {
+      "file": "vllm/v1/core/kv_cache_manager.py",
+      "ranges": [
+        "L428-L525"
+      ],
+      "output": "kv_cache_manager.py-lookahead-slots.txt",
+      "full_file_lines": 1000,
+      "full_file_sha256": "ff998bba692660098811f3ae9f84e0ee2233a67fe3822b6861e18e5f655edee3",
+      "snippet_sha256": "d3e31740e5a49fe63b5717e0207053c0efe957e083a6aaa3de6044f5dcc7c335",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/core/kv_cache_manager.py#L428-L525"
+    }
+  ]
+}

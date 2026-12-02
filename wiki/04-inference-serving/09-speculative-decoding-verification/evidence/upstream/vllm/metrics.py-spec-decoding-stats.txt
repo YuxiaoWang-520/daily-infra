@@ -1,0 +1,113 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/spec_decode/metrics.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# License: Apache-2.0 (see LICENSE in this directory)
+
+=== vllm/v1/spec_decode/metrics.py:L18-L62 ===
+   18: @dataclass(slots=True)
+   19: class SpecDecodingStats:
+   20:     """Per-step iteration decoding stats from scheduler.
+   21: 
+   22:     Each scheduler step, statistics on spec decoding performance are
+   23:     aggregated across requests by the scheduler and returned to the
+   24:     frontend in EngineCoreOutputs->SchedulerStats.
+   25:     """
+   26: 
+   27:     num_spec_tokens: int
+   28:     num_drafts: int = 0
+   29:     num_draft_tokens: int = 0
+   30:     num_verified_tokens: int = 0
+   31:     num_accepted_tokens: int = 0
+   32:     num_accepted_tokens_per_pos: list[int] = field(default_factory=list)
+   33:     num_draft_tokens_per_pos: list[int] = field(default_factory=list)
+   34:     num_verified_tokens_per_pos: list[int] = field(default_factory=list)
+   35: 
+   36:     @classmethod
+   37:     def new(cls, num_spec_tokens: int) -> "SpecDecodingStats":
+   38:         return cls(
+   39:             num_spec_tokens=num_spec_tokens,
+   40:             num_accepted_tokens_per_pos=[0] * num_spec_tokens,
+   41:             num_draft_tokens_per_pos=[0] * num_spec_tokens,
+   42:             num_verified_tokens_per_pos=[0] * num_spec_tokens,
+   43:         )
+   44: 
+   45:     def observe_draft_stats_per_req(
+   46:         self,
+   47:         num_draft_tokens: int,
+   48:         num_accepted_tokens: int,
+   49:         num_verified_tokens: int,
+   50:     ):
+   51:         self.num_drafts += 1
+   52:         self.num_draft_tokens += num_draft_tokens
+   53:         self.num_accepted_tokens += num_accepted_tokens
+   54:         self.num_verified_tokens += num_verified_tokens
+   55:         for i in range(num_verified_tokens):
+   56:             self.num_verified_tokens_per_pos[i] += 1
+   57:         assert num_accepted_tokens <= self.num_spec_tokens
+   58:         for i in range(num_accepted_tokens):
+   59:             self.num_accepted_tokens_per_pos[i] += 1
+   60:         for i in range(num_draft_tokens):
+   61:             self.num_draft_tokens_per_pos[i] += 1
+   62: 
+
+=== vllm/v1/spec_decode/metrics.py:L96-L156 ===
+   96:     def log(self, log_fn=logger.info):
+   97:         if not self.num_drafts:
+   98:             self.reset()
+   99:             return
+  100:         num_drafts = np.sum(self.num_drafts)
+  101:         num_draft_tokens = np.sum(self.num_draft_tokens)
+  102:         num_verified_tokens = np.sum(self.num_verified_tokens)
+  103:         num_accepted_tokens = np.sum(self.num_accepted_tokens)
+  104:         draft_throughput = 0
+  105:         accepted_throughput = 0
+  106: 
+  107:         elapsed_time = time.monotonic() - self.last_log_time
+  108:         if elapsed_time > 0:
+  109:             draft_throughput = num_draft_tokens / elapsed_time
+  110:             accepted_throughput = num_accepted_tokens / elapsed_time
+  111: 
+  112:         if self.is_diffusion:
+  113:             self._log_diffusion(
+  114:                 log_fn,
+  115:                 num_denoising_steps=num_drafts,
+  116:                 num_canvas_tokens=num_draft_tokens,
+  117:                 num_committed_tokens=num_accepted_tokens,
+  118:                 committed_throughput=accepted_throughput,
+  119:             )
+  120:             self.reset()
+  121:             return
+  122: 
+  123:         draft_acceptance_rate = (
+  124:             num_accepted_tokens / num_draft_tokens * 100
+  125:             if num_draft_tokens > 0
+  126:             else float("nan")
+  127:         )
+  128: 
+  129:         # Conventionally, mean acceptance length includes the bonus token
+  130:         mean_acceptance_length = 1 + (num_accepted_tokens / num_drafts)
+  131: 
+  132:         pos_matrix = np.array(self.accepted_tokens_per_pos_lists)
+  133:         acceptance_rates = np.sum(pos_matrix, axis=0) / num_drafts
+  134:         rates_str = ", ".join(f"{p:.3f}" for p in acceptance_rates)
+  135: 
+  136:         log_fn(
+  137:             "SpecDecoding metrics: "
+  138:             "Mean acceptance length: %.2f, "
+  139:             "Accepted throughput: %.2f tokens/s, "
+  140:             "Drafted throughput: %.2f tokens/s, "
+  141:             "Accepted: %d tokens, "
+  142:             "Drafted: %d tokens, "
+  143:             "Verified: %d tokens, "
+  144:             "Per-position acceptance rate: %s, "
+  145:             "Avg Draft acceptance rate: %.1f%%",
+  146:             mean_acceptance_length,
+  147:             accepted_throughput,
+  148:             draft_throughput,
+  149:             num_accepted_tokens,
+  150:             num_draft_tokens,
+  151:             num_verified_tokens,
+  152:             rates_str,
+  153:             draft_acceptance_rate,
+  154:         )
+  155:         self.reset()
+  156: 

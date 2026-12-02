@@ -1,0 +1,41 @@
+sequenceDiagram
+    autonumber
+    participant Client as 客户端
+    participant Router as 路由代理 (Router / Proxy)
+    participant PNode as Prefill 节点 (P, 算力型)
+    participant Fabric as RDMA / NVLink 网络
+    participant DNode as Decode 节点 (D, 带宽与容量型)
+
+    Client->>Router: 提交请求 (Prompt L_in tokens)
+
+    rect rgb(235, 245, 255)
+        Note over PNode,DNode: 路径 A：整请求异步拉取 + 租约心跳 (vLLM NixlPullConnector 默认路线)
+        Router->>PNode: 下发 Prefill 腿 (do_remote_decode=True, max_tokens=1)
+        PNode->>PNode: 逐层计算 0..L-1 并写入分页 KV Block
+        PNode->>PNode: request_finished() 锁定物理块, 授予初始租约 30s
+        PNode-->>Router: 返回首字 + kv_transfer_params (block_ids, expiry_time)
+        Router->>DNode: 下发 Decode 腿 (do_remote_prefill=True)
+        DNode->>DNode: on_new_request() 入队即开始追踪心跳 (即便仍在排队)
+        loop 每 5s 批量发送 HB 通知 (直到完成或中止)
+            DNode->>PNode: NIXL send_notif("HB:req_ids")
+            PNode->>PNode: _handle_heartbeat() 续期 max(old, now + 20s)
+        end
+        DNode->>DNode: 分配目标块并执行 _is_remote_read_expired() 过期读门禁
+        DNode->>Fabric: start_load_kv() 发起异步 NIXL RDMA READ
+        Fabric->>PNode: 直接读取 P 侧 GPU 物理块 (支持 TP_P != TP_D 头切片映射)
+        PNode-->>DNode: RDMA 写入 D 侧显存并回送读完成通知
+        PNode->>PNode: 收到全部消费者通知后立即释放 KV Block
+        DNode-->>Client: 流式自回归 Decode 输出后续 tokens (零 Prefill 干扰)
+    end
+
+    rect rgb(238, 250, 240)
+        Note over PNode,DNode: 路径 B：逐层流水推送 (Splitwise / KVConnectorBase_V1 save_kv_layer 路线)
+        Router->>PNode: 启动 Prefill 计算
+        Router->>DNode: 预先分配目标 KV Block
+        loop Layer i = 0 .. L-1 流水重叠
+            PNode->>PNode: 计算第 i 层 Attention 与 KV (耗时 t_c = T_prefill / L)
+            PNode->>Fabric: save_kv_layer(i) 异步推送第 i 层 KV (耗时 t_x)
+            Fabric->>DNode: 与 P 侧第 i+1 层计算并行传输到 D 显存
+        end
+        Note over PNode,DNode: 当有效带宽 >= 临界带宽 B* 时, 仅暴露最后 1 层传输而非整请求 T_tx
+    end
