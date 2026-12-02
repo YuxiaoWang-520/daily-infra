@@ -1,0 +1,18 @@
+test_bit_exact_resharding_across_parallelism_matrix (test_answers.TestExercise1Resharding.test_bit_exact_resharding_across_parallelism_matrix) ... ok
+test_exact_divisible_tp_subgroup_equals_direct_bytes (test_answers.TestExercise1Resharding.test_exact_divisible_tp_subgroup_equals_direct_bytes) ... ok
+test_invalid_configs_and_qkv_inputs_raise_value_error (test_answers.TestExercise1Resharding.test_invalid_configs_and_qkv_inputs_raise_value_error) ... ok
+test_malformed_shards_rejected_without_silent_broadcast (test_answers.TestExercise1Resharding.test_malformed_shards_rejected_without_silent_broadcast) ... ok
+test_megatron_gqa_qkv_interleave_roundtrip_and_naive_split_trap (test_answers.TestExercise1Resharding.test_megatron_gqa_qkv_interleave_roundtrip_and_naive_split_trap) ... ok
+test_megatron_mqa_and_tp_sharded_qkv_end_to_end_to_vllm_bf16 (test_answers.TestExercise1Resharding.test_megatron_mqa_and_tp_sharded_qkv_end_to_end_to_vllm_bf16) ... ok
+test_non_divisible_tp_ratio_2_to_3_and_max_subgroup_size (test_answers.TestExercise1Resharding.test_non_divisible_tp_ratio_2_to_3_and_max_subgroup_size) ... ok
+test_raw_bit_equality_distinguishes_signed_zeros (test_answers.TestExercise1Resharding.test_raw_bit_equality_distinguishes_signed_zeros) ... ok
+test_zero_cross_rank_traffic_and_world_size_one_ratios (test_answers.TestExercise1Resharding.test_zero_cross_rank_traffic_and_world_size_one_ratios) ... ok
+test_70b_disk_vs_full_vs_bucketed_regimes (test_answers.TestExercise2BucketedSyncModel.test_70b_disk_vs_full_vs_bucketed_regimes) ... ok
+test_invalid_modes_buckets_and_non_finite_profiles_rejected (test_answers.TestExercise2BucketedSyncModel.test_invalid_modes_buckets_and_non_finite_profiles_rejected) ... ok
+test_cli_atomic_write_and_path_safety_guards (test_answers.TestRunAnswersCLI.test_cli_atomic_write_and_path_safety_guards) ... ok
+test_suites_return_expected_structure (test_answers.TestRunAnswersCLI.test_suites_return_expected_structure) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 4.480s
+
+OK

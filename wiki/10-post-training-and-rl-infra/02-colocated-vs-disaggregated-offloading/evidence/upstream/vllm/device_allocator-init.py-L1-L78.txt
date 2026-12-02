@@ -1,0 +1,82 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/device_allocator/__init__.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L1-L78 (total 78 lines)
+
+    1: # SPDX-License-Identifier: Apache-2.0
+    2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    3: 
+    4: import dataclasses
+    5: from collections.abc import Collection, Iterable, Mapping
+    6: from contextlib import AbstractContextManager
+    7: from typing import Any, Protocol, TypeAlias
+    8: 
+    9: import torch
+   10: 
+   11: from vllm.platforms import current_platform
+   12: 
+   13: # py_device, py_size_or_aligned_size, py_ptr, py_handle
+   14: # py_handle has type list[int] on ROCm and int otherwise
+   15: HandleType: TypeAlias = tuple[int, int, int, list[int] | int]
+   16: 
+   17: # Selective wake may defer only these; any wake restores every other tag.
+   18: DEFERRABLE_TAGS: tuple[str, ...] = ("weights", "kv_cache")
+   19: 
+   20: 
+   21: @dataclasses.dataclass(slots=True)
+   22: class AllocationData:
+   23:     handle: HandleType
+   24:     tag: str
+   25:     cpu_backup_tensor: torch.Tensor | None = None
+   26:     is_asleep: bool = False
+   27: 
+   28: 
+   29: def discardable_allocations(
+   30:     allocator_and_pools: Mapping[str, Iterable[tuple[Any, Any]]],
+   31:     tensors: Collection[int],
+   32: ) -> set[int]:
+   33:     """Weights allocations whose live tensors all start at these addresses."""
+   34:     if not tensors:
+   35:         return set()
+   36:     return {
+   37:         allocation["address"]
+   38:         for pool, _ in allocator_and_pools.get("weights", ())
+   39:         for allocation in pool.snapshot()
+   40:         if all(
+   41:             block["state"] == "inactive" or block["address"] in tensors
+   42:             for block in allocation["blocks"]
+   43:         )
+   44:     }
+   45: 
+   46: 
+   47: class MemAllocator(Protocol):
+   48:     def use_memory_pool(self, tag: str | None = None) -> AbstractContextManager: ...
+   49: 
+   50:     def sleep(
+   51:         self,
+   52:         offload_tags: tuple[str, ...] | str | None = None,
+   53:         discardable: Collection[int] = (),
+   54:     ) -> None: ...
+   55: 
+   56:     def discard(self, tags: tuple[str, ...] | str) -> None: ...
+   57: 
+   58:     def wake_up(self, tags: list[str] | None = None) -> None: ...
+   59: 
+   60:     def get_current_usage(self) -> int: ...
+   61: 
+   62: 
+   63: def get_mem_allocator_instance() -> MemAllocator:
+   64:     if current_platform.is_cuda_alike():
+   65:         from vllm.device_allocator.cumem import CuMemAllocator
+   66: 
+   67:         return CuMemAllocator.get_instance()
+   68: 
+   69:     if current_platform.is_xpu():
+   70:         from vllm.device_allocator.xpumem import XpuMemAllocator
+   71: 
+   72:         return XpuMemAllocator.get_instance()
+   73: 
+   74:     raise RuntimeError(
+   75:         "Sleep mode allocator is not available on platform "
+   76:         f"{type(current_platform).__name__} "
+   77:         f"(device_type={current_platform.device_type})."
+   78:     )

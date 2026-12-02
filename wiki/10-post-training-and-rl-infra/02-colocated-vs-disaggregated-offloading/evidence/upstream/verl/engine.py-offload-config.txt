@@ -1,0 +1,29 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/config/engine.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L76-L100 (total 755 lines)
+
+   76: @dataclass
+   77: class EngineConfig(BaseConfig):
+   78:     _mutable_fields = BaseConfig._mutable_fields | {
+   79:         "use_dynamic_bsz",
+   80:         "max_token_len_per_gpu",
+   81:         "micro_batch_size_per_gpu",
+   82:         "infer_max_token_len_per_gpu",
+   83:         "infer_micro_batch_size_per_gpu",
+   84:         "use_fused_kernels",
+   85:         "use_remove_padding",
+   86:         "forward_only",
+   87:         "param_offload",
+   88:     }
+   89:     # whether to offload param
+   90:     param_offload: bool = False
+   91:     # whether to offload optimizer
+   92:     optimizer_offload: bool = False
+   93:     # whether the engine is forward only (e.g., ref policy)
+   94:     forward_only: bool = False
+   95:     # the strategy (backend)
+   96:     strategy: str = None
+   97:     # model dtype
+   98:     dtype: str = "bfloat16"  # ["bfloat16", "float16"]
+   99:     # whether to use dynamic bsz
+  100:     use_dynamic_bsz: bool = True

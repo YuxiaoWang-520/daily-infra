@@ -1,0 +1,325 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_base.py#L505-L532
+   505	            # 1. perform rollout and actor/critic training
+   506	            with marked_timer("step", self.timing_raw):
+   507	                self.on_step_begin()
+   508	
+   509	                self._start_profiling()
+   510	                try:
+   511	                    batch = self.step(metrics, self.timing_raw)
+   512	                except DataLoaderExhausted:
+   513	                    logger.info("Custom training source exhausted at step %s; ending training.", self.global_steps)
+   514	                    source_exhausted = True
+   515	                    break
+   516	                else:
+   517	                    last_completed_step = self.global_steps
+   518	
+   519	                    # 2. save checkpoint
+   520	                    if self.config.trainer.save_freq > 0 and (
+   521	                        is_last_step or self.global_steps % self.config.trainer.save_freq == 0
+   522	                    ):
+   523	                        with marked_timer("save_checkpoint", self.timing_raw, color="green"):
+   524	                            self._save_checkpoint()
+   525	
+   526	                    # Weight synchronization runs in this hook. Keep this step's profiler
+   527	                    # and rank/step selection active until the update has completed.
+   528	                    self.on_step_end()
+   529	                    metrics.update(self._consume_sync_metrics())
+   530	                finally:
+   531	                    self._stop_profiling()
+   532	
+
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_base.py#L630-L681
+   630	    def _step_once(self, metrics: dict, timing_raw: dict, sample_batch_size: int) -> KVBatchMeta:
+   631	        """Run a single local update: sample one mini-batch and perform the full PPO pipeline once."""
+   632	        # 1. sample batch from replay buffer
+   633	        with marked_timer("gen", timing_raw, color="red"):
+   634	            self.on_sample_begin()
+   635	            batch, off_policy_metrics = self.replay_buffer.sample(
+   636	                global_steps=self.global_steps,
+   637	                partition_id="train",
+   638	                batch_size=sample_batch_size,
+   639	            )
+   640	            metrics.update(off_policy_metrics)
+   641	            batch.extra_info["temperature"] = self.config.actor_rollout_ref.rollout.temperature
+   642	            self.on_sample_end()
+   643	
+   644	        # 2. [OPTIONAL] compute reward score with colocated reward model
+   645	        if self.reward_loop_manager.reward_loop_worker_handles is None:
+   646	            with marked_timer("reward", timing_raw, color="yellow"):
+   647	                batch = self._compute_reward_colocate(batch, metrics=metrics)
+   648	
+   649	        # 3. balance batch across data parallel groups
+   650	        batch = self._balance_batch(batch, metrics=metrics)
+   651	
+   652	        # 4. compute old_log_prob
+   653	        with marked_timer("old_log_prob", timing_raw, color="blue"):
+   654	            batch = self._compute_old_log_prob(batch, metrics=metrics)
+   655	
+   656	        # 5. [OPTIONAL] compute ref_log_prob
+   657	        if self.use_reference_policy:
+   658	            with marked_timer("ref", timing_raw, color="olive"):
+   659	                batch = self._compute_ref_log_prob(batch, metrics=metrics)
+   660	
+   661	        # 6. [OPTIONAL] compute critic values
+   662	        if self.use_critic:
+   663	            with marked_timer("values", timing_raw, color="cyan"):
+   664	                batch = self._compute_values(batch, metrics=metrics)
+   665	
+   666	        # 7. compute advantage and return
+   667	        with marked_timer("adv", timing_raw, color="brown"):
+   668	            batch = self._compute_advantage(batch, metrics=metrics)
+   669	
+   670	        # 8. [OPTIONAL] update critic
+   671	        if self.use_critic:
+   672	            with marked_timer("update_critic", timing_raw, color="pink"):
+   673	                batch = self._update_critic(batch, metrics=metrics)
+   674	
+   675	        # 9. update actor
+   676	        if self.config.trainer.critic_warmup <= self.global_steps:
+   677	            with marked_timer("update_actor", timing_raw, color="red"):
+   678	                batch = self._update_actor(batch, metrics=metrics)
+   679	
+   680	        return batch
+   681	
+
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_base.py#L1785-L2024
+  1785	    def _compute_old_log_prob(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+  1786	        """Compute the old log prob of the batch."""
+  1787	        # Operating Mode Selection:
+  1788	        # - Bypass mode: Sets old_log_probs = rollout_log_probs (2 policies: π_rollout, π_θ)
+  1789	        # - Decoupled mode: Recomputes old_log_probs as proximal anchor (3 policies: π_rollout, π_old, π_θ)
+  1790	        #   Note: π_old computed once per data batch, serves as stable reference during mini-batch updates
+  1791	        rollout_corr_config = self.config.algorithm.get("rollout_correction", None)
+  1792	        bypass_recomputing_logprobs = rollout_corr_config and rollout_corr_config.get("bypass_mode", False)
+  1793	        if bypass_recomputing_logprobs:  # Use `rollout_log_probs`
+  1794	            data = tq.kv_batch_get(
+  1795	                keys=batch.keys, partition_id=batch.partition_id, select_fields=["rollout_log_probs"]
+  1796	            )
+  1797	            data["old_log_probs"] = data.pop("rollout_log_probs")
+  1798	            tq.kv_batch_put(keys=batch.keys, partition_id=batch.partition_id, fields=data)
+  1799	            return batch
+  1800	
+  1801	        # 1. compute log probs
+  1802	        batch.extra_info.update(
+  1803	            {
+  1804	                "calculate_entropy": True,
+  1805	                "compute_loss": False,
+  1806	                "temperature": self.config.actor_rollout_ref.rollout.temperature,
+  1807	            }
+  1808	        )
+  1809	        output: KVBatchMeta = self.actor_rollout_wg.compute_log_prob(batch)
+  1810	        assert len(output) == len(batch)
+  1811	
+  1812	        fields = ["entropy", "log_probs", "response_mask"]
+  1813	        if self.config.actor_rollout_ref.rollout.calculate_log_probs:
+  1814	            fields.extend(["responses", "rollout_log_probs"])
+  1815	        data = tq.kv_batch_get(keys=batch.keys, partition_id=batch.partition_id, select_fields=fields)
+  1816	
+  1817	        # 2. write old_log_probs and entropy back to TransferQueue
+  1818	        data["old_log_probs"] = response_from_nested(data.pop("log_probs"), data["response_mask"])
+  1819	        data["entropy"] = response_from_nested(data.pop("entropy"), data["response_mask"])
+  1820	        batch = tq.kv_batch_put(
+  1821	            keys=batch.keys, partition_id=batch.partition_id, fields=data.select("old_log_probs", "entropy")
+  1822	        )
+  1823	
+  1824	        data = DataProto(batch=data.to_padded_tensor())
+  1825	
+  1826	        # 3. calculate actor entroy metrics
+  1827	        actor_config = self.config.actor_rollout_ref.actor
+  1828	        entropy_agg = agg_loss(
+  1829	            loss_mat=data.batch["entropy"],
+  1830	            loss_mask=data.batch["response_mask"],
+  1831	            loss_agg_mode=actor_config.loss_agg_mode,
+  1832	            loss_scale_factor=actor_config.loss_scale_factor,
+  1833	        )
+  1834	        old_log_prob_metrics = {
+  1835	            "actor/entropy": entropy_agg.detach().item(),
+  1836	            # "perf/mfu/actor_infer": old_log_prob_mfu,
+  1837	        }
+  1838	        metrics.update(old_log_prob_metrics)
+  1839	
+  1840	        # 4. calculate rollout vs actor logprobs diff
+  1841	        if self.config.actor_rollout_ref.rollout.calculate_log_probs:
+  1842	            metrics.update(calculate_debug_metrics(data))
+  1843	
+  1844	        return batch
+  1845	
+  1846	    def _compute_ref_log_prob(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+  1847	        """Compute the reference log prob of the batch."""
+  1848	        # 1. compute log probs
+  1849	        metadata = {
+  1850	            "calculate_entropy": False,
+  1851	            "compute_loss": False,
+  1852	            "temperature": self.config.actor_rollout_ref.rollout.temperature,
+  1853	        }
+  1854	        if self.ref_in_actor:
+  1855	            metadata["no_lora_adapter"] = True
+  1856	        batch.extra_info.update(metadata)
+  1857	        if self.ref_in_actor:
+  1858	            output = self.actor_rollout_wg.compute_log_prob(batch)
+  1859	        else:
+  1860	            output = self.ref_policy_wg.compute_ref_log_prob(batch)
+  1861	        assert len(output) == len(batch)
+  1862	
+  1863	        # 2. write ref_log_prob and entropy back to TransferQueue
+  1864	        data = tq.kv_batch_get(
+  1865	            keys=batch.keys, partition_id=batch.partition_id, select_fields=["log_probs", "response_mask"]
+  1866	        )
+  1867	        data["ref_log_prob"] = response_from_nested(data.pop("log_probs"), data["response_mask"])
+  1868	        tq.kv_batch_put(keys=batch.keys, partition_id=batch.partition_id, fields=data.select("ref_log_prob"))
+  1869	
+  1870	        return batch
+  1871	
+  1872	    def _compute_values(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+  1873	        """Compute the values of the batch."""
+  1874	        # 1. compute value
+  1875	        batch.extra_info.update(
+  1876	            {
+  1877	                "compute_loss": False,
+  1878	                "temperature": self.config.actor_rollout_ref.rollout.temperature,
+  1879	            }
+  1880	        )
+  1881	        output = self.critic_wg.infer_batch(batch)
+  1882	        # TODO: DataProtoFuture support KVBatchMeta
+  1883	        ray.get(output.futures)
+  1884	
+  1885	        # 2. write value back to TransferQueue
+  1886	        data = tq.kv_batch_get(
+  1887	            keys=batch.keys, partition_id=batch.partition_id, select_fields=["values", "response_mask"]
+  1888	        )
+  1889	        data["values"] = response_from_nested(data.pop("values"), data["response_mask"])
+  1890	        tq.kv_batch_put(keys=batch.keys, partition_id=batch.partition_id, fields=data.select("values"))
+  1891	
+  1892	        return batch
+  1893	
+  1894	    def _compute_advantage(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+  1895	        """Compute the advantage of the batch."""
+  1896	        fields = ["uid", "response_mask", "rm_scores", "rollout_log_probs", "old_log_probs", "ref_log_prob"]
+  1897	        if self.use_critic:
+  1898	            fields.append("values")
+  1899	        data = tq.kv_batch_get(keys=batch.keys, partition_id=batch.partition_id, select_fields=fields)
+  1900	
+  1901	        response_mask = data["response_mask"]
+  1902	        data = DataProto(batch=data.to_padded_tensor())
+  1903	        data.batch["token_level_scores"] = data.batch["rm_scores"]
+  1904	        data.non_tensor_batch["uid"] = np.array(data.batch.pop("uid").tolist(), dtype=object)
+  1905	
+  1906	        # 1. apply kl penalty to rewards
+  1907	        if self.config.algorithm.use_kl_in_reward:
+  1908	            data, kl_metrics = apply_kl_penalty(
+  1909	                data, kl_ctrl=self.kl_ctrl_in_reward, kl_penalty=self.config.algorithm.kl_penalty
+  1910	            )
+  1911	            metrics.update(kl_metrics)
+  1912	        else:
+  1913	            data.batch["token_level_rewards"] = data.batch["token_level_scores"]
+  1914	
+  1915	        # 2. Compute rollout correction: IS weights, rejection sampling, and metrics
+  1916	        # Only runs in decoupled mode (computes once per batch using stable π_old)
+  1917	        # In bypass mode, this is skipped - actor computes metrics from evolving π_θ vs π_rollout
+  1918	        rollout_corr_config = self.config.algorithm.get("rollout_correction", None)
+  1919	        bypass_recomputing_logprobs = rollout_corr_config and rollout_corr_config.get("bypass_mode", False)
+  1920	        rollout_correction = (
+  1921	            rollout_corr_config is not None and "rollout_log_probs" in data.batch and not bypass_recomputing_logprobs
+  1922	        )
+  1923	        if rollout_correction:
+  1924	            data, is_metrics = compute_rollout_correction_and_add_to_batch(data, rollout_corr_config)
+  1925	            metrics.update(is_metrics)
+  1926	
+  1927	        # 3. compute advantages
+  1928	        data = compute_advantage_for_multi_trajectories(
+  1929	            data,
+  1930	            batch_keys=batch.keys,
+  1931	            adv_estimator=self.config.algorithm.adv_estimator,
+  1932	            gamma=self.config.algorithm.gamma,
+  1933	            lam=self.config.algorithm.lam,
+  1934	            num_repeat=self.config.actor_rollout_ref.rollout.n,
+  1935	            norm_adv_by_std_in_grpo=self.config.algorithm.get("norm_adv_by_std_in_grpo", True),
+  1936	            config=self.config.algorithm,
+  1937	        )
+  1938	
+  1939	        # 4. write nested advantages and returns back to TransferQueue
+  1940	        fields = ["advantages", "returns"]
+  1941	        if self.config.algorithm.use_kl_in_reward:
+  1942	            fields.append("token_level_rewards")
+  1943	        if rollout_correction:
+  1944	            fields.append("response_mask")
+  1945	            if "rollout_is_weights" in data.batch:
+  1946	                fields.append("rollout_is_weights")
+  1947	
+  1948	        output = {}
+  1949	        for field in fields:
+  1950	            output[field] = response_to_nested(data.batch[field], response_mask)
+  1951	        output = TensorDict(output, batch_size=len(batch))
+  1952	
+  1953	        batch = tq.kv_batch_put(keys=batch.keys, partition_id=batch.partition_id, fields=output)
+  1954	
+  1955	        return batch
+  1956	
+  1957	    def _update_critic(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+  1958	        """Update the critic network."""
+  1959	        ppo_mini_batch_size = self.config.critic.ppo_mini_batch_size
+  1960	        ppo_mini_batch_size = ppo_mini_batch_size * self.config.actor_rollout_ref.rollout.n
+  1961	        extra_info = {
+  1962	            "global_batch_size": ppo_mini_batch_size,
+  1963	            "mini_batch_size": ppo_mini_batch_size,
+  1964	            "epochs": self.config.critic.ppo_epochs,
+  1965	            "seed": self.config.critic.data_loader_seed,
+  1966	            "dataloader_kwargs": {"shuffle": self.config.critic.shuffle},
+  1967	            "temperature": self.config.actor_rollout_ref.rollout.temperature,
+  1968	        }
+  1969	        batch.extra_info.update(extra_info)
+  1970	
+  1971	        output: DataProtoFuture = self.critic_wg.train_mini_batch(batch)
+  1972	        output: TensorDict = output.get()
+  1973	        output = rename_dict(output["metrics"], "critic/")
+  1974	        output["perf/mfu/critic"] = output.pop("critic/mfu")
+  1975	        critic_metrics = reduce_metrics(output)
+  1976	        metrics.update(critic_metrics)
+  1977	
+  1978	        return batch
+  1979	
+  1980	    def _update_actor(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+  1981	        """Update the actor network."""
+  1982	        ppo_mini_batch_size = self.config.actor_rollout_ref.actor.ppo_mini_batch_size
+  1983	        ppo_mini_batch_size = ppo_mini_batch_size * self.config.actor_rollout_ref.rollout.n
+  1984	        calculate_entropy = self.config.actor_rollout_ref.actor.calculate_entropy or (
+  1985	            self.config.actor_rollout_ref.actor.entropy_coeff != 0.0
+  1986	        )
+  1987	        distillation_use_topk = (
+  1988	            self.distillation_config.distillation_loss.loss_settings.use_topk
+  1989	            if is_distillation_enabled(self.config.get("distillation"))
+  1990	            else False
+  1991	        )
+  1992	        distillation_only = False  # distillation_only flag means we can skip policy loss and reduce mem footprint
+  1993	        if is_distillation_enabled(self.config.get("distillation")):
+  1994	            distillation_loss_cfg = self.distillation_config.distillation_loss
+  1995	            distillation_only = (
+  1996	                distillation_use_topk
+  1997	                and not distillation_loss_cfg.use_task_rewards
+  1998	                and not distillation_loss_cfg.use_policy_gradient
+  1999	            )
+  2000	        score_centering = bool(
+  2001	            self.config.actor_rollout_ref.actor.policy_loss.get("rollout_correction", {}).get("score_centering", False)
+  2002	        )
+  2003	        extra_info = {
+  2004	            "calculate_entropy": calculate_entropy,
+  2005	            "distillation_use_topk": distillation_use_topk,
+  2006	            "distillation_only": distillation_only,
+  2007	            "score_centering": score_centering,
+  2008	            "global_batch_size": ppo_mini_batch_size,
+  2009	            "mini_batch_size": ppo_mini_batch_size,
+  2010	            "epochs": self.config.actor_rollout_ref.actor.ppo_epochs,
+  2011	            "seed": self.config.actor_rollout_ref.actor.data_loader_seed,
+  2012	            "dataloader_kwargs": {"shuffle": self.config.actor_rollout_ref.actor.shuffle},
+  2013	            "temperature": self.config.actor_rollout_ref.rollout.temperature,
+  2014	        }
+  2015	        batch.extra_info.update(extra_info)
+  2016	
+  2017	        output: TensorDict = self.actor_rollout_wg.update_actor(batch)
+  2018	        output = rename_dict(output["metrics"], "actor/")
+  2019	        output["perf/mfu/actor"] = output.pop("actor/mfu")
+  2020	        actor_metrics = reduce_metrics(output)
+  2021	        metrics.update(actor_metrics)
+  2022	
+  2023	        return batch
+  2024	

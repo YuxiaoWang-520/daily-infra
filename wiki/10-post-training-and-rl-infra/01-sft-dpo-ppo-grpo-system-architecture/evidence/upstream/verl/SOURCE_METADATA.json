@@ -1,0 +1,23 @@
+{
+  "repository": "volcengine/verl",
+  "remote_url": "https://github.com/volcengine/verl.git",
+  "branch": "origin/main",
+  "commit_sha": "60340a1e25d2069f6ab47cbc46ea1bce79cbee66",
+  "commit_date": "2026-12-02 13:18:39 +0800",
+  "commit_author": "Yuhan Yang <yuhanya@amd.com>",
+  "commit_subject": "[doc, hardware, perf] chore: add AMD ROCm (MI355X) linear_cross_entropy kernel benchmark (#8958)",
+  "version_file": "0.10.0.dev",
+  "fetched_at": "2026-12-02T15:27:22+08:00",
+  "verified_at": "2026-12-02T16:52:40+08:00",
+  "license": "Apache-2.0",
+  "cache_path": ".cache/upstream/verl",
+  "archived_files": [
+    "LICENSE.txt",
+    "core_algos.py-gae-grpo.txt",
+    "core_algos.py-policy-loss-and-kl.txt",
+    "losses.py-sft-and-ppo-kl.txt",
+    "trainer_base.py-step-and-logprobs.txt",
+    "trainer_sync.py-full.txt",
+    "utils.py-roles-and-switches.txt"
+  ]
+}

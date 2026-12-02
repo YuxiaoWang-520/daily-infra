@@ -10,18 +10,16 @@
 
 ## 当前活跃推进方向
 
-### 新开第 10 章：后训练与强化学习系统（`10-post-training-and-rl-infra`，4 节审查与修复中）
+### 并行推进第 11—12 章（自定义 Kernel 与集群可靠性，8 节构建中）
 
-| 顺序 | 节号 | 拟定主问题 | 绑定的工程场景 | 状态 |
+| 章节 | 节号 | 拟定主问题 | 绑定的工程场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| 1 | `10.01` | 从 SFT、DPO 到在线 RL（PPO／GRPO），为什么系统会从“纯训练”变成“采样 + 推理 + 训练”多角色编排？ | Actor／Rollout／Critic／Ref／RM、GAE／GRPO 与 `k3` KL 角色账本 | **审查中** |
-| 2 | `10.02` | Rollout 引擎与训练引擎是共置（Colocated）还是分离（Disaggregated），显存卸载与切换开销如何权衡？ | `sleep(level=1/2)`、CUDA VMM 虚拟地址保留、两阶段 `wake_up` 与动态借卡 | **审查中** |
-| 3 | `10.03` | RL 训练步之间，几十 GB 模型权重如何跨引擎（FSDP／Megatron → vLLM／SGLang）做重分片与高速广播？ | 3D 并行切分映射、GQA QKV 布局转换与分桶流水线同步 | **审查中** |
-| 4 | `10.04` | 长尾轨迹生成（Long-Tail Rollout）为什么拖垮 RL 吞吐，Partial Rollout 与异步流水线怎样权衡吞吐与策略陈旧度？ | 同步栅栏长尾空等、Partial Rollout、有界陈旧度与 TIS／IcePop 纠偏 | **审查中** |
+| 第 11 章 | `11.01`—`11.04` | Triton Block 编程 → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU | `triton` 编译器流水线、非 GEMM 融合、`num_stages`/TMA/WGMMA 与 NCU Roofline／Warp Stall | **构建中** |
+| 第 12 章 | `12.01`—`12.04` | 集群投产筛选与 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 感知路由、扩缩容与成本建模 | ABFT／筛卡漏斗、`fr_trace`／RAS、Young-Daly／热备池与 vLLM `kv_events`／Prometheus SLO | **构建中** |
 
 ---
 
-## 已成形的基础与核心章节（第 1—9 章，共 51 篇）
+## 已成形的基础与核心章节（第 1—10 章，共 55 篇）
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -34,16 +32,16 @@
 | 第 7 章 | [训练数据流、混合精度与优化动力学](wiki/07-training-data-and-optimization/README.md) | 7／7 | DataLoader → 分片 Shuffle → Sequence Packing → AMP 跳步 → AdamW → 全局梯度裁剪 → LR 时钟 |
 | 第 8 章 | [模型量化原理、算法与工程落地](wiki/08-quantization/README.md) | 6／6 | 量化基础与粒度 → 离群值与 SmoothQuant／旋转 → W4A16（GPTQ／AWQ）→ FP8 与缩放 → 量化 GEMM 布局 → KV Cache 量化 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](wiki/09-networking-and-rdma/README.md) | 4／4 | 机内 PCIe／NVLink／NVSwitch → RDMA Verbs 与 GPUDirect → RoCEv2 无损拥塞控制 → NCCL 算法选型与掉速排障 |
+| 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](wiki/10-post-training-and-rl-infra/README.md) | 4／4 | SFT／DPO／PPO／GRPO 多角色架构 → Colocate／分离与 VMM 卸载 → 跨引擎权重同步 → 长尾 Rollout 与异步流水线 |
 
 ---
 
-## 后续专题章计划（第 10—12 章）
+## 后续专题章计划（第 11—12 章）
 
 | 方向 | 规划章目录 | 核心问题链（每章 4 节） | 所需基础 |
 | --- | --- | --- | --- |
-| 后训练与强化学习系统（RLHF／GRPO Infra） | `10-post-training-and-rl-infra` | SFT／DPO 到在线 RL（PPO／GRPO）系统架构 → Rollout 与训练共置／分离与显存卸载 → 跨引擎参数高效同步 → 长尾轨迹生成与异步流水线 | 第 4、5、6、7、9 章 |
 | 自定义 Kernel、Triton 与底层性能调优 | `11-kernel-engineering-and-triton` | Triton block 级编程模型与内存指针 → RMSNorm／RoPE／融合 CrossEntropy 手写优化 → 软件流水线、双缓冲与 warp 分工 → Nsight Compute 指标拆解与数值验收 | 第 1、2、3 章 |
-| 大规模集群调度、故障自愈与可靠性 | `12-cluster-reliability-and-scheduling` | 节点筛选与静默计算错误（SDC）→ 慢卡检测与 NCCL hang（Flight Recorder）→ 弹性容错与低开销重启 → 推理路由、自动扩缩容与算力成本建模 | 第 4、5、6、9 章 |
+| 大规模集群调度、故障自愈与可靠性 | `12-cluster-reliability-and-scheduling` | 节点筛选与静默计算错误（SDC）→ 慢卡检测与 NCCL hang（Flight Recorder）→ 弹性容错与低开销重启 → 推理路由、自动扩缩容与算力成本建模 | 第 4、5、6、9、10 章 |
 
 ---
 

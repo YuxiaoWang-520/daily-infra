@@ -1,0 +1,166 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_async_server.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L1034-L1126, L1646-L1713 (total 1940 lines)
+
+ 1034:     @RLInsightLogger.trace_state_decorator(
+ 1035:         "wake_up", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1036:     )
+ 1037:     async def wake_up(self, tags: list[str] | None = None):
+ 1038:         if self.node_rank != 0:
+ 1039:             return
+ 1040: 
+ 1041:         if self.rollout_mode == RolloutMode.HYBRID:
+ 1042:             # engine.wake_up() broadcasts via the DP coordinator to ALL EngineCore
+ 1043:             # processes across all DP shards (unlike collective_rpc which only reaches
+ 1044:             # TP workers within a single shard).
+ 1045:             await self.engine.wake_up(tags=tags or self._get_wake_up_tags())
+ 1046:             await self._reset_prefix_cache()
+ 1047:         elif self.rollout_mode == RolloutMode.COLOCATED:
+ 1048:             # Directly call engine to wake up without sync weights.
+ 1049:             await self.engine.wake_up(tags=self._get_wake_up_tags())
+ 1050:             await self._reset_prefix_cache()
+ 1051:         elif self.rollout_mode == RolloutMode.STANDALONE:
+ 1052:             logger.info("skip wake_up in standalone mode")
+ 1053: 
+ 1054:     @RLInsightLogger.trace_state_decorator(
+ 1055:         "sleep", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1056:     )
+ 1057:     async def sleep(self):
+ 1058:         if self.node_rank != 0 or not self.config.free_cache_engine:
+ 1059:             return
+ 1060: 
+ 1061:         if self.rollout_mode == RolloutMode.HYBRID:
+ 1062:             await self._sleep_hybrid()
+ 1063:         elif self.rollout_mode == RolloutMode.COLOCATED:
+ 1064:             # A colocated teacher or reward server can wake without an actor weight upload.
+ 1065:             await self._engine_sleep(level=1)
+ 1066:         elif self.rollout_mode == RolloutMode.STANDALONE:
+ 1067:             logger.info("skip sleep in standalone mode")
+ 1068: 
+ 1069:     async def _engine_sleep(self, level: int):
+ 1070:         # Sleep discards the KV cache and, by default, resets the KV connector, which for a shared store
+ 1071:         # (e.g. MooncakeStoreConnector) deletes entries other replicas still use. Under "salt" that is never
+ 1072:         # needed: unchanged weights keep the current salt, and new weights get a new one.
+ 1073:         if self.config.external_kv_cache_invalidation == "salt":
+ 1074:             if "reset_connector" in inspect.signature(self.engine.sleep).parameters:
+ 1075:                 await self.engine.sleep(level=level, reset_connector=False)
+ 1076:                 return
+ 1077:             logger.warning(
+ 1078:                 "external_kv_cache_invalidation='salt': this vLLM's sleep() cannot keep the KV connector's cache "
+ 1079:                 "(needs vllm-project/vllm#57810), so the external KV store is reset on sleep."
+ 1080:             )
+ 1081:         await self.engine.sleep(level=level)
+ 1082: 
+ 1083:     async def _reset_prefix_cache(self):
+ 1084:         # Under "reset", reset_connector=True also drops any attached external KV store
+ 1085:         # (e.g. MooncakeStoreConnector) whose entries were computed against the previous
+ 1086:         # weights; with no connector it is a no-op success. Under "salt" those entries
+ 1087:         # are unreachable through their old salt, so the store, which other replicas may
+ 1088:         # still be reading and writing, is left intact.
+ 1089:         await self.engine.reset_prefix_cache(reset_connector=self.config.external_kv_cache_invalidation == "reset")
+ 1090: 
+ 1091:     @RLInsightLogger.trace_state_decorator(
+ 1092:         "clear_kv_cache", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1093:     )
+ 1094:     async def clear_kv_cache(self):
+ 1095:         if self.node_rank == 0:
+ 1096:             await self._reset_prefix_cache()
+ 1097: 
+ 1098:             await self.engine.reset_mm_cache()
+ 1099:             await self.engine.reset_encoder_cache()
+ 1100: 
+ 1101:     @RLInsightLogger.trace_state_decorator(
+ 1102:         "release_kv_cache", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1103:     )
+ 1104:     async def release_kv_cache(self):
+ 1105:         """Free the kv_cache pool for the duration of a weight sync."""
+ 1106:         # TODO: use the real release_kv_cache() method after vllm supports it (vllm#44890/46438)
+ 1107:         if self.node_rank != 0 or not self.config.free_cache_engine:
+ 1108:             return
+ 1109:         if self.rollout_mode == RolloutMode.COLOCATED:
+ 1110:             return
+ 1111:         # This sync path never re-sends LoRA adapters, so keep adapter-mode weights even with lora.resync_base.
+ 1112:         await self._engine_sleep(level=1 if self.lora_as_adapter else self._resolve_sleep_level())
+ 1113:         await self.engine.wake_up(tags=["weights"])
+ 1114: 
+ 1115:     @RLInsightLogger.trace_state_decorator(
+ 1116:         "resume_kv_cache", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1117:     )
+ 1118:     async def resume_kv_cache(self):
+ 1119:         """Restore kv_cache GPU memory after a weight sync. Counterpart to release_kv_cache()."""
+ 1120:         if self.node_rank != 0 or not self.config.free_cache_engine:
+ 1121:             return
+ 1122:         if self.rollout_mode == RolloutMode.COLOCATED:
+ 1123:             return
+ 1124:         await self.engine.wake_up(tags=["kv_cache"])
+ 1125:         await self._reset_prefix_cache()
+ 1126: 
+# --- L1646-L1713 ---
+ 1646:     def _get_wake_up_tags(self) -> list[str]:
+ 1647:         """Return the tags passed to engine.wake_up(). Default includes kv_cache."""
+ 1648:         return ["kv_cache", "weights"]
+ 1649: 
+ 1650:     def _resolve_sleep_level(self) -> int:
+ 1651:         """Deepest sleep level whose discarded state a subsequent weight sync can restore.
+ 1652: 
+ 1653:         MTP drafter-only weights are initialized by vLLM and are not guaranteed
+ 1654:         to be restored by actor weight sync after level 2 sleep discards them.
+ 1655:         LoRA normally updates only adapter weights, so it requires level 1.
+ 1656:         With resync_base, hybrid mode restores discarded base weights on every
+ 1657:         update and can use level 2. vllm-ascend < 0.30.0 requires level 1 to
+ 1658:         avoid EP precision issues.
+ 1659:         """
+ 1660:         mtp_config = getattr(self.config, "mtp", None)
+ 1661:         mtp_rollout_enabled = (
+ 1662:             mtp_config is not None
+ 1663:             and getattr(mtp_config, "enable", False)
+ 1664:             and getattr(mtp_config, "enable_rollout", False)
+ 1665:         )
+ 1666:         checkpoint_backend = getattr(getattr(self.config, "checkpoint_engine", None), "backend", None)
+ 1667:         engine_kwargs = (
+ 1668:             self.config.get("engine_kwargs", {})
+ 1669:             if hasattr(self.config, "get")
+ 1670:             else getattr(self.config, "engine_kwargs", None)
+ 1671:         ) or {}
+ 1672:         vllm_engine_kwargs = engine_kwargs.get(self._get_engine_kwargs_key(), {}) or {}
+ 1673:         wtc = vllm_engine_kwargs.get("weight_transfer_config")
+ 1674:         sparse_update = checkpoint_backend == "vllm_sparse_nccl" or (
+ 1675:             isinstance(wtc, Mapping) and wtc.get("backend") == "sparse_nccl"
+ 1676:         )
+ 1677:         if mtp_rollout_enabled or sparse_update:
+ 1678:             return 1
+ 1679:         if _VLLM_VERSION < version.parse("0.30.0") and is_torch_npu_available(check_device=False):
+ 1680:             return 1
+ 1681:         if self.lora_as_adapter:
+ 1682:             return 2 if self.model_config.lora.get("resync_base", False) else 1
+ 1683:         return 2
+ 1684: 
+ 1685:     def _preprocess_sampling_params(self, sampling_params: dict[str, Any]) -> None:
+ 1686:         """Mutate a request's sampling_params in-place after defaults are filled.
+ 1687: 
+ 1688:         Runs before SamplingParams is built and before the request is admitted, so an
+ 1689:         exception fails the request without touching the admission gate.
+ 1690:         """
+ 1691: 
+ 1692:     def _postprocess_output(
+ 1693:         self, output: TokenOutput, final_res: RequestOutput, sampling_params: SamplingParams
+ 1694:     ) -> TokenOutput:
+ 1695:         """Return the output of a request that reached the engine, including aborted ones.
+ 1696: 
+ 1697:         Runs after the admission counter is released, so an exception fails only this
+ 1698:         request. Requests rejected at the admission gate never reach this hook.
+ 1699:         """
+ 1700:         return output
+ 1701: 
+ 1702:     async def _sleep_hybrid(self):
+ 1703:         """Sleep before the hybrid trainer restores weights and adapters.
+ 1704: 
+ 1705:         Uses engine.sleep() instead of engine.collective_rpc("sleep") to ensure
+ 1706:         that sleep is properly propagated to all data-parallel worker processes.
+ 1707:         collective_rpc only reaches the TP workers within a single DP shard,
+ 1708:         leaving other DP shards' weights unreleased, which causes OOM during
+ 1709:         FSDP training backward when DP > 1.
+ 1710:         """
+ 1711:         await self._engine_sleep(level=self._resolve_sleep_level())
+ 1712:         await self.engine.reset_encoder_cache()
+ 1713: 

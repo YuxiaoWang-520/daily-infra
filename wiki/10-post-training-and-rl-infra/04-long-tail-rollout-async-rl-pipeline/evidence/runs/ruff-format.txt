@@ -1,0 +1,3 @@
+$ ruff format --no-cache --check code
+5 files already formatted
+EXIT_CODE=0

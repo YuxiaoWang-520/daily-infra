@@ -1,0 +1,117 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/replay_buffer.py (lines 517,630)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   517	class ReplayBufferAsync(ReplayBuffer):
+   518	    """Async sampling policy over the shared TransferQueue and dynamic-filter implementation."""
+   519	
+   520	    def _validate_mode_config(self) -> None:
+   521	        pass
+   522	
+   523	    def _stale_terminal_keys(self, global_steps: int, partition_id: str) -> set[str]:
+   524	        if partition_id == "val" or self.max_off_policy_threshold is None or self.max_off_policy_strategy != "drop":
+   525	            return set()
+   526	        prompt_global_steps = self.prompt_global_steps[partition_id]
+   527	        terminal_keys = self.finished_keys[partition_id]
+   528	        return {
+   529	            uid
+   530	            for uid in terminal_keys
+   531	            if global_steps - prompt_global_steps.get(uid, global_steps) + 1 > self.max_off_policy_threshold
+   532	        }
+   533	
+   534	    def _terminal_eviction_reasons(
+   535	        self, global_steps: int, partition_id: str
+   536	    ) -> tuple[set[str], set[str], set[str], Counter]:
+   537	        if partition_id == "val":
+   538	            return set(), set(), set(), Counter()
+   539	
+   540	        stale_uids = self._stale_terminal_keys(global_steps, partition_id)
+   541	        dapo_uids, dapo_counts = self._dapo_filtered_keys(partition_id)
+   542	        return stale_uids, dapo_uids, set(self.failure_keys[partition_id]), dapo_counts
+   543	
+   544	    def _has_enough_samples(
+   545	        self,
+   546	        global_steps: int,
+   547	        partition_id: str,
+   548	        batch_size: int,
+   549	        sampleable_keys: set[str],
+   550	    ) -> bool:
+   551	        # Dropless off-policy control: block sampling while any in-flight prompt has reached the staleness
+   552	        # threshold, so it can finish and be trained on instead of dropped.
+   553	        if self.max_off_policy_threshold is not None and self.max_off_policy_strategy == "wait":
+   554	            for key in self.pending_keys[partition_id] | self.running_keys[partition_id]:
+   555	                prompt_global_steps = self.prompt_global_steps[partition_id][key]
+   556	                if (global_steps - prompt_global_steps + 1) >= self.max_off_policy_threshold:
+   557	                    return False
+   558	
+   559	        return len(sampleable_keys) >= batch_size
+   560	
+   561	    def get_sampleable_count(self, global_steps: int, partition_id: str) -> int:
+   562	        """Return the current number of terminal groups eligible for sampling."""
+   563	        self._sync_metadata_from_transfer_queue()
+   564	        eviction_reasons = self._terminal_eviction_reasons(global_steps, partition_id)
+   565	        return len(self._sampleable_terminal_keys(partition_id, eviction_reasons))
+   566	
+   567	    def wait_for_sampleable(self, global_steps: int, partition_id: str, target_count: int) -> tuple[set[str], dict]:
+   568	        """Poll until ``target_count`` groups are sampleable, evicting and refilling meanwhile.
+   569	
+   570	        Returns the sampleable uids and the eviction metrics accrued while waiting.
+   571	        """
+   572	        last_debug_time = time.time()
+   573	        eviction_metrics: dict = {}
+   574	
+   575	        while True:
+   576	            # Eviction and selection share one snapshot so newly terminal stale groups wait for the next eviction pass.
+   577	            self._sync_metadata_from_transfer_queue()
+   578	
+   579	            eviction_reasons = self._terminal_eviction_reasons(global_steps, partition_id)
+   580	            evicted_uids, stale_count, _dapo_count, metrics = self._evict_terminal_groups(
+   581	                global_steps, partition_id, eviction_reasons
+   582	            )
+   583	            if evicted_uids:
+   584	                _accumulate_eviction_metrics(eviction_metrics, metrics, stale_count)
+   585	                if self.refill_fn is not None:
+   586	                    self.refill_fn(len(evicted_uids))
+   587	                continue
+   588	
+   589	            sampleable_keys = self._sampleable_terminal_keys(partition_id, eviction_reasons)
+   590	            if self._has_enough_samples(global_steps, partition_id, target_count, sampleable_keys):
+   591	                return sampleable_keys, eviction_metrics
+   592	
+   593	            if (
+   594	                partition_id == "train"
+   595	                and self.input_exhausted
+   596	                and not (self.pending_keys[partition_id] or self.running_keys[partition_id])
+   597	            ):
+   598	                logger.info(
+   599	                    "Custom training source drained; discarding %s remaining prompt groups "
+   600	                    "(%s required for a complete update).",
+   601	                    len(sampleable_keys),
+   602	                    target_count,
+   603	                )
+   604	                self._clear_groups(partition_id, sampleable_keys)
+   605	                raise DataLoaderExhausted
+   606	
+   607	            last_debug_time = self._wait_for_next_poll(partition_id, last_debug_time)
+   608	
+   609	    @SkipManager.annotate_tq(role="rollout_tq", phase="sample")
+   610	    def sample(self, global_steps: int, partition_id: str, batch_size: int) -> tuple[KVBatchMeta, dict]:
+   611	        """Sample a batch while evicting and replacing stale, DAPO-filtered, or failed groups."""
+   612	        sampleable_keys, eviction_metrics = self.wait_for_sampleable(global_steps, partition_id, batch_size)
+   613	        selected_prompt_uids, partition_snapshot, prompt_global_steps_snapshot = self._select_prompt_uids(
+   614	            partition_id, sampleable_keys, batch_size
+   615	        )
+   616	
+   617	        if (
+   618	            partition_id != "val"
+   619	            and self.max_off_policy_threshold is not None
+   620	            and self.max_off_policy_strategy == "drop"
+   621	        ):
+   622	            selected_spans = [
+   623	                global_steps - prompt_global_steps_snapshot.get(uid, global_steps) + 1 for uid in selected_prompt_uids
+   624	            ]
+   625	            assert all(span <= self.max_off_policy_threshold for span in selected_spans), (
+   626	                f"drop strategy selected stale prompts: spans={selected_spans}, "
+   627	                f"threshold={self.max_off_policy_threshold}"
+   628	            )
+   629	
+   630	        return self._materialize_batch(partition_id, selected_prompt_uids, partition_snapshot), eviction_metrics

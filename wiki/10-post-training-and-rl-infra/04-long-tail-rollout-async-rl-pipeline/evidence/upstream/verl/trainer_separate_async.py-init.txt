@@ -1,0 +1,38 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_separate_async.py (lines 45,79)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+    45	@register_trainer("separate_async")
+    46	class PPOTrainerSeparateAsync(PPOTrainer):
+    47	    """Asynchronous PPO trainer
+    48	    1. Trainer and rollout are separate, trainer may switch to rollout if idle.
+    49	    2. Partial rollout is enabled.
+    50	    """
+    51	
+    52	    # Default for instances that bypass __init__ (e.g. test stubs): hybrid
+    53	    # replicas are enabled unless hybrid_rollout.enable_switch=False.
+    54	    _enable_hybrid_replicas = True
+    55	
+    56	    def __init__(self, config: DictConfig):
+    57	        train_batch_size = config.data.train_batch_size
+    58	        ppo_mini_batch_size = config.actor_rollout_ref.actor.ppo_mini_batch_size
+    59	        parameter_sync_step = config.trainer.v1.separate_async.parameter_sync_step
+    60	        assert train_batch_size == parameter_sync_step * ppo_mini_batch_size, (
+    61	            f"train_batch_size must equal parameter_sync_step * ppo_mini_batch_size in separate async "
+    62	            f"training, but got train_batch_size={train_batch_size}, "
+    63	            f"parameter_sync_step={parameter_sync_step}, ppo_mini_batch_size={ppo_mini_batch_size}"
+    64	        )
+    65	        assert config.actor_rollout_ref.rollout.nnodes > 0, "nnodes must be > 0 in separate async training"
+    66	        assert config.actor_rollout_ref.rollout.n_gpus_per_node > 0, (
+    67	            "n_gpus_per_node must be > 0 in separate async training"
+    68	        )
+    69	        assert config.actor_rollout_ref.rollout.checkpoint_engine.backend not in ("naive", "vllm_ipc"), (
+    70	            "please use nccl/nixl/mooncake/vllm_nccl/vllm_sparse_nccl/vllm_sharded_rdt/vllm_nccl_m2n, etc. "
+    71	            "backend for separate async training"
+    72	        )
+    73	        if need_reward_model(config):
+    74	            assert config.reward.reward_model.enable_resource_pool, (
+    75	                "Colocate reward model (reward.reward_model.enable_resource_pool=False) is not supported "
+    76	                "in separate async mode, because the standalone rollout never pauses to free GPU memory. "
+    77	                "Use standalone mode (reward.reward_model.enable_resource_pool=True) instead."
+    78	            )
+    79	

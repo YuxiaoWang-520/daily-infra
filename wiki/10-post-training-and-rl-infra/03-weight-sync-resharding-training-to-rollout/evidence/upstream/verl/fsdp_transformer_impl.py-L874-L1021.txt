@@ -1,0 +1,149 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine/fsdp/transformer_impl.py#L874-L1021
+  874:     def get_per_tensor_param_shard(self, **kwargs):
+  875:         """Like :meth:`get_per_tensor_param`, but yields each rank's *local* FSDP shard
+  876:         ``(name, local_flat_shard_bf16, ShardSpec)`` instead of all-gathering the full
+  877:         tensor. Pure DTensor export, no side effects -- delta bookkeeping lives in
+  878:         :meth:`get_per_tensor_param_delta_shard`. Non-LoRA base path only."""
+  879:         if self._is_lora:
+  880:             raise NotImplementedError("FSDP shard export does not support LoRA")
+  881: 
+  882:         # FSDP1's (SHARDED_)STATE_DICT export runs through the unshard machinery and
+  883:         # asserts flat params are GPU-resident; FSDP2 state_dict() only collects
+  884:         # DTensor refs and the generator below stages each shard lazily.
+  885:         _needs_staging = fsdp_version(self.module) == 1
+  886:         if _needs_staging and not self._uses_fsdp2_cpu_offload_policy:
+  887:             load_fsdp_model_to_gpu(self.module)
+  888:         params = self.module.state_dict()
+  889:         params = convert_weight_keys(params, getattr(self.module, "_fsdp_wrapped_module", self.module))
+  890:         if _needs_staging and self._is_offload_param:
+  891:             offload_fsdp_model_to_cpu(self.module)
+  892: 
+  893:         device = get_device_id()
+  894: 
+  895:         from ..spec import ShardSpec
+  896: 
+  897:         def _gen():
+  898:             for name, param in params.items():
+  899:                 spec = ShardSpec.from_param(param)
+  900:                 p = param.to(device, non_blocking=True)
+  901:                 if p.is_floating_point():
+  902:                     p = p.to(torch.bfloat16, non_blocking=True)
+  903:                 local = p.to_local() if hasattr(p, "to_local") else p
+  904:                 yield name, local.reshape(-1), spec
+  905: 
+  906:         return _gen(), None
+  907: 
+  908:     def _hf_delta_entry(self, name, spec, place, lidx, lval):
+  909:         """Per-param HF delta entry builder: this engine handles DTensor identity
+  910:         params only (weight name == HF name, coordinates translate). EP/converter
+  911:         specs are the veomni engine's business -- it overrides this hook."""
+  912:         from ..utils import _hf_entry_identity
+  913: 
+  914:         if spec.to_hf_chunk is not None:
+  915:             raise NotImplementedError(
+  916:                 f"{name}: the FSDP engine only handles DTensor identity params; "
+  917:                 "converter specs belong to the engine that declared them"
+  918:             )
+  919:         return _hf_entry_identity(name, spec, place, lidx, lval)
+  920: 
+  921:     def get_per_tensor_param_delta_shard(self, **kwargs):
+  922:         """Yield the delta engine's steady payloads -- FINAL HF-coordinate entries
+  923:         ``(slots, dtype_str, counts, hf_idx, hf_val, gather_group)`` per parameter.
+  924:         Weight->HF naming, to-HF conversion, diff and snapshot are all backend
+  925:         business: the DTensor-generic pipeline lives in
+  926:         :mod:`verl.workers.engine.utils`, the per-param entry builder is the
+  927:         :meth:`_hf_delta_entry` hook. Requires a prior
+  928:         :meth:`prime_delta_snapshots` call."""
+  929:         from ..utils import hf_delta_export
+  930: 
+  931:         self._delta_shard_snap = getattr(self, "_delta_shard_snap", {})
+  932:         gen, _ = self.get_per_tensor_param_shard()
+  933:         return hf_delta_export(gen, self._delta_shard_snap, self._hf_delta_entry), None
+  934: 
+  935:     def get_per_tensor_param(self, layered_summon=False, base_sync_done=False, **kwargs):
+  936:         per_tensor_param, peft_config = self._get_per_tensor_param(
+  937:             layered_summon=layered_summon, base_sync_done=base_sync_done, **kwargs
+  938:         )
+  939:         if self._rollout_weight_quantizer is not None:
+  940:             if peft_config is not None:
+  941:                 # vLLM applies the adapter on top of the base weights, so they would have to stay unquantized.
+  942:                 raise NotImplementedError(
+  943:                     "A quantized rollout needs full weights: set actor_rollout_ref.model.lora.merge=True "
+  944:                     "to sync merged LoRA weights"
+  945:                 )
+  946:             per_tensor_param = self._rollout_weight_quantizer(per_tensor_param)
+  947:         return per_tensor_param, peft_config
+  948: 
+  949:     def set_rollout_weight_quantizer(self, quantizer) -> None:
+  950:         self._rollout_weight_quantizer = quantizer
+  951: 
+  952:     def _get_per_tensor_param(self, layered_summon=False, base_sync_done=False, **kwargs):
+  953:         """Full HF-keyed weights in training precision, before any rollout quantization."""
+  954:         log_gpu_memory_usage("Before load_fsdp_model_to_gpu", logger=logger)
+  955: 
+  956:         # FSDP2 CPUOffloadPolicy owns CPU<->GPU placement; calling model.to(device) here
+  957:         # leaves the module half-moved and crashes state_dict() below (#5995). The
+  958:         # per-DTensor .to(device).full_tensor() below still produces GPU tensors.
+  959:         #
+  960:         # FSDP2 state_dict() only collects DTensor refs and the generator below already
+  961:         # stages each shard lazily via .to(device).full_tensor(), so the whole-shard
+  962:         # round trip is only needed for FSDP1 (state_dict unshards on-device) and LoRA
+  963:         # (adapter merge does real weight math on the module). A LoRA base export streams
+  964:         # DTensor refs the same way; staging it would leave those refs holding the GPU copy
+  965:         # of the whole local shard after the offload, for the length of the sync.
+  966:         _is_peft = hasattr(getattr(self.module, "_fsdp_wrapped_module", self.module), "peft_config")
+  967:         _lora_base_export = (
+  968:             _is_peft and not self.model_config.lora.get("merge", False) and not base_sync_done and not layered_summon
+  969:         )
+  970:         _skip_staging = fsdp_version(self.module) == 2 and (not _is_peft or _lora_base_export)
+  971:         if not self._uses_fsdp2_cpu_offload_policy and not _skip_staging:
+  972:             load_fsdp_model_to_gpu(self.module)
+  973: 
+  974:         log_gpu_memory_usage("After load_fsdp_model_to_gpu", logger=logger)
+  975: 
+  976:         peft_config = None
+  977:         merge_lora = self.model_config.lora.get("merge", False)
+  978: 
+  979:         peft_model = getattr(self.module, "_fsdp_wrapped_module", self.module)
+  980:         if hasattr(peft_model, "peft_config"):  # LoRA
+  981:             if not merge_lora:
+  982:                 peft_config = peft_model.peft_config.get("default", None)
+  983:                 params = collect_lora_params(
+  984:                     module=self.module,
+  985:                     layered_summon=layered_summon,
+  986:                     base_sync_done=base_sync_done,
+  987:                 )
+  988:                 if not base_sync_done:
+  989:                     params = {replace_lora_wrapper(k, peft_config): v for k, v in params.items()}
+  990:             else:  # merge lora
+  991:                 # state_dict() aliases the live parameter storage and merged_lora_context
+  992:                 # restores the un-merged base weights on exit, so tensors must be
+  993:                 # materialized while the context is still open (inside the generator).
+  994:                 # Materializing after exit silently sends base weights without adapters.
+  995:                 return self._merged_lora_per_tensor_param(), None
+  996:         else:
+  997:             params = self.module.state_dict()
+  998: 
+  999:         params = convert_weight_keys(params, getattr(self.module, "_fsdp_wrapped_module", self.module))
+ 1000: 
+ 1001:         log_gpu_memory_usage("Before offload_fsdp_model_to_cpu", logger=logger)
+ 1002:         if self._is_offload_param and not _skip_staging:
+ 1003:             offload_fsdp_model_to_cpu(self.module)
+ 1004:         log_gpu_memory_usage("After offload_fsdp_model_to_cpu", logger=logger)
+ 1005: 
+ 1006:         if peft_config is not None and base_sync_done:
+ 1007:             per_tensor_param = params.items()
+ 1008:         else:
+ 1009:             device = get_device_id()  # used when fsdp2 set cpu_offload_policy
+ 1010:             per_tensor_param = (
+ 1011:                 (
+ 1012:                     name,
+ 1013:                     param.to(device, non_blocking=True).full_tensor() if isinstance(param, DTensor) else param,
+ 1014:                 )
+ 1015:                 for name, param in params.items()
+ 1016:             )
+ 1017:             per_tensor_param = unfuse_moe_params(per_tensor_param, self.model_config.hf_config.model_type)
+ 1018: 
+ 1019:         peft_config_dict = peft_config.to_dict() if peft_config is not None else None
+ 1020:         return per_tensor_param, peft_config_dict
+ 1021: 

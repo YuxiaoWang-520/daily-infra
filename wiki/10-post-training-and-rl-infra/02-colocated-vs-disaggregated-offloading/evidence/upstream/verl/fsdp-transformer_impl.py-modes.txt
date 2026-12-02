@@ -1,0 +1,97 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine/fsdp/transformer_impl.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L590-L605, L800-L830, L1064-L1107 (total 1676 lines)
+
+  590:     def train_mode(self, **kwargs):
+  591:         """
+  592:         Return a context manager that switches to training mode with FSDP-specific handling.
+  593: 
+  594:         Includes parameter and optimizer offload entry/exit.
+  595:         """
+  596:         return EngineTrainModeCtx(self, **kwargs)
+  597: 
+  598:     def eval_mode(self, **kwargs):
+  599:         """
+  600:         Return a context manager that switches to evaluation mode with FSDP-specific handling.
+  601: 
+  602:         Includes activation offload entry/exit.
+  603:         """
+  604:         return EngineEvalModeCtx(self, **kwargs)
+  605: 
+# --- L800-L830 ---
+  800:     def to(self, device: str, model: bool = True, optimizer: bool = True, grad: bool = True):
+  801:         """
+  802:         Move FSDP model and/or optimizer to CPU or GPU with offload support.
+  803:         Note that this function executes irrespective of offload config. It serves as manual control
+  804:         """
+  805:         super().to(device=device, model=model, optimizer=optimizer, grad=grad)
+  806: 
+  807:         if self.engine_config.forward_only:
+  808:             # force cpu_offload
+  809:             return
+  810: 
+  811:         device_name = get_device_name()
+  812: 
+  813:         assert device in (device_name, "cpu")
+  814:         if device == device_name:
+  815:             if model:
+  816:                 load_fsdp_model_to_gpu(self.module)
+  817:             if optimizer and self.optimizer is not None:
+  818:                 load_fsdp_optimizer(self.optimizer, device)
+  819:         elif device == "cpu":
+  820:             if model:
+  821:                 offload_fsdp_model_to_cpu(self.module)
+  822:             if optimizer and self.optimizer is not None:
+  823:                 offload_fsdp_optimizer(self.optimizer)
+  824:         else:
+  825:             raise ValueError(f"Invalid device type: {device}")
+  826: 
+  827:     def save_checkpoint(
+  828:         self,
+  829:         local_path: str,
+  830:         hdfs_path: Optional[str] = None,
+# --- L1064-L1107 ---
+ 1064: class EngineEvalModeCtx(BaseEngineCtx):
+ 1065:     def __init__(self, engine: FSDPEngine, **kwargs):
+ 1066:         super().__init__(engine=engine, mode="eval", **kwargs)
+ 1067: 
+ 1068:     def __enter__(self):
+ 1069:         assert isinstance(self.engine, FSDPEngine)
+ 1070:         super().__enter__()
+ 1071:         self.prev_sp_group = get_ulysses_sequence_parallel_group()
+ 1072:         set_ulysses_sequence_parallel_group(self.engine.ulysses_parallel_group)
+ 1073:         self.engine.module.eval()
+ 1074: 
+ 1075:     def __exit__(self, exc_type, exc_value, traceback):
+ 1076:         assert isinstance(self.engine, FSDPEngine)
+ 1077:         set_ulysses_sequence_parallel_group(self.prev_sp_group)
+ 1078: 
+ 1079:         # https://pytorch.org/docs/stable/notes/fsdp.html#fsdp-notes
+ 1080:         # unshard the root FSDP module
+ 1081:         if self.engine.engine_config.fsdp_size > 1:
+ 1082:             if fsdp_version(self.engine.module) == 1:
+ 1083:                 self.engine.module._handle.reshard(True)
+ 1084:             elif fsdp_version(self.engine.module) == 2:
+ 1085:                 self.engine.module.reshard()
+ 1086: 
+ 1087:         super().__exit__(exc_type, exc_value, traceback)
+ 1088: 
+ 1089: 
+ 1090: class EngineTrainModeCtx(BaseEngineCtx):
+ 1091:     def __init__(self, engine: FSDPEngine, **kwargs):
+ 1092:         super().__init__(engine=engine, mode="train", **kwargs)
+ 1093: 
+ 1094:     def __enter__(self):
+ 1095:         assert isinstance(self.engine, FSDPEngine)
+ 1096:         super().__enter__()
+ 1097:         self.prev_sp_group = get_ulysses_sequence_parallel_group()
+ 1098:         set_ulysses_sequence_parallel_group(self.engine.ulysses_parallel_group)
+ 1099:         self.engine.module.train()
+ 1100: 
+ 1101:     def __exit__(self, exc_type, exc_value, traceback):
+ 1102:         assert isinstance(self.engine, FSDPEngine)
+ 1103:         set_ulysses_sequence_parallel_group(self.prev_sp_group)
+ 1104:         if self.zero_grad_on_exit or exc_type is not None:
+ 1105:             self.engine.optimizer_zero_grad()
+ 1106:         super().__exit__(exc_type, exc_value, traceback)
+ 1107: 

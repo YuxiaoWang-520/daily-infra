@@ -1,0 +1,8 @@
+[lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "S"]
+
+[lint.per-file-ignores]
+"test_*.py" = ["S101", "S603"]
+
+[lint.isort]
+known-first-party = ["answers", "exercises"]

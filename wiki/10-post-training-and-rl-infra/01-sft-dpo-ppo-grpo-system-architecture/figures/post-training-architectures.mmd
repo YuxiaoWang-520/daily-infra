@@ -1,0 +1,21 @@
+flowchart TD
+    subgraph SFT_DPO["离线单循环范式: SFT 与 DPO (无在线 Rollout)"]
+        D1["离线数据集 (x, y) 或 (x, y_w, y_l)"] --> M1["训练引擎: Policy Fwd + Bwd + AdamW"]
+        D1 -. "DPO 需静态参考" .-> R1["冻结 Reference Fwd (或离线预计算)"]
+        R1 -. "ref_log_prob" .-> M1
+    end
+
+    subgraph RL_ENGINE["在线 RL 多角色协同引擎 (HybridFlow / verl Sync)"]
+        P0["Prompt 批次 B_p"] --> G1["1. 推理引擎 Rollout (vLLM / SGLang, G 路自回归采样 + Paged KV Cache)"]
+        G1 --> SL["on_sample_end: sleep_replicas 释放推理权重与 KV 显存"]
+        SL --> RW["2. 奖励评估: PPO 调冻结 RM / GRPO 调规则验证器"]
+        RW --> BAL["3. 序列长度重平衡 _balance_batch (跨 DP 负载均衡)"]
+        BAL --> OLP["4. 训练引擎前向: 重算 old_log_prob 建立近端锚点 pi_old"]
+        OLP --> REF["5. 冻结 Reference 前向: ref_log_prob (用于 KL 正则)"]
+        REF --> VAL["6. PPO 分支: Critic 前向 V_psi (GRPO 跳过此步)"]
+        VAL --> ADV["7. Driver 计算优势: PPO 跑 GAE / GRPO 跑组内标准化"]
+        ADV --> UC["8. PPO 分支: 更新 Critic (GRPO 跳过, 省去一半静态训练显存)"]
+        UC --> UA["9. 训练引擎更新 Actor: PPO-Clip + k3 KL Loss (FSDP / Megatron)"]
+        UA --> WS["10. on_step_end: update_weights 将新权重同步回推理引擎"]
+        WS --> G1
+    end

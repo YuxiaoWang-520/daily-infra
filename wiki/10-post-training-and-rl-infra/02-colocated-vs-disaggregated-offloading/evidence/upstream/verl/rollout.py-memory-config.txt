@@ -1,0 +1,23 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/config/rollout.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L250-L268 (total 456 lines)
+
+  250:     prompt_length: int = 512
+  251:     response_length: int = 512
+  252: 
+  253:     dtype: str = "bfloat16"
+  254:     gpu_memory_utilization: float = 0.5
+  255:     standalone_gpu_memory_utilization: Optional[float] = None
+  256:     ignore_eos: bool = False
+  257:     enforce_eager: bool = False
+  258:     cudagraph_capture_sizes: Optional[list] = None
+  259:     free_cache_engine: bool = True
+  260:     data_parallel_size: int = 1
+  261:     expert_parallel_size: int = 1
+  262:     tensor_model_parallel_size: int = 2
+  263:     pipeline_model_parallel_size: int = 1
+  264:     moe_tensor_parallel_size: int = 1
+  265:     max_num_batched_tokens: int = 8192
+  266:     logprobs_mode: Optional[str] = "processed_logprobs"
+  267:     scheduling_policy: Optional[str] = "fcfs"
+  268: 

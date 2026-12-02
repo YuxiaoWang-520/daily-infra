@@ -1,0 +1,400 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_separate_async.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L40-L232, L260-L461 (total 461 lines)
+
+   40: class HybridEngineMode(Enum):
+   41:     TRAINER = "trainer"
+   42:     ROLLOUT = "rollout"
+   43: 
+   44: 
+   45: @register_trainer("separate_async")
+   46: class PPOTrainerSeparateAsync(PPOTrainer):
+   47:     """Asynchronous PPO trainer
+   48:     1. Trainer and rollout are separate, trainer may switch to rollout if idle.
+   49:     2. Partial rollout is enabled.
+   50:     """
+   51: 
+   52:     # Default for instances that bypass __init__ (e.g. test stubs): hybrid
+   53:     # replicas are enabled unless hybrid_rollout.enable_switch=False.
+   54:     _enable_hybrid_replicas = True
+   55: 
+   56:     def __init__(self, config: DictConfig):
+   57:         train_batch_size = config.data.train_batch_size
+   58:         ppo_mini_batch_size = config.actor_rollout_ref.actor.ppo_mini_batch_size
+   59:         parameter_sync_step = config.trainer.v1.separate_async.parameter_sync_step
+   60:         assert train_batch_size == parameter_sync_step * ppo_mini_batch_size, (
+   61:             f"train_batch_size must equal parameter_sync_step * ppo_mini_batch_size in separate async "
+   62:             f"training, but got train_batch_size={train_batch_size}, "
+   63:             f"parameter_sync_step={parameter_sync_step}, ppo_mini_batch_size={ppo_mini_batch_size}"
+   64:         )
+   65:         assert config.actor_rollout_ref.rollout.nnodes > 0, "nnodes must be > 0 in separate async training"
+   66:         assert config.actor_rollout_ref.rollout.n_gpus_per_node > 0, (
+   67:             "n_gpus_per_node must be > 0 in separate async training"
+   68:         )
+   69:         assert config.actor_rollout_ref.rollout.checkpoint_engine.backend not in ("naive", "vllm_ipc"), (
+   70:             "please use nccl/nixl/mooncake/vllm_nccl/vllm_sparse_nccl/vllm_sharded_rdt/vllm_nccl_m2n, etc. "
+   71:             "backend for separate async training"
+   72:         )
+   73:         if need_reward_model(config):
+   74:             assert config.reward.reward_model.enable_resource_pool, (
+   75:                 "Colocate reward model (reward.reward_model.enable_resource_pool=False) is not supported "
+   76:                 "in separate async mode, because the standalone rollout never pauses to free GPU memory. "
+   77:                 "Use standalone mode (reward.reward_model.enable_resource_pool=True) instead."
+   78:             )
+   79: 
+   80:         super().__init__(config)
+   81: 
+   82:         # Hybrid replicas on the training GPUs exist only to be lent to generation
+   83:         # between steps: without enable_switch they would sleep through all
+   84:         # steady-state training and only ever serve warmup and validation, while
+   85:         # permanently costing engine init, a startup weight sync, and the offload /
+   86:         # memory headroom their wake-ups require. They are therefore created only
+   87:         # when enable_switch=True. actor_rollout_ref.hybrid_engine=False (the v0
+   88:         # fully-async convention) keeps its "no colocated replicas" meaning and
+   89:         # wins over a conflicting enable_switch=True, which is ignored with a
+   90:         # warning instead of failing startup.
+   91:         self.hybrid_rollout_config: HybridRolloutSwitchConfig = omega_conf_to_dataclass(
+   92:             self.config.trainer.v1.separate_async.hybrid_rollout
+   93:         )
+   94:         if not bool(config.actor_rollout_ref.get("hybrid_engine", True)) and self.hybrid_rollout_config.enable_switch:
+   95:             logger.warning(
+   96:                 "trainer.v1.separate_async.hybrid_rollout.enable_switch is ignored because "
+   97:                 "actor_rollout_ref.hybrid_engine=False; disabling hybrid switching"
+   98:             )
+   99:             self.hybrid_rollout_config = replace(self.hybrid_rollout_config, enable_switch=False)
+  100:         # Read by PPOTrainer._setup() (triggered by init()).
+  101:         self._enable_hybrid_replicas = self.hybrid_rollout_config.enable_switch
+  102:         if self.hybrid_rollout_config.enable_switch:
+  103:             # No support for PD disaggregation for switching
+  104:             rollout_cfg = self.config.get("actor_rollout_ref", {}).get("rollout", {})
+  105:             disaggregation_cfg = rollout_cfg.get("disaggregation", {})
+  106:             if bool(disaggregation_cfg.get("enabled", False)):
+  107:                 raise ValueError(
+  108:                     "trainer.v1.separate_async.hybrid_rollout.enable_switch does not support rollout disaggregation: "
+  109:                     "step-boundary redistribution relies on paused replicas queueing new requests"
+  110:                 )
+  111:             # Custom samplers own their polling. One that cannot wait on buffer depth would hand the
+  112:             # GPUs back before the step has anything to train on, which is worse than not switching.
+  113:             required_methods = ("wait_for_sampleable", "get_sampleable_count")
+  114:             if any(not hasattr(self.replay_buffer, method) for method in required_methods):
+  115:                 raise TypeError(
+  116:                     f"{type(self.replay_buffer).__name__} must implement {required_methods} when "
+  117:                     "trainer.v1.separate_async.hybrid_rollout.enable_switch=True"
+  118:                 )
+  119:             self._init_hybrid_rollout_state()
+  120: 
+  121:     def _init_resource_pool_mgr(self):
+  122:         super()._init_resource_pool_mgr()
+  123:         # Replace ActorRolloutRefWorker with DetachActorWorker to get CPU save/restore
+  124:         # capability needed for Decoupled PPO when parameter_sync_step > 1.
+  125:         # The base class uses a pure Actor role when hybrid replicas are disabled.
+  126:         if Role.Actor in self.role_worker_mapping:
+  127:             self.role_worker_mapping[Role.Actor] = ray.remote(DetachActorWorker)
+  128:             if Role.RefPolicy in self.role_worker_mapping:
+  129:                 self.role_worker_mapping[Role.RefPolicy] = ray.remote(DetachActorWorker)
+  130:         elif Role.ActorRolloutRef in self.role_worker_mapping:
+  131:             self.role_worker_mapping[Role.ActorRolloutRef] = ray.remote(DetachActorWorker)
+  132:         elif Role.ActorRollout in self.role_worker_mapping:
+  133:             self.role_worker_mapping[Role.ActorRollout] = ray.remote(DetachActorWorker)
+  134: 
+  135:     def _init_hybrid_rollout_state(self) -> None:
+  136:         config = self.hybrid_rollout_config
+  137:         self._switch_threshold_ratio = config.switch_threshold_ratio
+  138:         self._idle_steps = 0
+  139:         self._calm_steps = 0
+  140:         self._step_sample_wait_seconds = 0.0
+  141:         self._step_wait_samples = 0
+  142:         self._sample_start = time.perf_counter()
+  143:         self._step_threshold = 0
+  144:         self._wait_seconds = 0.0
+  145:         self._wait_samples = 0
+  146:         self._to_rollout_costs: deque[float] = deque(maxlen=config.switch_cost_window_size)
+  147:         self._to_trainer_costs: deque[float] = deque(maxlen=config.switch_cost_window_size)
+  148:         rollout_cfg = self.config.get("actor_rollout_ref", {}).get("rollout", {})
+  149:         trainer_cfg = self.config.trainer
+  150:         hybrid_gpus = trainer_cfg.nnodes * trainer_cfg.n_gpus_per_node
+  151:         standalone_gpus = rollout_cfg.nnodes * rollout_cfg.n_gpus_per_node
+  152:         # TODO: Use a more accurate or dynamic scaling factor.
+  153:         self._scaling_factor = (hybrid_gpus + standalone_gpus) / standalone_gpus
+  154: 
+  155:     def _setup(self):
+  156:         super()._setup()
+  157: 
+  158:         # initialize standalone rollout
+  159:         # TODO: make initialization parallel with super().init()
+  160:         hybrid_num_replicas = len(self.llm_server_manager.rollout_replicas)
+  161:         # Standalone replicas have dedicated GPUs; keep their memory budget
+  162:         # separate from the hybrid replicas that share GPUs with training.
+  163:         standalone_config = deepcopy(self.config)
+  164:         standalone_rollout_config = standalone_config.actor_rollout_ref.rollout
+  165:         standalone_memory = standalone_rollout_config.get("standalone_gpu_memory_utilization")
+  166:         if standalone_memory is not None:
+  167:             standalone_rollout_config.gpu_memory_utilization = standalone_memory
+  168:         self.standalone_server_manager: LLMServerManager = LLMServerManager.create(
+  169:             config=standalone_config, start_rank=hybrid_num_replicas
+  170:         )
+  171:         rollout_config = self.config.actor_rollout_ref.rollout
+  172:         if rollout_config.prometheus.enable:
+  173:             server_addresses = (
+  174:                 self.llm_server_manager.server_addresses + self.standalone_server_manager.server_addresses
+  175:             )
+  176:             update_prometheus_config(rollout_config.prometheus, server_addresses, rollout_config.name)
+  177: 
+  178:         # create checkpoint engine manager for trainer and standalone rollout
+  179:         checkpoint_engine_config = omega_conf_to_dataclass(self.config.actor_rollout_ref.rollout.checkpoint_engine)
+  180:         self.standalone_checkpoint_manager = CheckpointEngineManager(
+  181:             config=checkpoint_engine_config,
+  182:             actor_wg=self.actor_rollout_wg,
+  183:             replicas=self.standalone_server_manager.get_replicas(),
+  184:         )
+  185: 
+  186:         # hybrid engine is in rollout mode after initialization
+  187:         if self._enable_hybrid_replicas:
+  188:             self.current_mode = HybridEngineMode.ROLLOUT
+  189:             self.add_replicas_to_balancer()
+  190:         else:
+  191:             # No colocated replicas exist on the training GPUs (the default;
+  192:             # they are only created when hybrid_rollout.enable_switch=True):
+  193:             # rollout is served exclusively by the standalone pool, so never enter
+  194:             # ROLLOUT mode; the mode-switch hooks and balancer updates become no-ops.
+  195:             self.current_mode = HybridEngineMode.TRAINER
+  196:             logger.info(
+  197:                 "[V1SepAsync] no hybrid replicas on the training GPUs "
+  198:                 "(trainer.v1.separate_async.hybrid_rollout.enable_switch=False): "
+  199:                 f"rollout served by {len(self.standalone_server_manager.get_replicas())} standalone replicas only"
+  200:             )
+  201: 
+  202:     def _compute_old_log_prob(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+  203:         """Version-aware old_log_probs computation for Decoupled PPO.
+  204: 
+  205:         In bypass mode, delegates to the base class (copies rollout_log_probs directly).
+  206:         In Decoupled mode, uses save_model_to_cpu / restore_model_from_cpu to ensure
+  207:         all mini-batches within a parameter_sync_step cycle use the same stable π_old.
+  208: 
+  209:         - local_trigger_step == 0: Current weights are π_old → save to CPU, compute directly.
+  210:         - local_trigger_step >= 1: Save current weights → restore π_old → compute → restore current.
+  211:         """
+  212:         rollout_corr_config = self.config.algorithm.get("rollout_correction", None)
+  213:         bypass_recomputing_logprobs = rollout_corr_config and rollout_corr_config.get("bypass_mode", False)
+  214:         if bypass_recomputing_logprobs:
+  215:             return super()._compute_old_log_prob(batch, metrics)
+  216: 
+  217:         if self.local_trigger_step == 0:
+  218:             # With parameter_sync_step == 1, local_trigger_step never reaches >= 1, so the
+  219:             # π_old snapshot is never restored; skip the redundant full-model D2H copy.
+  220:             if self.parameter_sync_step > 1:
+  221:                 self.actor_rollout_wg.save_model_to_cpu(0)
+  222:             return super()._compute_old_log_prob(batch, metrics)
+  223:         else:
+  224:             self.actor_rollout_wg.save_model_to_cpu(self.local_trigger_step)
+  225:             self.actor_rollout_wg.restore_model_from_cpu(0)
+  226:             result = super()._compute_old_log_prob(batch, metrics)
+  227:             self.actor_rollout_wg.restore_model_from_cpu(self.local_trigger_step)
+  228:             self.actor_rollout_wg.clear_cpu_model(self.local_trigger_step)
+  229:             return result
+  230: 
+  231:     def get_llm_client(self):
+  232:         # get server client from standalone rollout
+# --- L260-L461 ---
+  260:     def on_step_begin(self):
+  261:         self._step_sample_wait_seconds = 0.0
+  262:         self._step_wait_samples = 0
+  263:         self._step_threshold = 0
+  264:         if self.hybrid_rollout_config.enable_switch:
+  265:             self.timing_raw["switch_wait"] = 0.0
+  266:         if self.current_mode != HybridEngineMode.ROLLOUT:
+  267:             return
+  268:         if not self.hybrid_rollout_config.enable_switch:
+  269:             self._timed_switch_to_trainer()
+  270:             return
+  271: 
+  272:         self._step_threshold = self._switch_threshold()
+  273:         sampleable_count = self.replay_buffer.get_sampleable_count(self.global_steps, "train")
+  274:         if sampleable_count >= self._step_threshold:
+  275:             self._timed_switch_to_trainer()
+  276: 
+  277:     def _timed_switch_to_trainer(self) -> None:
+  278:         """Switch Hybrid back to training and record the full remove/abort/sleep cost."""
+  279:         switch_start = time.perf_counter()
+  280:         with marked_timer("switch_to_trainer", self.timing_raw, color="cyan"):
+  281:             self.switch_to_trainer()
+  282:         if self.hybrid_rollout_config.enable_switch:
+  283:             self._to_trainer_costs.append(time.perf_counter() - switch_start)
+  284: 
+  285:     def on_sample_begin(self):
+  286:         if self.hybrid_rollout_config.enable_switch:
+  287:             sampleable = self.replay_buffer.get_sampleable_count(self.global_steps, "train")
+  288:             mini_batch_size = self.config.data.train_batch_size // self.parameter_sync_step
+  289:             self._step_wait_samples += max(0, mini_batch_size - sampleable)
+  290:         self._sample_start = time.perf_counter()
+  291: 
+  292:     def on_sample_end(self):
+  293:         self._step_sample_wait_seconds += time.perf_counter() - self._sample_start
+  294: 
+  295:     def prepare_step(self) -> dict:
+  296:         metrics = super().prepare_step()
+  297:         metrics.update(self._wait_for_sampleable_and_switch())
+  298:         return metrics
+  299: 
+  300:     def _wait_for_sampleable_and_switch(self) -> dict:
+  301:         if self.current_mode != HybridEngineMode.ROLLOUT:
+  302:             return {}
+  303: 
+  304:         logger.info(f"Lending hybrid engine to generation until {self._step_threshold} groups are sampleable")
+  305:         with marked_timer("switch_wait", self.timing_raw, color="yellow"):
+  306:             _, eviction_metrics = self.replay_buffer.wait_for_sampleable(
+  307:                 self.global_steps, "train", self._step_threshold
+  308:             )
+  309:         self._timed_switch_to_trainer()
+  310:         return eviction_metrics
+  311: 
+  312:     def _switch_threshold(self) -> int:
+  313:         """Sampleable prompts before switching to trainer, floored at one mini-batch."""
+  314:         train_batch_size = self.config.data.train_batch_size
+  315:         mini_batch_size = train_batch_size // self.parameter_sync_step
+  316:         target = round(self._switch_threshold_ratio * train_batch_size)
+  317:         return min(max(target, mini_batch_size), train_batch_size)
+  318: 
+  319:     def _step_had_idle(self) -> bool:
+  320:         """Whether waiting for sampleable prompts."""
+  321:         poll_interval = getattr(self.replay_buffer, "poll_interval", 2.0)
+  322:         return self._step_sample_wait_seconds > poll_interval
+  323: 
+  324:     def _adapt_switch_threshold(self, had_idle: bool) -> None:
+  325:         config = self.hybrid_rollout_config
+  326:         if had_idle:
+  327:             self._calm_steps = 0
+  328:             self._idle_steps = min(self._idle_steps + 1, config.switch_threshold_release_steps)
+  329:             if self._idle_steps < config.switch_threshold_release_steps:
+  330:                 return
+  331:             self._switch_threshold_ratio = min(1.0, self._switch_threshold_ratio + config.switch_threshold_step_up)
+  332:             return
+  333: 
+  334:         self._idle_steps = 0
+  335:         self._calm_steps = min(self._calm_steps + 1, config.switch_threshold_release_steps)
+  336:         if self._calm_steps < config.switch_threshold_release_steps:
+  337:             return
+  338:         min_ratio = 1.0 / self.parameter_sync_step
+  339:         self._switch_threshold_ratio = max(min_ratio, self._switch_threshold_ratio - config.switch_threshold_step_down)
+  340: 
+  341:     def _effective_switch_cost(self) -> float | None:
+  342:         if not self._to_rollout_costs or not self._to_trainer_costs:
+  343:             return None
+  344:         return sum(self._to_rollout_costs) / len(self._to_rollout_costs) + sum(self._to_trainer_costs) / len(
+  345:             self._to_trainer_costs
+  346:         )
+  347: 
+  348:     def on_step_end(self):
+  349:         # The current step stays selected until weight synchronization finishes.
+  350:         if self.curr_step_profile:
+  351:             self._stop_rollout_profiling()
+  352: 
+  353:         config = self.hybrid_rollout_config
+  354:         should_switch = False
+  355:         prepare_seconds = 0.0
+  356:         decision_metrics: dict[str, float] = {}
+  357:         if config.enable_switch:
+  358:             ratio_used = self._switch_threshold_ratio
+  359:             had_idle = self._step_had_idle()
+  360:             if self._step_wait_samples > 0 and self._step_sample_wait_seconds > 0:
+  361:                 self._wait_seconds += self._step_sample_wait_seconds
+  362:                 self._wait_samples += self._step_wait_samples
+  363:             if config.adaptive_switch_threshold:
+  364:                 self._adapt_switch_threshold(had_idle)
+  365: 
+  366:             decision_threshold = self._switch_threshold()
+  367:             sampleable_count = self.replay_buffer.get_sampleable_count(self.global_steps + 1, "train")
+  368:             remaining = max(0, decision_threshold - sampleable_count)
+  369:             per_sample_time = self._wait_seconds / self._wait_samples if self._wait_samples > 0 else None
+  370:             effective_switch_cost = self._effective_switch_cost()
+  371:             benefit = (
+  372:                 remaining * per_sample_time * (1.0 - 1.0 / self._scaling_factor)
+  373:                 if per_sample_time is not None
+  374:                 else None
+  375:             )
+  376:             should_switch = (
+  377:                 self.global_steps < self.total_training_steps
+  378:                 and remaining > 0
+  379:                 and (benefit is None or effective_switch_cost is None or benefit > effective_switch_cost)
+  380:             )
+  381:             decision_metrics = {
+  382:                 "separate_async/switch/threshold_ratio": ratio_used,
+  383:                 "separate_async/switch/wait_samples": float(self._step_wait_samples),
+  384:                 "separate_async/switch/idle": float(had_idle),
+  385:                 "separate_async/decision/sampleable_count": float(sampleable_count),
+  386:                 "separate_async/decision/remaining": float(remaining),
+  387:                 "separate_async/decision/should_switch_to_rollout": float(should_switch),
+  388:             }
+  389:             if per_sample_time is not None:
+  390:                 decision_metrics["separate_async/decision/per_sample_time_seconds"] = per_sample_time
+  391:             if effective_switch_cost is not None:
+  392:                 decision_metrics["separate_async/decision/effective_switch_cost_seconds"] = effective_switch_cost
+  393: 
+  394:         if should_switch:
+  395:             prepare_start = time.perf_counter()
+  396:             # Accumulate preparation and wake-up under one user-facing transition metric.
+  397:             with marked_timer("switch_to_rollout", self.timing_raw, color="cyan"):
+  398:                 self.add_replicas_to_balancer()
+  399:                 self.clear_sticky_cache()
+  400:             prepare_seconds = time.perf_counter() - prepare_start
+  401: 
+  402:         with marked_timer("update_weights", self.timing_raw, color="red"):
+  403:             self._pending_sync_metrics = dict(
+  404:                 self.standalone_checkpoint_manager.update_weights(self.global_steps) or {}
+  405:             )
+  406: 
+  407:         if config.enable_switch:
+  408:             self._pending_sync_metrics.update(decision_metrics)
+  409: 
+  410:             if should_switch:
+  411:                 switch_start = time.perf_counter()
+  412:                 with marked_timer("switch_to_rollout", self.timing_raw, color="cyan"):
+  413:                     logger.info("Switching hybrid engine to rollout mode for the next step")
+  414:                     self.switch_to_rollout(already_registered=True)
+  415:                 self._to_rollout_costs.append(prepare_seconds + time.perf_counter() - switch_start)
+  416: 
+  417:     def _get_n_gpus_for_throughput(self) -> int:
+  418:         """Include standalone rollout GPUs in the throughput denominator."""
+  419:         trainer_gpus = self.resource_pool_manager.get_n_gpus()
+  420:         rollout_gpus = (
+  421:             self.config.actor_rollout_ref.rollout.n_gpus_per_node * self.config.actor_rollout_ref.rollout.nnodes
+  422:         )
+  423:         return trainer_gpus + rollout_gpus
+  424: 
+  425:     def switch_to_rollout(self, *, already_registered: bool = False):
+  426:         """Install committed weights and make Hybrid replicas available for generation."""
+  427:         if not self._enable_hybrid_replicas:
+  428:             return
+  429:         self.checkpoint_manager.update_weights(self.global_steps)
+  430:         self.checkpoint_manager.resume_generation_replicas()
+  431:         if not already_registered:
+  432:             self.add_replicas_to_balancer()
+  433:         self.current_mode = HybridEngineMode.ROLLOUT
+  434: 
+  435:     def switch_to_trainer(self):
+  436:         """Stop routing to Hybrid, abort partial requests, and return its GPU memory to training."""
+  437:         if not self._enable_hybrid_replicas:
+  438:             return
+  439:         self.remove_replicas_from_balancer()
+  440:         self.checkpoint_manager.abort_replicas(reject_request=True)
+  441:         self.checkpoint_manager.sleep_replicas()
+  442:         self.current_mode = HybridEngineMode.TRAINER
+  443: 
+  444:     def add_replicas_to_balancer(self):
+  445:         if not self._enable_hybrid_replicas:
+  446:             return
+  447:         global_load_balancer = self.standalone_server_manager.global_load_balancer
+  448:         servers = dict(
+  449:             zip(self.llm_server_manager.server_addresses, self.llm_server_manager.server_handles, strict=True)
+  450:         )
+  451:         ray.get(global_load_balancer.add_servers.remote(servers))
+  452: 
+  453:     def remove_replicas_from_balancer(self):
+  454:         if not self._enable_hybrid_replicas:
+  455:             return
+  456:         global_load_balancer = self.standalone_server_manager.global_load_balancer
+  457:         ray.get(global_load_balancer.remove_servers.remote(self.llm_server_manager.server_addresses))
+  458: 
+  459:     def clear_sticky_cache(self) -> dict:
+  460:         global_load_balancer = self.standalone_server_manager.global_load_balancer
+  461:         return ray.get(global_load_balancer.clear_sticky_cache.remote())

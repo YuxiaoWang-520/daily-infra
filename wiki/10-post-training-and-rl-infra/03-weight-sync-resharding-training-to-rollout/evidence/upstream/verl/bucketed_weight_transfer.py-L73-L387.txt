@@ -1,0 +1,316 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/bucketed_weight_transfer.py#L73-L387
+   73: class BucketedWeightSender:
+   74:     """
+   75:     Send model weights via bucketed IPC transfer over ZMQ.
+   76: 
+   77:     Packs weight tensors into a fixed-size communication buffer and sends them
+   78:     in buckets to the receiver. Supports CUDA IPC and shared memory fallback.
+   79: 
+   80:     Args:
+   81:         zmq_handle: ZMQ IPC socket path (e.g., "ipc:///tmp/rl-colocate-zmq-<uuid>.sock")
+   82:         bucket_size_mb: Communication buffer size in MB
+   83:         use_shm: Use shared memory instead of CUDA IPC (for NPU compatibility)
+   84:     """
+   85: 
+   86:     def __init__(
+   87:         self,
+   88:         zmq_handle: str,
+   89:         bucket_size_mb: int = 512,
+   90:         use_shm: bool = False,
+   91:     ):
+   92:         self.zmq_handle = zmq_handle
+   93:         self.bucket_size_mb = bucket_size_mb
+   94:         self.bucket_size = int(bucket_size_mb) << 20
+   95:         self.use_shm = use_shm
+   96: 
+   97:         self.zmq_context = zmq.Context.instance()
+   98:         self.socket = None
+   99:         self.buffer = None
+  100:         self.shm = None
+  101:         self._reply_pending = False
+  102:         self._sent_last = False
+  103: 
+  104:     async def async_send_weights(self, weights):
+  105:         """
+  106:         Send weights to the receiver. Accepts a sync generator or async iterator.
+  107: 
+  108:         Args:
+  109:             weights: Generator or async iterator yielding (name, tensor) pairs
+  110:         """
+  111:         from verl.workers.rollout.utils import ensure_async_iterator
+  112: 
+  113:         self._reply_pending = False
+  114:         self._sent_last = False
+  115:         try:
+  116:             self._init_socket()
+  117:             self._init_buffer()
+  118: 
+  119:             # send bucket weights
+  120:             offset = 0
+  121:             bucket_meta: dict[str, TensorMetadata] = {}
+  122:             # dtype = PrecisionType.to_dtype(self.config.dtype)
+  123:             async for name, weight in ensure_async_iterator(weights):
+  124:                 # model parameters are in fp32 full precision
+  125:                 # (vermouth1992) we should not force cast weight here because some parameters
+  126:                 # (such as moe gate) have to keep fp32 precision. If a weight is bf16 in the rollout side,
+  127:                 # the rollout should automatically cast on demand. However, this would incur a higher weight
+  128:                 # transfer volume.
+  129:                 # weight = weight.to(dtype, non_blocking=True)
+  130: 
+  131:                 # Align each tensor before the receiver views the byte buffer
+  132:                 # using that tensor's dtype.
+  133:                 alignment = weight.element_size()
+  134:                 offset = (offset + alignment - 1) // alignment * alignment
+  135: 
+  136:                 # fill the tensor bucket
+  137:                 if offset + weight.nbytes > self.bucket_size and len(bucket_meta) > 0:
+  138:                     get_torch_device().synchronize()
+  139:                     self._request({"bucket_meta": bucket_meta, "is_last": False})
+  140:                     bucket_meta = {}
+  141:                     offset = 0
+  142: 
+  143:                 if offset + weight.nbytes > self.bucket_size:
+  144:                     assert not self.use_shm, (
+  145:                         f"Weight {name}({weight.shape}, {weight.dtype}) is too large to fit in the bucket."
+  146:                         f"Please increase rollout.update_weights_bucket_megabytes({self.bucket_size_mb} MB)."
+  147:                     )
+  148:                     self._direct_send_large_weight(name, weight)
+  149:                     continue
+  150: 
+  151:                 bucket_meta[name] = {
+  152:                     "name": name,
+  153:                     "shape": weight.shape,
+  154:                     "dtype": weight.dtype,
+  155:                     "offset": offset,
+  156:                     "handle": None,
+  157:                 }
+  158:                 self.buffer[offset : offset + weight.nbytes].view(dtype=weight.dtype).view(weight.shape).copy_(
+  159:                     weight, non_blocking=True
+  160:                 )
+  161:                 offset += weight.nbytes
+  162: 
+  163:             # send the last bucket
+  164:             name = weight = None
+  165:             get_torch_device().synchronize()
+  166:             self._request({"bucket_meta": bucket_meta, "is_last": True}, is_last=True)
+  167:         except BaseException:
+  168:             # A sender that fails or is cancelled, even before the buffer handshake, would leave the receiver
+  169:             # waiting forever. REQ alternates send and recv, so a reply still owed is taken first; POLLOUT
+  170:             # then waits for the receiver to connect unless is_last was already sent.
+  171:             if self.socket is not None:
+  172:                 try:
+  173:                     if self._reply_pending and self.socket.poll(10_000):
+  174:                         self.socket.recv()
+  175:                         self._reply_pending = False
+  176:                     if not self._reply_pending and not self._sent_last and self.socket.poll(10_000, zmq.POLLOUT):
+  177:                         self.socket.send_pyobj({"abort": True}, flags=zmq.NOBLOCK)
+  178:                         if self.socket.poll(10_000):
+  179:                             self.socket.recv()
+  180:                 except zmq.ZMQError:
+  181:                     pass
+  182:             raise
+  183:         finally:
+  184:             self._cleanup()
+  185: 
+  186:     def _init_socket(self):
+  187:         """Initialize ZMQ REQ socket and bind."""
+  188:         if self.zmq_handle.startswith("ipc://"):
+  189:             ipc_path = self.zmq_handle[len("ipc://") :]
+  190:             try:
+  191:                 os.remove(ipc_path)
+  192:             except OSError:
+  193:                 pass
+  194:         self.socket = self.zmq_context.socket(zmq.REQ)
+  195:         self.socket.bind(self.zmq_handle)
+  196: 
+  197:     def _init_buffer(self):
+  198:         """build communication buffer"""
+  199:         buffer, shm = None, None
+  200:         if not self.use_shm:
+  201:             buffer = torch.empty(self.bucket_size, dtype=torch.uint8, device=f"{get_device_name()}:{get_device_id()}")
+  202:             comm_metadata = reduce_tensor(buffer)
+  203:         else:
+  204:             import uuid
+  205: 
+  206:             # Create unique name for shared memory
+  207:             shm_name = f"verl_weights_{uuid.uuid4().hex}"
+  208:             shm = create_shared_memory(self.bucket_size, shm_name)
+  209:             buffer = torch.frombuffer(shm.buf, dtype=torch.uint8)
+  210: 
+  211:             comm_metadata = {"name": shm_name, "size": self.bucket_size}
+  212: 
+  213:         self._request(comm_metadata)
+  214:         self.buffer = buffer
+  215:         self.shm = shm
+  216: 
+  217:     def _request(self, message, *, is_last: bool = False):
+  218:         """Send one message and wait for its reply; ``_reply_pending`` tells the abort path a reply is owed."""
+  219:         self.socket.send_pyobj(message)
+  220:         self._reply_pending = True
+  221:         if is_last:
+  222:             self._sent_last = True
+  223:         self.socket.recv()
+  224:         self._reply_pending = False
+  225: 
+  226:     def _cleanup(self):
+  227:         """clean up"""
+  228:         if self.socket is not None:
+  229:             self.socket.close()
+  230:             self.socket = None
+  231:         if self.zmq_handle.startswith("ipc://"):
+  232:             ipc_path = self.zmq_handle[len("ipc://") :]
+  233:             try:
+  234:                 os.remove(ipc_path)
+  235:             except OSError:
+  236:                 pass
+  237:         del self.buffer
+  238:         self.buffer = None
+  239:         if self.shm is not None:
+  240:             self.shm.close()
+  241:             self.shm.unlink()
+  242:             del self.shm
+  243:             self.shm = None
+  244:         if is_support_ipc():
+  245:             get_torch_device().ipc_collect()
+  246:         get_torch_device().empty_cache()
+  247: 
+  248:     def _direct_send_large_weight(self, name: str, weight: torch.Tensor):
+  249:         """Send a weight larger than the bucket size via cuda ipc or share memory."""
+  250:         logger.debug(f"Direct sending large weight {name}({weight.shape}, {weight.dtype})")
+  251:         # TODO: support fallback to shared memory
+  252:         handle = reduce_tensor(weight)
+  253:         bucket_meta: dict[str, TensorMetadata] = {}
+  254:         bucket_meta[name] = {
+  255:             "name": name,
+  256:             "shape": weight.shape,
+  257:             "dtype": weight.dtype,
+  258:             "offset": 0,
+  259:             "handle": handle,
+  260:         }
+  261:         self._request({"bucket_meta": bucket_meta, "is_last": False})
+  262: 
+  263: 
+  264: class BucketedWeightReceiver:
+  265:     """
+  266:     Receive model weights via bucketed IPC transfer over ZMQ.
+  267: 
+  268:     Receives weight tensors from BucketedWeightSender and passes each
+  269:     bucket to a callback for processing (e.g., loading into the model).
+  270: 
+  271:     Args:
+  272:         zmq_handle: ZMQ IPC socket path (must match sender)
+  273:         device: Target device for received tensors
+  274:         use_shm: Use shared memory instead of CUDA IPC
+  275:     """
+  276: 
+  277:     def __init__(
+  278:         self,
+  279:         zmq_handle: str,
+  280:         device: torch.device,
+  281:         use_shm: bool = False,
+  282:     ):
+  283:         self.zmq_handle = zmq_handle
+  284:         self.device = device
+  285:         self.use_shm = use_shm
+  286: 
+  287:         self.zmq_context = zmq.Context.instance()
+  288:         self.socket = None
+  289:         self.buffer = None
+  290:         self.shm = None
+  291:         self._ack_pending = False
+  292: 
+  293:     def receive_weights(self, on_bucket_received: callable):
+  294:         """
+  295:         Receive weights from sender and process each bucket via callback.
+  296: 
+  297:         Args:
+  298:             on_bucket_received: Callback function(weights: list[(name, tensor)],
+  299:             is_last: bool) called per bucket. ``is_last`` marks the final bucket
+  300:             of a weight-sync round so consumers that need the complete tensor set
+  301:             (e.g. vLLM ``add_lora``, which takes one adapter dict per call) can
+  302:             defer their finalization until the whole adapter has arrived.
+  303:         """
+  304:         try:
+  305:             self._init_socket()
+  306:             self._init_buffer()
+  307: 
+  308:             # receive bucket and update weights
+  309:             while True:
+  310:                 metadata = self.socket.recv_pyobj()
+  311:                 self._raise_if_aborted(metadata)
+  312:                 weights, tensor = [], None
+  313:                 for name, meta in metadata["bucket_meta"].items():
+  314:                     shape, dtype, offset, handle = meta["shape"], meta["dtype"], meta["offset"], meta["handle"]
+  315:                     if handle is not None:
+  316:                         tensor = rebuild_ipc(handle, self.device.index)
+  317:                         weights.append((name, tensor))
+  318:                         continue
+  319:                     size = dtype.itemsize * shape.numel()
+  320:                     tensor = self.buffer[offset : offset + size].view(dtype=dtype).view(shape)
+  321:                     if self.use_shm:
+  322:                         tensor = tensor.to(self.device)
+  323:                     weights.append((name, tensor))
+  324:                 is_last = metadata["is_last"]
+  325:                 on_bucket_received(weights, is_last)
+  326:                 get_torch_device().synchronize()
+  327:                 del weights, tensor
+  328:                 if not is_last:
+  329:                     self.socket.send(b"")
+  330:                 else:
+  331:                     self._ack_pending = True
+  332:                     break
+  333:         finally:
+  334:             self._cleanup()
+  335: 
+  336:     def _raise_if_aborted(self, message):
+  337:         """Raise on the sender's abort marker; ``_cleanup`` acks it after releasing the buffer."""
+  338:         if isinstance(message, dict) and message.get("abort"):
+  339:             self._ack_pending = True
+  340:             raise RuntimeError("weight sender aborted the transfer")
+  341: 
+  342:     def _init_socket(self):
+  343:         """Initialize ZMQ REP socket and connect."""
+  344:         self.socket = self.zmq_context.socket(zmq.REP)
+  345:         self.socket.connect(self.zmq_handle)
+  346: 
+  347:     def _init_buffer(self):
+  348:         """Receive and rebuild communication buffer from sender."""
+  349:         comm_metadata = self.socket.recv_pyobj()
+  350:         self._raise_if_aborted(comm_metadata)
+  351:         buffer, shm = None, None
+  352:         if not self.use_shm:
+  353:             handle = comm_metadata
+  354:             buffer = rebuild_ipc(handle, self.device.index)
+  355:             assert buffer.dtype == torch.uint8
+  356:         else:
+  357:             shm_name = comm_metadata["name"]
+  358:             shm_size = comm_metadata["size"]
+  359:             buffer, shm = rebuild_shared_memory(shm_name, shm_size, dtype=torch.uint8)
+  360:         self.socket.send(b"")
+  361:         self.buffer = buffer
+  362:         self.shm = shm
+  363: 
+  364:     def _cleanup(self):
+  365:         """clean up"""
+  366:         # Synchronize before releasing the buffer to ensure all async ops
+  367:         # referencing it (e.g. clone, .to()) have completed.
+  368:         get_torch_device().synchronize()
+  369:         del self.buffer
+  370:         self.buffer = None
+  371:         if self.shm is not None:
+  372:             self.shm.close()
+  373:             del self.shm
+  374:             self.shm = None
+  375:         if is_support_ipc():
+  376:             get_torch_device().ipc_collect()
+  377:         get_torch_device().empty_cache()
+  378:         # Ack last, after the buffer is released: the sender reclaims its bucket
+  379:         # buffer the moment this ack returns, and CUDA IPC only frees the sender's
+  380:         # block once our ref counter reaches zero. Acking earlier strands it in
+  381:         # CudaIPCSentDataLimbo until some later round drains the limbo.
+  382:         # The guard keeps the REP socket's strict recv/send alternation valid.
+  383:         if self.socket is not None:
+  384:             if self._ack_pending:
+  385:                 self.socket.send(b"")
+  386:             self.socket.close()
+  387:             self.socket = None

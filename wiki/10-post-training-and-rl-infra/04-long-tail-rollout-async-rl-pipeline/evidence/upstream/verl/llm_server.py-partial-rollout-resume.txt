@@ -1,0 +1,202 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/llm_server.py (lines 172,370)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   172	class FullyAsyncLLMServerClient(LLMServerClient):
+   173	    """FullyLLMServerClient supports resume generation on partial rollout, making rollout interruption
+   174	    invisible to the AgentLoop.
+   175	    """
+   176	
+   177	    def __init__(
+   178	        self,
+   179	        config: DictConfig,
+   180	        load_balancer_handle: ray.actor.ActorHandle = None,
+   181	        only_hybrid: bool = False,
+   182	        **kwargs,
+   183	    ):
+   184	        """Initialize the FullyAsyncLLMServerClient.
+   185	
+   186	        Args:
+   187	            config (DictConfig): whole config for main entrypoint.
+   188	            load_balancer_handle (ray.actor.ActorHandle): shared global load balancer actor
+   189	                that also holds the server-handle registry.
+   190	            only_hybrid (bool): When ``True``, hybrid replicas are the *only* rollout
+   191	                resource.  If the load balancer is temporarily empty (e.g. during
+   192	                weight synchronisation) :meth:`_acquire_server` will keep retrying
+   193	                every 1 second instead of raising immediately.
+   194	        """
+   195	        super().__init__(config=config, load_balancer_handle=load_balancer_handle, **kwargs)
+   196	        self._only_hybrid = only_hybrid
+   197	
+   198	    async def _acquire_server(self, request_id: str, **extra) -> tuple[str, ray.actor.ActorHandle]:
+   199	        # Atomic acquire: returns (server_id, handle) in one Ray RPC.
+   200	        # When only_hybrid is True, hybrid replicas are the sole rollout resource and
+   201	        # the LB may be temporarily empty during weight sync / scaling transitions.
+   202	        # In that case keep retrying every 1 s until a server becomes available.
+   203	        # Otherwise raise immediately so callers see the error right away.
+   204	        while True:
+   205	            try:
+   206	                return await super()._acquire_server(request_id, **extra)
+   207	            except RuntimeError as e:
+   208	                if "No available servers in load balancer" in str(e) and self._only_hybrid:
+   209	                    await asyncio.sleep(1)
+   210	                else:
+   211	                    raise
+   212	
+   213	    def _configured_response_length(self) -> Optional[int]:
+   214	        """Per-response token budget from the rollout config, or ``None`` when unavailable.
+   215	
+   216	        Tests and lightweight callers may pass a config stub without the rollout section; in that
+   217	        case the resume loop keeps its previous behaviour of deferring to the server default.
+   218	        """
+   219	        rollout_config = getattr(getattr(self.config, "actor_rollout_ref", None), "rollout", None)
+   220	        response_length = getattr(rollout_config, "response_length", None)
+   221	        if isinstance(response_length, int) and response_length > 0:
+   222	            return response_length
+   223	        return None
+   224	
+   225	    @rollout_trace_op
+   226	    async def generate(
+   227	        self,
+   228	        request_id,
+   229	        *,
+   230	        prompt_ids: list[int],
+   231	        sampling_params: dict[str, Any],
+   232	        image_data: Optional[list[Any]] = None,
+   233	        video_data: Optional[list[Any]] = None,
+   234	        audio_data: Optional[list[Any]] = None,
+   235	        mm_processor_kwargs: Optional[dict[str, Any]] = None,
+   236	        **kwargs: Any,
+   237	    ) -> TokenOutput:
+   238	        """Generate tokens from prompt ids.
+   239	
+   240	        Args:
+   241	            request_id (str): request id for sticky session.
+   242	            prompt_ids (List[int]): List of prompt token ids.
+   243	            sampling_params (Dict[str, Any]): Sampling parameters for the chat completion.
+   244	            image_data (Optional[List[Any]]): Image data for the chat completion.
+   245	            video_data (Optional[List[Any]]): Video data for the chat completion.
+   246	            audio_data (Optional[List[Any]]): Audio data for the chat completion.
+   247	            mm_processor_kwargs (Optional[Dict[str, Any]]): Multimodal processor kwargs.
+   248	
+   249	        Returns:
+   250	            TokenOutput: token output
+   251	        """
+   252	        prompt_ids = normalize_token_ids(prompt_ids)
+   253	
+   254	        limit_key = None
+   255	        if "max_tokens" in sampling_params:
+   256	            limit_key = "max_tokens"
+   257	        elif "max_new_tokens" in sampling_params:
+   258	            limit_key = "max_new_tokens"
+   259	        original_max_tokens = sampling_params.get(limit_key) if limit_key else None
+   260	
+   261	        # The budget below is rewritten on every attempt, and the caller reuses its dict across
+   262	        # turns, so never mutate the caller's copy.
+   263	        sampling_params = dict(sampling_params)
+   264	
+   265	        if original_max_tokens is None:
+   266	            # Without an explicit limit each attempt falls back to the server-side default, which is
+   267	            # derived from len(prompt_ids) and is only correct on the first attempt: a resume passes
+   268	            # prompt + tokens generated so far, so the default charges generated tokens against the
+   269	            # *prompt* budget and re-permits close to a full response_length every time. Pin the
+   270	            # cumulative budget here instead, which also makes the bookkeeping in step 3 effective.
+   271	            response_length = self._configured_response_length()
+   272	            if response_length is not None:
+   273	                limit_key = "max_tokens"
+   274	                original_max_tokens = response_length
+   275	                sampling_params[limit_key] = response_length
+   276	
+   277	        final_output = TokenOutput(
+   278	            token_ids=[],
+   279	            log_probs=[],
+   280	            num_preempted=0,
+   281	        )
+   282	        min_global_steps, max_global_steps = None, None
+   283	        # Prefix-cache hits are reported per prefill. The base client returns the
+   284	        # server's TokenOutput directly (so sync mode surfaces num_cached_tokens),
+   285	        # but here we rebuild a fresh TokenOutput across resume iterations, so we
+   286	        # must carry it forward explicitly or the consumer sees 0. Take the first
+   287	        # (initial-prompt) prefill's hit count, matching single-prefill semantics.
+   288	        num_cached_tokens = None
+   289	
+   290	        while True:
+   291	            # 1. generate tokens
+   292	            output = await super().generate(
+   293	                request_id=request_id,
+   294	                prompt_ids=prompt_ids + final_output.token_ids,
+   295	                sampling_params=sampling_params,
+   296	                image_data=image_data,
+   297	                video_data=video_data,
+   298	                audio_data=audio_data,
+   299	                mm_processor_kwargs=mm_processor_kwargs,
+   300	                **kwargs,
+   301	            )
+   302	
+   303	            # 2. merge output into final_output
+   304	            final_output.token_ids.extend(output.token_ids)
+   305	            if output.log_probs is not None:
+   306	                final_output.log_probs.extend(output.log_probs)
+   307	            # On partial rollout resume the model version may differ, so keep
+   308	            # existing routing and only append routing for newly generated tokens.
+   309	            if output.routed_experts is not None and len(output.token_ids) > 0:
+   310	                if final_output.routed_experts is None:
+   311	                    final_output.routed_experts = output.routed_experts
+   312	                else:
+   313	                    final_output.routed_experts = np.concatenate(
+   314	                        [final_output.routed_experts, output.routed_experts[-len(output.token_ids) :]]
+   315	                    )
+   316	            if output.num_preempted is not None:
+   317	                final_output.num_preempted += output.num_preempted
+   318	            # sampler top-k heads for score centering, one row per newly generated token
+   319	            for key in ("response_topk_ids", "response_topk_log_probs"):
+   320	                if key in output.extra_fields:
+   321	                    previous = final_output.extra_fields.get(key)
+   322	                    final_output.extra_fields[key] = (
+   323	                        output.extra_fields[key]
+   324	                        if previous is None
+   325	                        else np.concatenate([previous, output.extra_fields[key]])
+   326	                    )
+   327	            if "response_topk_ids" in output.extra_fields:
+   328	                current = output.extra_fields.get("response_support_complete")
+   329	                if current is None:
+   330	                    current = np.zeros(len(output.extra_fields["response_topk_ids"]), dtype=np.bool_)
+   331	                previous = final_output.extra_fields.get("response_support_complete")
+   332	                if previous is None:
+   333	                    previous = np.zeros(len(final_output.token_ids) - len(output.token_ids), dtype=np.bool_)
+   334	                final_output.extra_fields["response_support_complete"] = np.concatenate([previous, current])
+   335	            final_output.stop_reason = output.stop_reason
+   336	
+   337	            # carry the initial prefill's prefix-cache hit count forward
+   338	            if num_cached_tokens is None:
+   339	                num_cached_tokens = output.extra_fields.get("num_cached_tokens")
+   340	
+   341	            # update model weights version
+   342	            global_steps = output.extra_fields.get("global_steps", None)
+   343	            if min_global_steps is None:
+   344	                min_global_steps = global_steps
+   345	            max_global_steps = global_steps
+   346	
+   347	            # 3. update max_new_tokens
+   348	            if original_max_tokens is not None:
+   349	                sampling_params[limit_key] = original_max_tokens - len(final_output.token_ids)
+   350	                if len(final_output.token_ids) >= original_max_tokens:
+   351	                    final_output.stop_reason = "length"
+   352	                    break
+   353	
+   354	            # 4. check stop reason
+   355	            # If partial rollout not enable, aborted samples will be dropped.
+   356	            # For v1 trainer, should_retry is always True. Since self.config.async_training is not exist.
+   357	            should_retry = True
+   358	            if hasattr(self.config, "async_training") and not self.config.async_training.partial_rollout:
+   359	                should_retry = False
+   360	            if output.stop_reason not in ("aborted", "abort") or not should_retry:
+   361	                break
+   362	
+   363	            await asyncio.sleep(1)
+   364	
+   365	        final_output.extra_fields["global_steps"] = global_steps
+   366	        final_output.extra_fields["min_global_steps"] = min_global_steps
+   367	        final_output.extra_fields["max_global_steps"] = max_global_steps
+   368	        final_output.extra_fields["num_cached_tokens"] = num_cached_tokens
+   369	        return final_output
+   370	

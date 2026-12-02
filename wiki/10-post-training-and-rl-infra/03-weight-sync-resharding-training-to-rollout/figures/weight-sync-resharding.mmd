@@ -1,0 +1,36 @@
+flowchart TD
+    subgraph Train["训练引擎侧（FSDP2 / Megatron: TP_train, PP_train, DP_train）"]
+        T1["分片权重与 FP32 主权重\nFSDP DTensor / Megatron linear_qkv (GQA 交错)"]
+    end
+
+    subgraph S1["阶段 1：命名转换、布局反交错与精度转换"]
+        P1["流式生成器逐张量导出\nFP32 -> BF16 / FP8\nMegatron linear_qkv 反交错 -> HF q_proj, k_proj, v_proj"]
+    end
+
+    subgraph S2["阶段 2：分桶双缓冲流水线（bucket_size_mb，瞬时显存 = 2 * B）"]
+        B1["填充 send_buf（对齐打包 / 超大张量切片 split_weight_chunks）"]
+        B2["异步传输上一桶 recv_buf\nZMQ 传 TensorMeta，数据面走高带宽通道"]
+        B1 <-->|"双缓冲 Ping-Pong 交换"| B2
+    end
+
+    subgraph S3["阶段 3：重分片与分发拓扑"]
+        M1["共置模式（Colocated）\n最小重叠组（micro-DP）局部 AllGather\n同机 CUDA IPC 零拷贝写入 vLLM"]
+        M2["分离模式（Disaggregated NCCL）\nActor Rank 0 + 同机 NVLink Relay\nNCCL Tree/Ring Broadcast -> R 个副本（O(log R) 跳）"]
+        M3["无训练侧 AllGather（Sharded NIXL）\n训练各 Rank 直出本地分片\nNIXL RDMA WRITE -> Rollout rank_local 切片盒"]
+    end
+
+    subgraph Rollout["Rollout 推理引擎侧（vLLM: TP_rollout, PP=1, R 个 DP 副本）"]
+        G0["一致性闸门：abort_all_requests() -> release_kv_cache()"]
+        G1["start_reload -> model.load_weights（packed_modules_mapping）\n按本地 TP Rank 切入融合 qkv_proj / gate_up_proj（原地 copy_ 保 CUDA Graph）"]
+        G2["finish_reload -> clear_kv_cache / set_global_steps(t+1)\n-> resume_kv_cache -> resume_generation"]
+        G0 --> G1 --> G2
+    end
+
+    Train --> S1
+    S1 --> S2
+    S2 --> M1
+    S2 --> M2
+    Train -.->|"跳过全局汇聚"| M3
+    M1 --> G0
+    M2 --> G0
+    M3 --> G0

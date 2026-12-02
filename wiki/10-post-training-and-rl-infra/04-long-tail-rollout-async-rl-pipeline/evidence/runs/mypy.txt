@@ -1,0 +1,3 @@
+$ mypy --strict --cache-dir=/dev/null code
+Success: no issues found in 4 source files
+EXIT_CODE=0

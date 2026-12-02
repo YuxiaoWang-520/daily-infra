@@ -1,0 +1,321 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/sharded_nixl_layout.py#L1-L320
+    1: # Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+    2: #
+    3: # Licensed under the Apache License, Version 2.0 (the "License");
+    4: # you may not use this file except in compliance with the License.
+    5: # You may obtain a copy of the License at
+    6: #
+    7: #     http://www.apache.org/licenses/LICENSE-2.0
+    8: #
+    9: # Unless required by applicable law or agreed to in writing, software
+   10: # distributed under the License is distributed on an "AS IS" BASIS,
+   11: # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   12: # See the License for the specific language governing permissions and
+   13: # limitations under the License.
+   14: """Static bucket layout and write planning for the ``sharded_nixl`` checkpoint engine.
+   15: 
+   16: Pure planning, no transfers. Every trainer rank exports its local shard of every parameter in
+   17: the same order (``engine.get_per_tensor_param_shard()``), so every rank computes the same
+   18: :class:`BucketLayout` from the ``(name, full_shape, dtype)`` sequence without communicating.
+   19: A flat-contiguous shard (FSDP2 ``Shard(0)``, replicated, HSDP) is one byte interval of the
+   20: flattened tensor, so each rank's part of a bucket is a few :class:`WriteSlice` objects and the
+   21: generator's bucket holds the full tensors once every trainer has written.
+   22: 
+   23: Fused MoE parameters are expanded into the per-expert HF names vLLM loads, mirroring
+   24: ``verl.workers.engine.fsdp.utils.unfuse_moe_params``; each expert is a contiguous sub-range of
+   25: the fused tensor, so expansion only relabels byte ranges.
+   26: """
+   27: 
+   28: from __future__ import annotations
+   29: 
+   30: import hashlib
+   31: import json
+   32: import re
+   33: from dataclasses import dataclass, field, replace
+   34: from typing import TYPE_CHECKING, Iterable, Optional
+   35: 
+   36: import torch
+   37: 
+   38: if TYPE_CHECKING:
+   39:     from verl.workers.engine.spec import ShardSpec
+   40:     from verl.workers.rollout.base import RolloutLayout
+   41: 
+   42: DEFAULT_ALIGN = 256
+   43: 
+   44: __all__ = [
+   45:     "DEFAULT_ALIGN",
+   46:     "Box",
+   47:     "BoxRun",
+   48:     "BoxSegment",
+   49:     "BoxWriteSlice",
+   50:     "BucketLayout",
+   51:     "ChunkSlot",
+   52:     "LayoutBuilder",
+   53:     "ParamEntry",
+   54:     "WriteSlice",
+   55:     "align_up",
+   56:     "box_local_shape",
+   57:     "clip_segments",
+   58:     "contribution_range",
+   59:     "expand_fused_moe_entry",
+   60:     "index_runs",
+   61:     "layout_digest",
+   62:     "local_entry",
+   63:     "local_shapes_key",
+   64:     "merge_box_plans",
+   65:     "normalize_slices",
+   66:     "owned_name_filter",
+   67:     "plan_box_writes",
+   68:     "plan_indexed_writes",
+   69:     "plan_rank_local_indexed_writes",
+   70:     "plan_rank_local_writes",
+   71:     "plan_writes",
+   72:     "slices_digest",
+   73:     "split_box_run",
+   74: ]
+   75: 
+   76: 
+   77: def align_up(x: int, align: int) -> int:
+   78:     """Round ``x`` up to the next multiple of ``align``."""
+   79:     return (x + align - 1) // align * align
+   80: 
+   81: 
+   82: @dataclass(frozen=True)
+   83: class ParamEntry:
+   84:     """One HF tensor as the generator loads it. Element ``i`` of the entry is element
+   85:     ``src_elem_offset + i`` of the flattened exported tensor ``src_name`` (several entries share
+   86:     one source for a fused MoE tensor)."""
+   87: 
+   88:     name: str
+   89:     shape: tuple[int, ...]
+   90:     dtype: torch.dtype
+   91:     src_name: str
+   92:     src_elem_offset: int = 0
+   93: 
+   94:     @property
+   95:     def numel(self) -> int:
+   96:         n = 1
+   97:         for d in self.shape:
+   98:             n *= int(d)
+   99:         return n
+  100: 
+  101:     @property
+  102:     def itemsize(self) -> int:
+  103:         return torch.empty(0, dtype=self.dtype).element_size()
+  104: 
+  105:     @property
+  106:     def nbytes(self) -> int:
+  107:         return self.numel * self.itemsize
+  108: 
+  109:     @property
+  110:     def src_byte_offset(self) -> int:
+  111:         return self.src_elem_offset * self.itemsize
+  112: 
+  113:     def key(self) -> tuple:
+  114:         return (self.name, tuple(int(d) for d in self.shape), str(self.dtype))
+  115: 
+  116: 
+  117: @dataclass(frozen=True)
+  118: class ChunkSlot:
+  119:     """Bytes ``[chunk_offset, chunk_offset + chunk_size)`` of tensor ``name`` stored at byte
+  120:     ``offset`` of bucket ``bucket_id``; mirrors :class:`~verl.checkpoint_engine.base.TensorMeta`
+  121:     so the receiver can reuse ``merge_weight_chunks``."""
+  122: 
+  123:     name: str
+  124:     chunk_offset: int
+  125:     chunk_size: int
+  126:     bucket_id: int
+  127:     offset: int
+  128: 
+  129:     @property
+  130:     def end(self) -> int:
+  131:         return self.chunk_offset + self.chunk_size
+  132: 
+  133: 
+  134: @dataclass(frozen=True)
+  135: class WriteSlice:
+  136:     """Copy ``length`` bytes at ``src_offset`` of the local flat shard to ``dst_offset`` of bucket
+  137:     ``bucket_id``."""
+  138: 
+  139:     bucket_id: int
+  140:     dst_offset: int
+  141:     src_offset: int
+  142:     length: int
+  143:     name: str
+  144: 
+  145: 
+  146: @dataclass
+  147: class BucketLayout:
+  148:     """Every entry and the slots its bytes occupy; identical on every rank, identified by
+  149:     ``digest``."""
+  150: 
+  151:     bucket_size: int
+  152:     align: int
+  153:     entries: list[ParamEntry]
+  154:     slots: list[ChunkSlot]
+  155:     num_buckets: int
+  156:     digest: str
+  157:     slots_by_name: dict[str, list[ChunkSlot]] = field(default_factory=dict)
+  158:     slots_by_bucket: list[list[ChunkSlot]] = field(default_factory=list)
+  159:     entry_by_name: dict[str, ParamEntry] = field(default_factory=dict)
+  160: 
+  161:     def __post_init__(self):
+  162:         if not self.slots_by_name:
+  163:             for s in self.slots:
+  164:                 self.slots_by_name.setdefault(s.name, []).append(s)
+  165:         if not self.slots_by_bucket:
+  166:             self.slots_by_bucket = [[] for _ in range(self.num_buckets)]
+  167:             for s in self.slots:
+  168:                 self.slots_by_bucket[s.bucket_id].append(s)
+  169:         if not self.entry_by_name:
+  170:             self.entry_by_name = {e.name: e for e in self.entries}
+  171: 
+  172:     @property
+  173:     def total_bytes(self) -> int:
+  174:         return sum(e.nbytes for e in self.entries)
+  175: 
+  176:     def to_wire(self) -> dict:
+  177:         return {
+  178:             "bucket_size": self.bucket_size,
+  179:             "align": self.align,
+  180:             "num_buckets": self.num_buckets,
+  181:             "digest": self.digest,
+  182:             "entries": [(e.name, tuple(e.shape), str(e.dtype), e.src_name, e.src_elem_offset) for e in self.entries],
+  183:             "slots": [(s.name, s.chunk_offset, s.chunk_size, s.bucket_id, s.offset) for s in self.slots],
+  184:         }
+  185: 
+  186:     @classmethod
+  187:     def from_wire(cls, d: dict) -> BucketLayout:
+  188:         entries = [
+  189:             ParamEntry(name=n, shape=tuple(shape), dtype=_dtype_from_str(dt), src_name=sn, src_elem_offset=off)
+  190:             for n, shape, dt, sn, off in d["entries"]
+  191:         ]
+  192:         slots = [ChunkSlot(*s) for s in d["slots"]]
+  193:         return cls(
+  194:             bucket_size=d["bucket_size"],
+  195:             align=d["align"],
+  196:             entries=entries,
+  197:             slots=slots,
+  198:             num_buckets=d["num_buckets"],
+  199:             digest=d["digest"],
+  200:         )
+  201: 
+  202: 
+  203: def _dtype_from_str(s: str) -> torch.dtype:
+  204:     return getattr(torch, s.replace("torch.", ""))
+  205: 
+  206: 
+  207: def layout_digest(entries: Iterable[ParamEntry], bucket_size: int, align: int) -> str:
+  208:     """SHA-256 over the bucket geometry and every entry key, to detect trainer/rollout layout drift."""
+  209:     h = hashlib.sha256()
+  210:     h.update(f"{bucket_size}:{align}".encode())
+  211:     for e in entries:
+  212:         h.update(repr(e.key()).encode())
+  213:     return h.hexdigest()
+  214: 
+  215: 
+  216: class LayoutBuilder:
+  217:     """Packs entries into buckets in stream order, with the packing rule of the ``nixl`` engine's
+  218:     ``split_weight_chunks``:
+  219: 
+  220:     * each tensor starts at an ``align``-aligned offset, in a new bucket if it does not fit;
+  221:     * a tensor larger than a bucket is split into ``bucket_size`` pieces, each starting a fresh
+  222:       bucket at offset 0 (``merge_weight_chunks`` expects pieces in order from chunk offset 0);
+  223:     * a duplicate HF name raises.
+  224:     """
+  225: 
+  226:     def __init__(self, bucket_size: int, align: int = DEFAULT_ALIGN):
+  227:         assert bucket_size > 0 and align > 0 and bucket_size % align == 0, (bucket_size, align)
+  228:         self.bucket_size = bucket_size
+  229:         self.align = align
+  230:         self.entries: list[ParamEntry] = []
+  231:         self.slots: list[ChunkSlot] = []
+  232:         self._names: set[str] = set()
+  233:         self._bucket = 0
+  234:         self._offset = 0
+  235:         self._started = False
+  236: 
+  237:     def add(self, entry: ParamEntry) -> list[ChunkSlot]:
+  238:         if entry.name in self._names:
+  239:             raise ValueError(f"duplicate HF tensor name in shard export: {entry.name!r}")
+  240:         self._names.add(entry.name)
+  241:         self.entries.append(entry)
+  242:         nbytes = entry.nbytes
+  243:         out: list[ChunkSlot] = []
+  244:         if nbytes == 0:
+  245:             # empty tensors still get a slot so the receiver yields one tensor per name
+  246:             off = align_up(self._offset, self.align) if self._started else 0
+  247:             out.append(ChunkSlot(entry.name, 0, 0, self._bucket, off))
+  248:             self._offset = off
+  249:         elif nbytes <= self.bucket_size:
+  250:             off = align_up(self._offset, self.align) if self._started else 0
+  251:             if off + nbytes > self.bucket_size:
+  252:                 self._bucket += 1
+  253:                 off = 0
+  254:             out.append(ChunkSlot(entry.name, 0, nbytes, self._bucket, off))
+  255:             self._offset = off + nbytes
+  256:         else:
+  257:             if self._started and self._offset > 0:
+  258:                 self._bucket += 1
+  259:             chunk_offset = 0
+  260:             while chunk_offset < nbytes:
+  261:                 chunk_size = min(self.bucket_size, nbytes - chunk_offset)
+  262:                 out.append(ChunkSlot(entry.name, chunk_offset, chunk_size, self._bucket, 0))
+  263:                 chunk_offset += chunk_size
+  264:                 if chunk_offset < nbytes:
+  265:                     self._bucket += 1
+  266:             self._offset = out[-1].chunk_size
+  267:         self._started = True
+  268:         self.slots.extend(out)
+  269:         return out
+  270: 
+  271:     def build(self) -> BucketLayout:
+  272:         num_buckets = (self._bucket + 1) if self._started else 0
+  273:         return BucketLayout(
+  274:             bucket_size=self.bucket_size,
+  275:             align=self.align,
+  276:             entries=list(self.entries),
+  277:             slots=list(self.slots),
+  278:             num_buckets=num_buckets,
+  279:             digest=layout_digest(self.entries, self.bucket_size, self.align),
+  280:         )
+  281: 
+  282: 
+  283: def build_bucket_layout(entries: Iterable[ParamEntry], bucket_size: int, align: int = DEFAULT_ALIGN) -> BucketLayout:
+  284:     b = LayoutBuilder(bucket_size, align)
+  285:     for e in entries:
+  286:         b.add(e)
+  287:     return b.build()
+  288: 
+  289: 
+  290: # ---------------------------------------------------------------------------
+  291: # MoE expansion (manifest-level mirror of unfuse_moe_params)
+  292: # ---------------------------------------------------------------------------
+  293: 
+  294: 
+  295: def expand_fused_moe_entry(
+  296:     src_name: str, full_shape: tuple[int, ...], dtype: torch.dtype, model_type: Optional[str] = None
+  297: ) -> list[ParamEntry]:
+  298:     """The generator-side entries of one exported parameter.
+  299: 
+  300:     * ``*.mlp.experts.gate_up_proj`` ``[E, 2I, H]``: per expert ``gate_proj`` and ``up_proj``
+  301:       ``[I, H]``, consecutive in the fused tensor.
+  302:     * ``*.mlp.experts.down_proj`` ``[E, H, I]``: per expert ``down_proj`` ``[H, I]``.
+  303:     * ``gpt_oss`` keeps its fused 3-D experts; everything else maps to itself.
+  304: 
+  305:     Must match ``unfuse_moe_params`` byte for byte.
+  306:     """
+  307:     shape = tuple(int(d) for d in full_shape)
+  308:     if model_type == "gpt_oss" and ".mlp.experts." in src_name and len(shape) == 3:
+  309:         return [ParamEntry(src_name, shape, dtype, src_name, 0)]
+  310:     if src_name.endswith(".mlp.experts.gate_up_proj") and len(shape) == 3:
+  311:         E, two_i, H = shape
+  312:         assert two_i % 2 == 0, f"{src_name}: dim 1 ({two_i}) is not 2*intermediate"
+  313:         inter = two_i // 2
+  314:         base = src_name.removesuffix(".gate_up_proj")
+  315:         out = []
+  316:         for e in range(E):
+  317:             start = e * two_i * H
+  318:             out.append(ParamEntry(f"{base}.{e}.gate_proj.weight", (inter, H), dtype, src_name, start))
+  319:             out.append(ParamEntry(f"{base}.{e}.up_proj.weight", (inter, H), dtype, src_name, start + inter * H))
+  320:         return out

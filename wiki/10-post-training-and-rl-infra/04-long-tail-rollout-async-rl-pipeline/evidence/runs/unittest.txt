@@ -1,0 +1,22 @@
+$ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s code -p 'test_*.py' -v
+test_async_bounded_staleness_strict_bounds_and_scaling (test_answers.TestExercise1RolloutSimulators.test_async_bounded_staleness_strict_bounds_and_scaling) ... ok
+test_async_wait_high_prefetch_s4_pf4_strict_bound (test_answers.TestExercise1RolloutSimulators.test_async_wait_high_prefetch_s4_pf4_strict_bound) ... ok
+test_async_wait_minimal_6_group_pigeonhole_reproducer (test_answers.TestExercise1RolloutSimulators.test_async_wait_minimal_6_group_pigeonhole_reproducer) ... ok
+test_canonical_64_prompt_exact_arithmetic (test_answers.TestExercise1RolloutSimulators.test_canonical_64_prompt_exact_arithmetic) ... ok
+test_exercise1_input_validation_and_non_finite_floats (test_answers.TestExercise1RolloutSimulators.test_exercise1_input_validation_and_non_finite_floats) ... ok
+test_oversample_cancel_trades_speed_for_waste_and_length_bias (test_answers.TestExercise1RolloutSimulators.test_oversample_cancel_trades_speed_for_waste_and_length_bias) ... ok
+test_partial_rollout_eliminates_waste_and_reduces_length_bias (test_answers.TestExercise1RolloutSimulators.test_partial_rollout_eliminates_waste_and_reduces_length_bias) ... ok
+test_slot_constrained_no_false_mixed_policy_or_phantom_staleness (test_answers.TestExercise1RolloutSimulators.test_slot_constrained_no_false_mixed_policy_or_phantom_staleness) ... ok
+test_sync_barrier_matches_canonical_utilization (test_answers.TestExercise1RolloutSimulators.test_sync_barrier_matches_canonical_utilization) ... ok
+test_exact_kl_calibration_when_single_axis (test_answers.TestExercise2StalenessAndIS.test_exact_kl_calibration_when_single_axis) ... ok
+test_exercise2_input_validation_and_saturation (test_answers.TestExercise2StalenessAndIS.test_exercise2_input_validation_and_saturation) ... ok
+test_sequence_vs_token_is_precision_mismatch_and_non_negative_chi2 (test_answers.TestExercise2StalenessAndIS.test_sequence_vs_token_is_precision_mismatch_and_non_negative_chi2) ... ok
+test_staleness_trends_across_all_four_estimators (test_answers.TestExercise2StalenessAndIS.test_staleness_trends_across_all_four_estimators) ... ok
+test_run_answers_atomic_and_path_safety_guards (test_answers.TestRunnerAndSuites.test_run_answers_atomic_and_path_safety_guards) ... ok
+test_suites_return_expected_sections (test_answers.TestRunnerAndSuites.test_suites_return_expected_sections) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 4.633s
+
+OK
+EXIT_CODE=0

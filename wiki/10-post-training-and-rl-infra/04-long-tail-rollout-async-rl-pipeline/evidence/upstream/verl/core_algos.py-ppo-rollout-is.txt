@@ -1,0 +1,47 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/core_algos.py (lines 1340,1383)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+  1340	    negative_approx_kl = log_prob - old_log_prob
+  1341	    # Clamp negative_approx_kl for stability
+  1342	    negative_approx_kl = torch.clamp(negative_approx_kl, min=-20.0, max=20.0)
+  1343	    ratio = torch.exp(negative_approx_kl)
+  1344	    ppo_kl = verl_F.masked_mean(-negative_approx_kl, response_mask)
+  1345	
+  1346	    pg_losses1 = -advantages * ratio
+  1347	    if cliprange_low is None:
+  1348	        cliprange_low = cliprange
+  1349	    if cliprange_high is None:
+  1350	        cliprange_high = cliprange
+  1351	    pg_losses2 = -advantages * torch.clamp(
+  1352	        ratio, 1 - cliprange_low, 1 + cliprange_high
+  1353	    )  # - clip(ratio, 1-cliprange, 1+cliprange) * A
+  1354	    clip_pg_losses1 = torch.maximum(
+  1355	        pg_losses1, pg_losses2
+  1356	    )  # max(-ratio * A, -clip(ratio, 1-cliprange, 1+cliprange) * A)
+  1357	    pg_clipfrac = verl_F.masked_mean(torch.gt(pg_losses2, pg_losses1).float(), response_mask)
+  1358	
+  1359	    pg_losses3 = -advantages * clip_ratio_c
+  1360	    clip_pg_losses2 = torch.min(pg_losses3, clip_pg_losses1)
+  1361	    pg_clipfrac_lower = verl_F.masked_mean(
+  1362	        torch.gt(clip_pg_losses1, pg_losses3) * (advantages < 0).float(), response_mask
+  1363	    )
+  1364	
+  1365	    pg_losses = torch.where(advantages < 0, clip_pg_losses2, clip_pg_losses1)
+  1366	
+  1367	    # Apply rollout correction weights if provided
+  1368	    if rollout_is_weights is not None:
+  1369	        pg_losses = pg_losses * rollout_is_weights
+  1370	
+  1371	    pg_loss = agg_loss(
+  1372	        loss_mat=pg_losses, loss_mask=response_mask, loss_agg_mode=loss_agg_mode, **config.global_batch_info
+  1373	    )
+  1374	
+  1375	    pg_metrics = {
+  1376	        "actor/pg_clipfrac": pg_clipfrac.detach(),
+  1377	        "actor/ppo_kl": ppo_kl.detach(),
+  1378	        "actor/pg_clipfrac_lower": pg_clipfrac_lower.detach(),
+  1379	    }
+  1380	    if not metrics_as_tensors:
+  1381	        pg_metrics = {key: value.item() for key, value in pg_metrics.items()}
+  1382	    return pg_loss, pg_metrics
+  1383	

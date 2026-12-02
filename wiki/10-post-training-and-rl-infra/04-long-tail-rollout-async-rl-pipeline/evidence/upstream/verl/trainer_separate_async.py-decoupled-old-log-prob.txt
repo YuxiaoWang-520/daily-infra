@@ -1,0 +1,36 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_separate_async.py (lines 202,234)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   202	    def _compute_old_log_prob(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+   203	        """Version-aware old_log_probs computation for Decoupled PPO.
+   204	
+   205	        In bypass mode, delegates to the base class (copies rollout_log_probs directly).
+   206	        In Decoupled mode, uses save_model_to_cpu / restore_model_from_cpu to ensure
+   207	        all mini-batches within a parameter_sync_step cycle use the same stable π_old.
+   208	
+   209	        - local_trigger_step == 0: Current weights are π_old → save to CPU, compute directly.
+   210	        - local_trigger_step >= 1: Save current weights → restore π_old → compute → restore current.
+   211	        """
+   212	        rollout_corr_config = self.config.algorithm.get("rollout_correction", None)
+   213	        bypass_recomputing_logprobs = rollout_corr_config and rollout_corr_config.get("bypass_mode", False)
+   214	        if bypass_recomputing_logprobs:
+   215	            return super()._compute_old_log_prob(batch, metrics)
+   216	
+   217	        if self.local_trigger_step == 0:
+   218	            # With parameter_sync_step == 1, local_trigger_step never reaches >= 1, so the
+   219	            # π_old snapshot is never restored; skip the redundant full-model D2H copy.
+   220	            if self.parameter_sync_step > 1:
+   221	                self.actor_rollout_wg.save_model_to_cpu(0)
+   222	            return super()._compute_old_log_prob(batch, metrics)
+   223	        else:
+   224	            self.actor_rollout_wg.save_model_to_cpu(self.local_trigger_step)
+   225	            self.actor_rollout_wg.restore_model_from_cpu(0)
+   226	            result = super()._compute_old_log_prob(batch, metrics)
+   227	            self.actor_rollout_wg.restore_model_from_cpu(self.local_trigger_step)
+   228	            self.actor_rollout_wg.clear_cpu_model(self.local_trigger_step)
+   229	            return result
+   230	
+   231	    def get_llm_client(self):
+   232	        # get server client from standalone rollout
+   233	        return self.standalone_server_manager.get_client(client_cls=FullyAsyncLLMServerClient)
+   234	

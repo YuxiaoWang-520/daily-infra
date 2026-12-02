@@ -1,0 +1,3 @@
+$ PYTHONDONTWRITEBYTECODE=1 python3 code/run_answers.py --output-dir evidence/runs/cpu
+Saved evidence/runs/cpu/results.json from CPU experiments.
+EXIT_CODE=0

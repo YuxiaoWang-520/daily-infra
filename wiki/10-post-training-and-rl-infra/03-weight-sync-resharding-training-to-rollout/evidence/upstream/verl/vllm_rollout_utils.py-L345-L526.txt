@@ -1,0 +1,183 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/utils.py#L345-L526
+  345:     def update_weights_from_ipc(
+  346:         self,
+  347:         peft_config: dict = None,
+  348:         base_sync_done=False,
+  349:         use_shm: bool = False,
+  350:     ):
+  351:         """Update the weights of the rollout model."""
+  352:         if self.device is None:
+  353:             # vLLM workers may leave self.device unset on non-CUDA platforms (e.g. NPU);
+  354:             # fall back to the worker's local rank on the current accelerator.
+  355:             self.device = torch.device(f"{get_device_name()}:{self.local_rank}")
+  356: 
+  357:         # =========================== step 1: prepare for weight loading ===========================
+  358:         # The engine came up on dummy weights, whose init zeroes integer buffers on
+  359:         # ROCm -- including the expert-parallel routing maps, which no weight stream
+  360:         # restores. Repair them before the reload so the rollout routes correctly.
+  361:         if torch.version.hip is not None:
+  362:             for model in self._iter_all_models():
+  363:                 restore_moe_expert_maps(model)
+  364: 
+  365:         reload_context = nullcontext()
+  366:         if peft_config and base_sync_done:
+  367:             # Remove the old LoRA before the new one arrives (applied after is_last below).
+  368:             self.remove_lora(VLLM_LORA_INT_ID)
+  369:             logger.info("LoRA adapter sync: remove old lora and prepare new lora")
+  370:         elif not is_npu_available:
+  371:             # vLLM views the live tensors back to the checkpoint layout the loaders expect (direct reload)
+  372:             from vllm.model_executor.model_loader.reload import start_reload
+  373: 
+  374:             for model in self._iter_all_models():
+  375:                 start_reload(model)
+  376:         elif not is_quantized_model(self.model_runner.vllm_config):
+  377:             for model in self._iter_all_models():
+  378:                 patch_vllm_moe_model_weight_loader(model)
+  379:             reload_context = ascend_moe_reload(self._iter_all_models())
+  380: 
+  381:         # =========================== step 2: receive weights and update ===========================
+  382:         receiver = BucketedWeightReceiver(
+  383:             zmq_handle=self._get_zmq_handle(),
+  384:             device=self.device,
+  385:             use_shm=use_shm,
+  386:         )
+  387:         # LoRA adapters need a single complete tensor dict per ``add_lora``, but
+  388:         # the bucketed transport may split one across buckets. Accumulate and
+  389:         # apply only after ``is_last``; standard base weights load per bucket.
+  390:         lora_weights: dict[str, torch.Tensor] | None = {} if (peft_config and base_sync_done) else None
+  391:         lora_config = getattr(getattr(self.model_runner, "lora_manager", None), "lora_config", None)
+  392:         lora_dtype = getattr(lora_config, "lora_dtype", None)
+  393:         pin_memory = False
+  394:         if lora_weights is not None and isinstance(lora_dtype, torch.dtype):
+  395:             from vllm.utils.platform_utils import is_pin_memory_available
+  396: 
+  397:             pin_memory = is_pin_memory_available()
+  398: 
+  399:         received_engram_from_ipc = False
+  400: 
+  401:         def on_bucket_received(weights: list[tuple[str, torch.Tensor]], is_last: bool) -> None:
+  402:             nonlocal received_engram_from_ipc
+  403:             if lora_weights is not None:
+  404:                 # Copy: add_lora keeps these past the callback (reused IPC buffer, #6454). One CPU block per
+  405:                 # bucket in vLLM's LoRA dtype turns vLLM's per-tensor cast and pin_memory into no-ops.
+  406:                 if isinstance(lora_dtype, torch.dtype) and weights:
+  407:                     sizes = [tensor.numel() for _, tensor in weights]
+  408:                     block = torch.empty(sum(sizes), dtype=lora_dtype, device="cpu", pin_memory=pin_memory)
+  409:                     parts = block.split(sizes)
+  410:                     for part, (_, tensor) in zip(parts, weights, strict=True):
+  411:                         part.copy_(tensor.reshape(-1))
+  412:                     lora_weights.update(
+  413:                         (name, part.view(tensor.shape)) for (name, tensor), part in zip(weights, parts, strict=True)
+  414:                     )
+  415:                 else:
+  416:                     lora_weights.update((name, tensor.clone()) for name, tensor in weights)
+  417:                 if not is_last:
+  418:                     return
+  419:                 self._update_weights(
+  420:                     list(lora_weights.items()),
+  421:                     peft_config=peft_config,
+  422:                     base_sync_done=base_sync_done,
+  423:                 )
+  424:                 lora_weights.clear()
+  425:                 return
+  426:             if (
+  427:                 self._is_engram_model
+  428:                 and not received_engram_from_ipc
+  429:                 and any(is_engram_table_param(name) for name, _ in weights)
+  430:             ):
+  431:                 received_engram_from_ipc = True
+  432:             self._update_weights(
+  433:                 weights,
+  434:                 peft_config=peft_config,
+  435:                 base_sync_done=base_sync_done,
+  436:             )
+  437: 
+  438:         skip_mtp_completeness_check = (
+  439:             lora_weights is None
+  440:             and self._use_mtp_drafter_weight_sync()
+  441:             and not is_quantized_model(self.model_runner.vllm_config)
+  442:         )
+  443:         mtp_load_context = nullcontext
+  444:         if skip_mtp_completeness_check:
+  445:             # A target-only bucket can reach the drafter before its weights arrive.
+  446:             try:
+  447:                 from vllm.model_executor.model_loader.mtp_validation import disable_mtp_completeness_check
+  448:             except ImportError:
+  449:                 pass  # Stock vLLM 0.34 removed the per-load check and its helper.
+  450:             else:
+  451:                 mtp_load_context = disable_mtp_completeness_check
+  452:         with reload_context:
+  453:             with mtp_load_context():
+  454:                 receiver.receive_weights(on_bucket_received=on_bucket_received)
+  455:             if lora_weights is None:
+  456:                 self._sync_engram_weights_if_needed(received_engram_from_ipc=received_engram_from_ipc)
+  457: 
+  458:             # =========================== step 3: process weights after loading ===========================
+  459:             if peft_config and base_sync_done:
+  460:                 logger.info("LoRA adapter sync, no post-process needed")
+  461:             elif is_npu_available:
+  462:                 # Some post-load transforms are non-idempotent; run once after all buckets.
+  463:                 from vllm.model_executor.model_loader.utils import process_weights_after_loading
+  464: 
+  465:                 for model, model_config in self._iter_all_models_with_config():
+  466:                     process_weights_after_loading(model, model_config, self.device)
+  467:             else:
+  468:                 # vLLM reruns post-load processing once, after the last bucket
+  469:                 from vllm.model_executor.model_loader.reload import finish_reload
+  470: 
+  471:                 for model, model_config in self._iter_all_models_with_config():
+  472:                     finish_reload(model, model_config, self.device)
+  473:                 if is_quantized_model(self.model_runner.vllm_config):
+  474:                     for model in self._iter_all_models():
+  475:                         reset_uncalibrated_kv_cache_scales(model)
+  476:                         refresh_rocm_attention_weight_caches(model)
+  477: 
+  478:     def _apply_buffer_updates_all_models(self, buffer_updates, main_named_buffers):
+  479:         """Apply buffer updates to the main model and any synced MTP drafter.
+  480: 
+  481:         The main model (yielded first) reuses the prebuilt ``named_buffers`` map;
+  482:         the drafter builds its own. Returns buffers applied to the main model.
+  483:         """
+  484:         models = list(self._iter_all_models())
+  485:         loaded = apply_buffer_updates(models[0], buffer_updates, named_buffers=main_named_buffers)
+  486:         for model in models[1:]:
+  487:             apply_buffer_updates(model, buffer_updates)
+  488:         return loaded
+  489: 
+  490:     def _update_weights(
+  491:         self,
+  492:         weights: list[tuple[str, torch.Tensor]],
+  493:         peft_config: dict,
+  494:         base_sync_done: bool,
+  495:     ):
+  496:         if peft_config and base_sync_done:
+  497:             # The caller already copied these out of the receiver's reused IPC bucket buffer (#6454).
+  498:             weights = dict(weights)
+  499:             lora_request = TensorLoRARequest(
+  500:                 lora_name=VLLM_LORA_NAME,
+  501:                 lora_int_id=VLLM_LORA_INT_ID,
+  502:                 lora_path=VLLM_LORA_PATH,
+  503:                 peft_config=peft_config,
+  504:                 lora_tensors=weights,
+  505:             )
+  506:             self.add_lora(lora_request)
+  507:             logger.info(f"vLLM load weights, loaded_params: {len(weights)}")
+  508:         else:
+  509:             param_updates, buffer_updates, named_buffers = split_buffer_updates(self.model_runner.model, weights)
+  510:             plan = getattr(self, "_rank_local_plan", None)
+  511:             if plan is not None and param_updates:
+  512:                 from verl.workers.rollout.vllm_rollout import rank_local_bake
+  513: 
+  514:                 param_updates = rank_local_bake.apply(self.model_runner.model, plan, param_updates)
+  515:             if param_updates:
+  516:                 for model in self._iter_all_models():
+  517:                     model_updates = drop_tied_alias_updates(model, param_updates)
+  518:                     if peft_config is None:
+  519:                         model.load_weights(model_updates)
+  520:                     else:
+  521:                         names = {n for n, _ in model.named_parameters(remove_duplicate=False)}
+  522:                         names.update(n for n, _ in model.named_buffers())
+  523:                         model.load_weights((resolve_weight_name(model, n, names), t) for n, t in model_updates)
+  524:             loaded_buffers = self._apply_buffer_updates_all_models(buffer_updates, named_buffers)
+  525:             logger.info(f"vLLM load weights, loaded_params: {len(param_updates)}, loaded_buffers: {loaded_buffers}")
+  526: 

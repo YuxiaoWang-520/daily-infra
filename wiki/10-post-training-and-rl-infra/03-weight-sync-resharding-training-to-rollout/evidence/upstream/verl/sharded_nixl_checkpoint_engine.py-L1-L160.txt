@@ -1,0 +1,161 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/sharded_nixl_checkpoint_engine.py#L1-L160
+    1: # Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+    2: #
+    3: # Licensed under the Apache License, Version 2.0 (the "License");
+    4: # you may not use this file except in compliance with the License.
+    5: # You may obtain a copy of the License at
+    6: #
+    7: #     http://www.apache.org/licenses/LICENSE-2.0
+    8: #
+    9: # Unless required by applicable law or agreed to in writing, software
+   10: # distributed under the License is distributed on an "AS IS" BASIS,
+   11: # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   12: # See the License for the specific language governing permissions and
+   13: # limitations under the License.
+   14: """``sharded_nixl``: ownership-aware trainer -> rollout weight sync over NIXL WRITE.
+   15: 
+   16: Every trainer rank exports only the shards it holds (``engine.get_per_tensor_param_shard`` or,
+   17: for Megatron, ``get_per_tensor_param_hf_shard``) and WRITEs them into each generator's
+   18: registered bucket buffers; there is no trainer-side all-gather. Each generator reports its
+   19: ``RolloutLayout`` and receives only the parameters it loads. The bucket layout follows from the
+   20: rank-identical export order, so it is built once and cached on the generators by digest. The
+   21: trainers cache each generator's ``RolloutLayout`` by digest: a generator sends it until a sync
+   22: succeeds, and again after a failed or missed sync.
+   23: Planning lives in ``sharded_nixl_layout``.
+   24: 
+   25: Per-sync protocol (S = sync id, NB staging buffers per worker)::
+   26: 
+   27:     generator g -> every trainer:   hello{S, rollout layout or its digest, cached layout/plan digests} (ZMQ)
+   28:     trainer 0   -> every generator: sync{S, layout digest, num_buckets [, full layout]}     (ZMQ)
+   29:     trainer r   -> generator g:     plan{S, plan key, tables[k] = [(dst, len)...]}  if g lacks it (ZMQ)
+   30:     for bucket k:
+   31:         trainer r: wait ACK(S, k-NB) from every g; pack own slices into send_buf[k % NB];
+   32:                    NIXL WRITE slices -> g.recv_buf[k % NB] with notif SNX{S,k,r,hashes}
+   33:         generator: wait SNX from all trainers; verify hashes; yield tensors of bucket k;
+   34:                    send_notif ACK{S,k} to every trainer
+   35: 
+   36: When every generator advertises ``rank_local_named_tensors`` with slice tables of the same local
+   37: shapes, the sync uses a second layout built from those local (box) shapes and each generator
+   38: receives only its TP slice of each tensor.
+   39: """
+   40: 
+   41: from __future__ import annotations
+   42: 
+   43: import asyncio
+   44: import hashlib
+   45: import json
+   46: import logging
+   47: import os
+   48: import struct
+   49: import time
+   50: from dataclasses import dataclass, field
+   51: from typing import Any, AsyncGenerator, Optional
+   52: from unittest.mock import patch
+   53: 
+   54: import torch
+   55: import zmq
+   56: 
+   57: from verl.checkpoint_engine.base import CheckpointEngine, CheckpointEngineRegistry, TensorMeta, merge_weight_chunks
+   58: from verl.checkpoint_engine.nixl_checkpoint_engine import NixlAgent, NixlAgentMetadata
+   59: from verl.checkpoint_engine.sharded_nixl_layout import (
+   60:     DEFAULT_ALIGN,
+   61:     BoxWriteSlice,
+   62:     BucketLayout,
+   63:     LayoutBuilder,
+   64:     ParamEntry,
+   65:     WriteSlice,
+   66:     align_up,
+   67:     contribution_range,
+   68:     expand_fused_moe_entry,
+   69:     index_runs,
+   70:     local_entry,
+   71:     local_shapes_key,
+   72:     merge_box_plans,
+   73:     normalize_slices,
+   74:     owned_name_filter,
+   75:     plan_indexed_writes,
+   76:     plan_rank_local_indexed_writes,
+   77:     plan_rank_local_writes,
+   78:     plan_writes,
+   79:     slices_digest,
+   80: )
+   81: from verl.workers.rollout.base import RolloutLayout
+   82: 
+   83: logger = logging.getLogger(__name__)
+   84: logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
+   85: 
+   86: _SNX_HDR = struct.Struct("<QIII")  # sync, bucket, trainer rank, n_hashes_inline (0xFFFFFFFF: sent over ZMQ)
+   87: _ACK_HDR = struct.Struct("<QI")  # sync, bucket
+   88: _HASH = struct.Struct("<Q")
+   89: 
+   90: NAMED = "named_tensors"
+   91: RANK_LOCAL = "rank_local_named_tensors"
+   92: 
+   93: 
+   94: @dataclass
+   95: class ShardedNixlWorkerMeta:
+   96:     """What a worker advertises to its peers from ``prepare``."""
+   97: 
+   98:     agent: NixlAgentMetadata
+   99:     buffers: list[tuple[int, int, int]]  # (addr, nbytes, device id) per staging buffer
+  100:     mem_type: str  # "VRAM" | "DRAM"
+  101:     bucket_size: int
+  102:     num_buffers: int
+  103:     attempt: int = 0
+  104: 
+  105: 
+  106: @dataclass
+  107: class _Peer:
+  108:     """Per-peer state kept across syncs: a trainer's view of a generator, or a generator's view
+  109:     of a trainer."""
+  110: 
+  111:     meta: ShardedNixlWorkerMeta
+  112:     name: str
+  113:     rank: int
+  114:     layout: Optional[RolloutLayout] = None
+  115:     # digest of the generator's rollout layout the trainer holds: on a trainer, of the cached
+  116:     # ``layout``; on a generator, of its own layout once a sync confirmed it (None: unknown)
+  117:     layout_digest: Optional[str] = None
+  118:     # trainer side: local_shapes_key of the cached layout's slices if it advertises rank-local, else None
+  119:     shapes_key: Optional[str] = None
+  120:     owns: Any = None
+  121:     plan_key: str = ""
+  122:     # bucket -> [(dst, len)] (named_tensors) or [(dst, len, box_key)] (rank_local_named_tensors:
+  123:     # TP ranks share (dst, len) in the common rank-local layout but get different bytes)
+  124:     tables: dict[int, list[tuple]] = field(default_factory=dict)
+  125:     tables_key: str = ""
+  126:     known_digests: set = field(default_factory=set)
+  127:     known_plan_key: Optional[str] = None
+  128: 
+  129: 
+  130: def _hash_u8_many(t: torch.Tensor, ranges: list[tuple[int, int]]) -> list[int]:
+  131:     """One hash per ``(offset, length)`` byte range of ``t``: the XOR of the range's little-endian
+  132:     8-byte words, the tail zero-padded, whatever the range's alignment in ``t``.
+  133: 
+  134:     ``hash_tensor`` XORs elements, so over bytes it is only 8 bits wide; each byte lane of the
+  135:     words is reduced separately instead.
+  136:     """
+  137:     word_rows, owners = [], []
+  138:     zero_word = t.new_zeros(8)
+  139:     for i, (offset, length) in enumerate(ranges):
+  140:         body = length - length % 8
+  141:         pieces = [t[offset : offset + body]] if body else []
+  142:         if body < length:
+  143:             pieces.append(torch.cat([t[offset + body : offset + length], zero_word[: 8 - (length - body)]]))
+  144:         for piece in pieces:
+  145:             word_rows.append(torch.hash_tensor(piece.view(-1, 8), dim=0))
+  146:             owners.append(i)
+  147:     hashes = [0] * len(ranges)
+  148:     if word_rows:
+  149:         for i, lanes in zip(owners, torch.stack(word_rows).tolist(), strict=True):
+  150:             hashes[i] ^= sum(int(lane) << (8 * j) for j, lane in enumerate(lanes))
+  151:     return hashes
+  152: 
+  153: 
+  154: @CheckpointEngineRegistry.register("sharded_nixl")
+  155: class ShardedNixlCheckpointEngine(CheckpointEngine):
+  156:     """See module docstring.
+  157: 
+  158:     Args:
+  159:         bucket_size: staging bucket size in bytes.
+  160:         is_master: rank 0 of the trainer group.

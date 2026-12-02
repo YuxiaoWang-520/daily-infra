@@ -1,0 +1,474 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/nccl_checkpoint_engine.py#L57-L529
+   57: @dataclass
+   58: class MasterMetadata:
+   59:     """Endpoint of the broadcast source (actor rank 0), handed to every worker in the group."""
+   60: 
+   61:     zmq_ip: str
+   62:     zmq_port: int
+   63:     multi_sender: bool
+   64: 
+   65: 
+   66: @dataclass
+   67: class WorkerMetadata:
+   68:     """What each worker reports from `prepare()` for `build_topology` to place it in the group.
+   69: 
+   70:     Only the source rank fills `master`; every worker reports `node_id` so it can be matched
+   71:     against the source's.
+   72:     """
+   73: 
+   74:     node_id: str
+   75:     master: MasterMetadata | None = None
+   76: 
+   77: 
+   78: class BroadcastOperation:
+   79:     """Async broadcast operation with NCCL in separate thread.
+   80: 
+   81:     Args:
+   82:         rank (int): The rank of the current process.
+   83:         group_name (str): The name of the NCCL process group.
+   84:         bucket (cp.ndarray | torch.Tensor): The tensor to broadcast.
+   85:         metadata (dict[str, TensorMeta]): The metadata of the tensor.
+   86:         socket (zmq.Socket): The zeromq socket to communicate with master.
+   87:         topic (str): The topic to subscribe.
+   88:     """
+   89: 
+   90:     def __init__(
+   91:         self,
+   92:         rank: int,
+   93:         group_name: str,
+   94:         bucket: cp.ndarray | torch.Tensor,
+   95:         metadata: dict[str, TensorMeta],
+   96:         socket: zmq.Socket,
+   97:         topic: str,
+   98:     ) -> None:
+   99:         self.rank = rank
+  100:         self.group_name = group_name
+  101:         self.bucket = bucket
+  102:         self.metadata = metadata
+  103:         self.socket = socket
+  104:         self.topic = topic
+  105: 
+  106:         loop = asyncio.get_running_loop()
+  107:         self._task = loop.run_in_executor(None, self._run)
+  108: 
+  109:     def _run(self):
+  110:         # broadcast tensor meta via zeromq PUB/SUB
+  111:         if self.rank == 0:
+  112:             self.socket.send_string(self.topic, flags=zmq.SNDMORE)
+  113:             self.socket.send_pyobj(self.metadata)
+  114:         else:
+  115:             self.socket.recv_string()
+  116:             self.metadata = self.socket.recv_pyobj()
+  117:             self.bucket = self.bucket[: self.metadata["length"]]
+  118: 
+  119:         # broadcast tensor via NCCL
+  120:         collective.broadcast(self.bucket, src_rank=0, group_name=self.group_name)
+  121: 
+  122:     async def wait_for_complete(self) -> dict[str, TensorMeta]:
+  123:         """Wait for the broadcast operation to complete.
+  124:         (This does not guarantee that the NCCL kernel has finished, only that it has been enqueued.)
+  125: 
+  126:         Returns:
+  127:             dict[str, TensorMeta]: The bucket meta after broadcast.
+  128:         """
+  129:         await self._task
+  130:         return self.metadata
+  131: 
+  132: 
+  133: @CheckpointEngineRegistry.register("nccl")
+  134: class NCCLCheckpointEngine(CheckpointEngine):
+  135:     """NCCL checkpoint engine with collective communication.
+  136: 
+  137:     Args:
+  138:         bucket_size (int): Bucket size in bytes to transfer multiple weights at one time. Note that we use
+  139:             two buffer to send and recv weights at same time, so the device memory overhead is 2 * bucket_size.
+  140:         group_name (str): The name of the NCCL process group. Defaults to "default".
+  141:         rebuild_group (bool): Whether to rebuild the NCCL process group in each update. Defaults to False.
+  142:         is_master (bool): Whether the current process is the master process. Defaults to False.
+  143:         rollout_dtype (torch.dtype): The dtype of the weights received from rollout workers. Defaults to torch.bfloat16.
+  144:         multi_sender (bool): Whether to also admit the source's NVLink-local actor workers into the
+  145:             broadcast group as relays, widening the fan-out at the root. Defaults to False, which
+  146:             keeps the group at one sender (actor rank 0) plus the rollout workers.
+  147:     """
+  148: 
+  149:     def __init__(
+  150:         self,
+  151:         bucket_size: int,
+  152:         group_name: str = "default",
+  153:         rebuild_group: bool = False,
+  154:         is_master: bool = False,
+  155:         rollout_dtype: torch.dtype = torch.bfloat16,
+  156:         multi_sender: bool = True,
+  157:     ) -> None:
+  158:         self.bucket_size = bucket_size
+  159:         self.group_name = group_name
+  160:         self.rebuild_group = rebuild_group
+  161:         self.rollout_dtype = rollout_dtype
+  162:         self.multi_sender = multi_sender
+  163: 
+  164:         # start zeromq server for broadcasting bucket tensor metadata
+  165:         self.is_master = is_master
+  166:         self.topic = "bucket_metadata"
+  167:         if self.is_master:
+  168:             self._start_zmq_server()
+  169: 
+  170:     @staticmethod
+  171:     def get_node_id() -> str:
+  172:         """Identity of the node this GPU belongs to, used as a proxy for NVLink reachability.
+  173: 
+  174:         GPUs on the same node are NVLink-reachable, and a node never spans more than one NVLink
+  175:         domain, so matching on node id can only ever under-select peers, never over-select them.
+  176:         """
+  177:         return ray.get_runtime_context().get_node_id()
+  178: 
+  179:     def prepare(self) -> WorkerMetadata:
+  180:         # For master process, use cupy instead of torch to avoid memory register error
+  181:         # when `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+  182:         if self.is_master:
+  183:             self.send_buf = cp.zeros(self.bucket_size, dtype=cp.uint8)
+  184:             self.recv_buf = cp.zeros(self.bucket_size, dtype=cp.uint8)
+  185:         else:
+  186:             self.send_buf = torch.zeros(self.bucket_size, dtype=torch.uint8, device="cuda")
+  187:             self.recv_buf = torch.zeros(self.bucket_size, dtype=torch.uint8, device="cuda")
+  188: 
+  189:         master = (
+  190:             MasterMetadata(zmq_ip=self.ip, zmq_port=self.listen_port, multi_sender=self.multi_sender)
+  191:             if self.is_master
+  192:             else None
+  193:         )
+  194:         return WorkerMetadata(node_id=self.get_node_id(), master=master)
+  195: 
+  196:     def finalize(self):
+  197:         """Destroy the NCCL process group if rebuild_group is True."""
+  198:         if self.rebuild_group:
+  199:             if self.rank >= 0:
+  200:                 collective.destroy_collective_group(self.group_name)
+  201:             self.rank = None
+  202:             self.world_size = None
+  203: 
+  204:         self.send_buf = None
+  205:         self.recv_buf = None
+  206: 
+  207:         torch.cuda.empty_cache()
+  208: 
+  209:     @staticmethod
+  210:     def _single_sender_ranks(actor_wg_world_size: int) -> list[int]:
+  211:         """Only actor rank 0 joins the group; every other actor worker sits the broadcast out."""
+  212:         return [0] + [-1] * (actor_wg_world_size - 1)
+  213: 
+  214:     @staticmethod
+  215:     def _multi_sender_ranks(actor_wg_world_size: int, metadata: list[WorkerMetadata]) -> list[int]:
+  216:         """Actor rank 0 joins, plus every actor worker on its node, which are its NVLink peers.
+  217: 
+  218:         Those peers carry no data the rollout needs. They join so NCCL has somewhere to fan a
+  219:         bucket out to over NVLink, from which it can push on over each peer's own NIC. A peer on
+  220:         any other node would have to pull a full copy over the fabric to contribute nothing, so it
+  221:         gets rank -1 instead.
+  222:         """
+  223:         source_node = metadata[0].node_id
+  224: 
+  225:         # Ranks must stay contiguous, so number the survivors as we walk the actor workers.
+  226:         ranks, next_rank = [], 0
+  227:         for i in range(actor_wg_world_size):
+  228:             if i == 0 or metadata[i].node_id == source_node:
+  229:                 ranks.append(next_rank)
+  230:                 next_rank += 1
+  231:             else:
+  232:                 ranks.append(-1)
+  233:         return ranks
+  234: 
+  235:     @classmethod
+  236:     def build_topology(cls, actor_wg_world_size: int, rollout_world_size: int, metadata: list[WorkerMetadata]):
+  237:         master = metadata[0].master
+  238:         assert master is not None, "actor rank 0 must be the checkpoint engine master"
+  239: 
+  240:         if master.multi_sender:
+  241:             actor_ranks = cls._multi_sender_ranks(actor_wg_world_size, metadata)
+  242:         else:
+  243:             actor_ranks = cls._single_sender_ranks(actor_wg_world_size)
+  244: 
+  245:         # Multi-sender degrades to a single sender when rank 0 has no actor peers on its node.
+  246:         num_senders = sum(rank >= 0 for rank in actor_ranks)
+  247:         world_size = num_senders + rollout_world_size
+  248:         logger.info(
+  249:             f"build_topology: {num_senders} of {actor_wg_world_size} actor workers send, world_size {world_size}"
+  250:         )
+  251: 
+  252:         actor_wg_kwargs = {
+  253:             "rank": actor_ranks,
+  254:             "world_size": [world_size] * actor_wg_world_size,
+  255:             "master_metadata": [master] * actor_wg_world_size,
+  256:             "num_senders": [num_senders] * actor_wg_world_size,
+  257:         }
+  258:         rollout_kwargs = {
+  259:             "rank": list(range(num_senders, world_size)),
+  260:             "world_size": [world_size] * rollout_world_size,
+  261:             "master_metadata": [master] * rollout_world_size,
+  262:             "num_senders": [num_senders] * rollout_world_size,
+  263:         }
+  264:         return actor_wg_kwargs, rollout_kwargs
+  265: 
+  266:     def _start_zmq_server(self):
+  267:         self.ip = ray.util.get_node_ip_address().strip("[]")
+  268:         self.listen_port, _ = get_free_port(self.ip)
+  269: 
+  270:         context = zmq.Context()
+  271:         self.socket = context.socket(zmq.PUB)
+  272:         if is_valid_ipv6_address(self.ip):
+  273:             address = f"tcp://[{self.ip}]:{self.listen_port}"
+  274:             self.socket.setsockopt(zmq.IPV6, 1)
+  275:         else:
+  276:             address = f"tcp://{self.ip}:{self.listen_port}"
+  277: 
+  278:         self.socket.bind(address)
+  279: 
+  280:     def _connect_zmq_client(self, metadata: MasterMetadata):
+  281:         assert not self.is_master, "Master process should not connect to other processes."
+  282:         context = zmq.Context()
+  283:         self.socket = context.socket(zmq.SUB)
+  284:         if is_valid_ipv6_address(metadata.zmq_ip):
+  285:             address = f"tcp://[{metadata.zmq_ip}]:{metadata.zmq_port}"
+  286:             self.socket.setsockopt(zmq.IPV6, 1)
+  287:         else:
+  288:             address = f"tcp://{metadata.zmq_ip}:{metadata.zmq_port}"
+  289: 
+  290:         self.socket.connect(address)
+  291:         self.socket.setsockopt_string(zmq.SUBSCRIBE, self.topic)
+  292: 
+  293:     def init_process_group(self, rank: int, world_size: int, master_metadata: MasterMetadata, num_senders: int):
+  294:         """Initialize the NCCL process group.
+  295: 
+  296:         Args:
+  297:             rank (int): The rank of the current process.
+  298:             world_size (int): The total number of processes.
+  299:             master_metadata (MasterMetadata): The endpoint of the broadcast source.
+  300:             num_senders (int): How many actor-side ranks the group starts with. Ranks below this
+  301:                 send or relay weights; ranks at or above it consume them.
+  302:         """
+  303:         self.num_senders = num_senders
+  304: 
+  305:         # Actor workers left out of the group are given rank -1.
+  306:         if rank < 0:
+  307:             self.rank = rank
+  308:             self.world_size = world_size
+  309:             return
+  310: 
+  311:         if self.rebuild_group or not collective.is_group_initialized(self.group_name):
+  312:             collective.init_collective_group(world_size, rank, "nccl", self.group_name)
+  313:             self.rank = rank
+  314:             self.world_size = world_size
+  315:         else:
+  316:             assert self.rank == rank, f"rank {rank} is not equal to self.rank {self.rank}"
+  317:             assert self.world_size == world_size, (
+  318:                 f"world_size {world_size} is not equal to self.world_size {self.world_size}"
+  319:             )
+  320: 
+  321:         # Only consumers read the bucket metadata stream; relays never touch the payload.
+  322:         if self.rank >= num_senders:
+  323:             self._connect_zmq_client(master_metadata)
+  324:         collective.barrier(self.group_name)
+  325: 
+  326:         logger.info(f"init_process_group rank: {self.rank}, world_size: {self.world_size}")
+  327: 
+  328:     @torch.no_grad()
+  329:     async def send_weights(
+  330:         self,
+  331:         weights: Generator[tuple[str, torch.Tensor], None, None],
+  332:         global_steps: int | None = None,
+  333:     ):
+  334:         """Send the weights of the model.
+  335: 
+  336:         Args:
+  337:             weights: A generator that yields the name of the weight tensor and the tensor itself.
+  338:         """
+  339:         assert self.rank < self.num_senders, "Rollout workers should not send weights."
+  340: 
+  341:         # Actor workers left out of the group still have to walk the generator: producing each
+  342:         # weight is itself collective over the actor group.
+  343:         if self.rank < 0:
+  344:             for _name, _weight in weights:
+  345:                 pass
+  346:             return
+  347: 
+  348:         if self.rank > 0:
+  349:             await self._relay_weights(weights)
+  350:             return
+  351: 
+  352:         send_buf, recv_buf = self.send_buf, self.recv_buf
+  353:         broadcast_op = None
+  354: 
+  355:         # In the case of multi senders, the broadcast and all-gather kernels must
+  356:         # be queued in a deterministic order, otherwise the NCCL kernel may deadlock.
+  357:         # Moreover the wait_for_complete() function only waits for the NCCL kernel to be enqueued,
+  358:         # not for the kernel to finish.
+  359:         pipelined = self.num_senders == 1
+  360: 
+  361:         start_time = time.time()
+  362:         bucket_meta: dict[str, TensorMeta] = {}
+  363:         offset = 0
+  364:         async for tensor_meta, chunk in split_weight_chunks(weights, self.bucket_size):
+  365:             # fill the tensor bucket
+  366:             if offset + tensor_meta.chunk_size > self.bucket_size:
+  367:                 torch.cuda.synchronize()
+  368: 
+  369:                 # wait previous broadcast op finish
+  370:                 if pipelined and broadcast_op is not None:
+  371:                     await broadcast_op.wait_for_complete()
+  372: 
+  373:                 broadcast_op = BroadcastOperation(
+  374:                     rank=self.rank,
+  375:                     group_name=self.group_name,
+  376:                     bucket=send_buf[:offset],
+  377:                     metadata={"bucket_meta": bucket_meta, "is_last": False, "length": offset},
+  378:                     socket=self.socket,
+  379:                     topic=self.topic,
+  380:                 )
+  381: 
+  382:                 # swap send_buf and recv_buf
+  383:                 send_buf, recv_buf = recv_buf, send_buf
+  384:                 bucket_meta = {}
+  385:                 offset = 0
+  386: 
+  387:             assert offset + tensor_meta.chunk_size <= self.bucket_size
+  388:             assert tensor_meta.name not in bucket_meta
+  389: 
+  390:             tensor_meta.offset = offset
+  391:             bucket_meta[tensor_meta.name] = tensor_meta
+  392:             send_buf[offset : offset + tensor_meta.chunk_size] = cp.asarray(chunk)
+  393:             offset += tensor_meta.chunk_size
+  394: 
+  395:             # keep the relays in step: no-op once the bucket's broadcast has already been drained
+  396:             if not pipelined and broadcast_op is not None:
+  397:                 await broadcast_op.wait_for_complete()
+  398: 
+  399:         # broadcast last bucket
+  400:         torch.cuda.synchronize()
+  401:         if pipelined and broadcast_op is not None:
+  402:             await broadcast_op.wait_for_complete()
+  403: 
+  404:         broadcast_op = BroadcastOperation(
+  405:             rank=self.rank,
+  406:             group_name=self.group_name,
+  407:             bucket=send_buf[:offset],
+  408:             metadata={"bucket_meta": bucket_meta, "is_last": True, "length": offset},
+  409:             socket=self.socket,
+  410:             topic=self.topic,
+  411:         )
+  412:         await broadcast_op.wait_for_complete()
+  413: 
+  414:         # the wait_for_complete() function just waits for the NCCL kernel to be enqueued,
+  415:         # not for the kernel to finish, hence we need to synchronize to make sure the
+  416:         # buffer does not get freed before the kernel finishes.
+  417:         torch.cuda.synchronize()
+  418: 
+  419:         logger.info(f"Rank {self.rank} send weights done, time cost: {time.time() - start_time:.2f}s")
+  420: 
+  421:     async def _relay_weights(self, weights: Generator[tuple[str, torch.Tensor], None, None]):
+  422:         """Join every broadcast as an NVLink-local relay for rank 0, dropping the payload.
+  423: 
+  424:         A relay holds nothing the rollout needs, so it only has to match the root bucket for
+  425:         bucket. It recomputes the boundaries from its own copy of the weight stream under the same
+  426:         rule `send_weights` uses above, which keeps the two in step without a round trip -- and it
+  427:         has to be derived locally rather than read off the wire, because pulling a weight is itself
+  428:         collective over the actor group, so blocking on the wire would deadlock against rank 0's
+  429:         own gathers.
+  430:         """
+  431:         start_time = time.time()
+  432:         offset = 0
+  433: 
+  434:         # a single buffer suffices: nothing reads the bucket, so successive broadcasts can share it
+  435:         async for tensor_meta, _ in split_weight_chunks(weights, self.bucket_size, meta_only=True):
+  436:             if offset + tensor_meta.chunk_size > self.bucket_size:
+  437:                 collective.broadcast(self.recv_buf[:offset], src_rank=0, group_name=self.group_name)
+  438:                 offset = 0
+  439: 
+  440:             offset += tensor_meta.chunk_size
+  441: 
+  442:         # relay last bucket
+  443:         collective.broadcast(self.recv_buf[:offset], src_rank=0, group_name=self.group_name)
+  444: 
+  445:         # wait for the enqueued NCCL kernels, so finalize() cannot free the buffer under them
+  446:         torch.cuda.synchronize()
+  447: 
+  448:         logger.info(f"Rank {self.rank} relay weights done, time cost: {time.time() - start_time:.2f}s")
+  449: 
+  450:     @torch.no_grad()
+  451:     async def receive_weights(
+  452:         self,
+  453:         global_steps: int | None = None,
+  454:     ) -> AsyncGenerator[tuple[str, torch.Tensor], None]:
+  455:         """Receive the weights of the model.
+  456: 
+  457:         Yields:
+  458:             A tuple of the name of the weight tensor and the tensor itself.
+  459:         """
+  460:         async for name, weight in merge_weight_chunks(self._receive_weight_chunks(), self.bucket_size):
+  461:             yield name, weight
+  462: 
+  463:     async def _receive_weight_chunks(self) -> AsyncGenerator[tuple[str, torch.Tensor], None]:
+  464:         """Receive the weight chunks of the model.
+  465: 
+  466:         Yields:
+  467:             A tuple of the name of the weight tensor and the chunk itself.
+  468:         """
+  469:         assert self.rank > 0, "Rank 0 should not receive weights."
+  470:         send_buf, recv_buf = self.send_buf, self.recv_buf
+  471:         total_bytes, total_params = 0, 0
+  472: 
+  473:         # receive first bucket
+  474:         start_time = time.time()
+  475:         broadcast_op = BroadcastOperation(
+  476:             rank=self.rank,
+  477:             group_name=self.group_name,
+  478:             bucket=recv_buf,
+  479:             metadata=None,
+  480:             socket=self.socket,
+  481:             topic=self.topic,
+  482:         )
+  483:         metadata = await broadcast_op.wait_for_complete()
+  484:         total_bytes += metadata["length"]
+  485:         total_params += len(metadata["bucket_meta"])
+  486: 
+  487:         # wait for the NCCL broadcast kernel to finish before we yield the tensors
+  488:         # otherwise if the buffer is clone using a non-blocking copy, it may
+  489:         # lead to data corruption
+  490:         torch.cuda.synchronize()
+  491: 
+  492:         # swap send_buf and recv_buf
+  493:         send_buf, recv_buf = recv_buf, send_buf
+  494:         while not metadata["is_last"]:
+  495:             # 1. receive next bucket
+  496:             broadcast_op = BroadcastOperation(
+  497:                 rank=self.rank,
+  498:                 group_name=self.group_name,
+  499:                 bucket=recv_buf,
+  500:                 metadata=None,
+  501:                 socket=self.socket,
+  502:                 topic=self.topic,
+  503:             )
+  504: 
+  505:             # 2. yield tensor from send_buf
+  506:             for name, tensor_meta in metadata["bucket_meta"].items():
+  507:                 tensor = send_buf[tensor_meta.offset : tensor_meta.offset + tensor_meta.chunk_size]
+  508:                 yield tensor_meta, tensor
+  509: 
+  510:             # 3. wait for next bucket broadcast finish
+  511:             metadata = await broadcast_op.wait_for_complete()
+  512:             total_bytes += metadata["length"]
+  513:             total_params += len(metadata["bucket_meta"])
+  514: 
+  515:             # 4. swap send_buf and recv_buf
+  516:             torch.cuda.synchronize()  # sync non-blocking copy
+  517:             send_buf, recv_buf = recv_buf, send_buf
+  518: 
+  519:         # yield tensor from send_buf
+  520:         for name, tensor_meta in metadata["bucket_meta"].items():
+  521:             tensor = send_buf[tensor_meta.offset : tensor_meta.offset + tensor_meta.chunk_size]
+  522:             yield tensor_meta, tensor
+  523: 
+  524:         time_cost = time.time() - start_time
+  525:         bandwidth = total_bytes / time_cost / (1024 * 1024 * 1024)
+  526:         logger.info(
+  527:             f"Rank {self.rank} receive weights done, total_params: {total_params}, "
+  528:             f"time cost: {time_cost:.2f}s, bandwidth: {bandwidth:.2f} GB/s"
+  529:         )

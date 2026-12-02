@@ -1,0 +1,58 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_async_server.py#L1069-L1125
+ 1069:     async def _engine_sleep(self, level: int):
+ 1070:         # Sleep discards the KV cache and, by default, resets the KV connector, which for a shared store
+ 1071:         # (e.g. MooncakeStoreConnector) deletes entries other replicas still use. Under "salt" that is never
+ 1072:         # needed: unchanged weights keep the current salt, and new weights get a new one.
+ 1073:         if self.config.external_kv_cache_invalidation == "salt":
+ 1074:             if "reset_connector" in inspect.signature(self.engine.sleep).parameters:
+ 1075:                 await self.engine.sleep(level=level, reset_connector=False)
+ 1076:                 return
+ 1077:             logger.warning(
+ 1078:                 "external_kv_cache_invalidation='salt': this vLLM's sleep() cannot keep the KV connector's cache "
+ 1079:                 "(needs vllm-project/vllm#57810), so the external KV store is reset on sleep."
+ 1080:             )
+ 1081:         await self.engine.sleep(level=level)
+ 1082: 
+ 1083:     async def _reset_prefix_cache(self):
+ 1084:         # Under "reset", reset_connector=True also drops any attached external KV store
+ 1085:         # (e.g. MooncakeStoreConnector) whose entries were computed against the previous
+ 1086:         # weights; with no connector it is a no-op success. Under "salt" those entries
+ 1087:         # are unreachable through their old salt, so the store, which other replicas may
+ 1088:         # still be reading and writing, is left intact.
+ 1089:         await self.engine.reset_prefix_cache(reset_connector=self.config.external_kv_cache_invalidation == "reset")
+ 1090: 
+ 1091:     @RLInsightLogger.trace_state_decorator(
+ 1092:         "clear_kv_cache", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1093:     )
+ 1094:     async def clear_kv_cache(self):
+ 1095:         if self.node_rank == 0:
+ 1096:             await self._reset_prefix_cache()
+ 1097: 
+ 1098:             await self.engine.reset_mm_cache()
+ 1099:             await self.engine.reset_encoder_cache()
+ 1100: 
+ 1101:     @RLInsightLogger.trace_state_decorator(
+ 1102:         "release_kv_cache", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1103:     )
+ 1104:     async def release_kv_cache(self):
+ 1105:         """Free the kv_cache pool for the duration of a weight sync."""
+ 1106:         # TODO: use the real release_kv_cache() method after vllm supports it (vllm#44890/46438)
+ 1107:         if self.node_rank != 0 or not self.config.free_cache_engine:
+ 1108:             return
+ 1109:         if self.rollout_mode == RolloutMode.COLOCATED:
+ 1110:             return
+ 1111:         # This sync path never re-sends LoRA adapters, so keep adapter-mode weights even with lora.resync_base.
+ 1112:         await self._engine_sleep(level=1 if self.lora_as_adapter else self._resolve_sleep_level())
+ 1113:         await self.engine.wake_up(tags=["weights"])
+ 1114: 
+ 1115:     @RLInsightLogger.trace_state_decorator(
+ 1116:         "resume_kv_cache", state_lane_id=lambda self: ray.get_runtime_context().get_actor_name()
+ 1117:     )
+ 1118:     async def resume_kv_cache(self):
+ 1119:         """Restore kv_cache GPU memory after a weight sync. Counterpart to release_kv_cache()."""
+ 1120:         if self.node_rank != 0 or not self.config.free_cache_engine:
+ 1121:             return
+ 1122:         if self.rollout_mode == RolloutMode.COLOCATED:
+ 1123:             return
+ 1124:         await self.engine.wake_up(tags=["kv_cache"])
+ 1125:         await self._reset_prefix_cache()

@@ -1,0 +1,67 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_rollout.py#L210-L275
+  210:         results, which are ordered by rank within the replica.
+  211:         """
+  212:         from verl.workers.rollout.base import RolloutLayout
+  213: 
+  214:         if self._pd_role is not None:
+  215:             return None
+  216:         if self.server_handle is None:
+  217:             # node 0's server: the other nodes of a multi-node replica run vLLM headless, without an engine
+  218:             actor_name = f"{self._get_server_name_prefix()}server_{self.replica_rank}_0"
+  219:             try:
+  220:                 handle = ray.get_actor(actor_name)
+  221:             except ValueError:
+  222:                 logger.warning(f"get_weight_ownership: server actor {actor_name} not found; assuming full ownership")
+  223:                 return None
+  224:         else:
+  225:             handle = self.server_handle
+  226:         results = await handle.collective_rpc.remote("get_weight_ownership")
+  227:         if not results or self.rollout_rank >= len(results):
+  228:             logger.warning(
+  229:                 f"get_weight_ownership: {len(results or [])} vLLM workers for rollout rank {self.rollout_rank}; "
+  230:                 "assuming full ownership"
+  231:             )
+  232:             return None
+  233:         return RolloutLayout.from_dict(results[self.rollout_rank])
+  234: 
+  235:     @torch.no_grad()
+  236:     async def update_weights(
+  237:         self,
+  238:         weights: Generator[tuple[str, torch.Tensor], None, None],
+  239:         global_steps: int = None,
+  240:         wire_format: str = "named_tensors",
+  241:         **kwargs,
+  242:     ):
+  243:         """Update rollout weights via colocated CUDA IPC or shared memory."""
+  244:         assert wire_format == "named_tensors", (
+  245:             f"vLLM ServerAdapter supports wire_format='named_tensors'; got {wire_format!r}"
+  246:         )
+  247:         start_time = time.time()
+  248: 
+  249:         future = await self._execute_method(
+  250:             "update_weights_from_ipc",
+  251:             non_block=True,
+  252:             kwargs={**kwargs, "use_shm": self.use_shm},
+  253:         )
+  254: 
+  255:         bucket_size_mb = self.config.checkpoint_engine.update_weights_bucket_megabytes
+  256:         sender = BucketedWeightSender(
+  257:             zmq_handle=self.zmq_handle,
+  258:             bucket_size_mb=bucket_size_mb,
+  259:             use_shm=self.use_shm,
+  260:         )
+  261:         await sender.async_send_weights(weights)
+  262: 
+  263:         if future is not None:
+  264:             await future
+  265: 
+  266:         # reset caches after updating weights
+  267:         if self._has_server:
+  268:             await self.server_handle.clear_kv_cache.remote()
+  269:             if global_steps is not None:
+  270:                 await self.server_handle.set_global_steps.remote(global_steps)
+  271: 
+  272:         if self.replica_rank == 0 and self.rollout_rank == 0:
+  273:             logger.info(f"update_weights done, time cost: {time.time() - start_time:.2f}s")
+  274: 
+  275:     def _get_server_name_prefix(self) -> str:

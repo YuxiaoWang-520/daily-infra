@@ -1,0 +1,129 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/rank_local_bake.py#L1-L128
+    1: # Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+    2: #
+    3: # Licensed under the Apache License, Version 2.0 (the "License");
+    4: # you may not use this file except in compliance with the License.
+    5: # You may obtain a copy of the License at
+    6: #
+    7: #     http://www.apache.org/licenses/LICENSE-2.0
+    8: #
+    9: # Unless required by applicable law or agreed to in writing, software
+   10: # distributed under the License is distributed on an "AS IS" BASIS,
+   11: # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   12: # See the License for the specific language governing permissions and
+   13: # limitations under the License.
+   14: """Which part of each HF tensor this vLLM TP rank keeps, for ``rank_local_named_tensors``.
+   15: 
+   16: With it the ``sharded_nixl`` trainer sends a TP rank only its own box of a tensor. Instead of
+   17: per-model rules, a dry run of ``model.load_weights`` feeds each checkpoint name as a storage-less
+   18: fake tensor that only records ``narrow`` calls, and catches the loader's final ``copy_``. A name
+   19: whose loader copied exactly one strict sub-box into exactly one parameter view gets a ``slices``
+   20: entry (advertised in ``RolloutLayout.slices``) and a :class:`Scatter` (where a received box lands).
+   21: Every other name (copied whole, several copies, more than 2 dims, any other op on the weight,
+   22: loader error) is sent full and goes through ``load_weights``.
+   23: """
+   24: 
+   25: from __future__ import annotations
+   26: 
+   27: import glob
+   28: import logging
+   29: import os
+   30: from dataclasses import dataclass, field
+   31: 
+   32: import torch
+   33: 
+   34: logger = logging.getLogger(__name__)
+   35: logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
+   36: 
+   37: 
+   38: @dataclass(frozen=True)
+   39: class Scatter:
+   40:     """Where a received box goes: ``param.data.as_strided(shape, stride, param.storage_offset() + offset)``."""
+   41: 
+   42:     param: str
+   43:     offset: int
+   44:     shape: tuple[int, ...]
+   45:     stride: tuple[int, ...]
+   46: 
+   47: 
+   48: @dataclass
+   49: class RankLocalPlan:
+   50:     slices: dict[str, dict] = field(default_factory=dict)
+   51:     scatters: dict[str, Scatter] = field(default_factory=dict)
+   52: 
+   53: 
+   54: class _Unsupported(RuntimeError):
+   55:     pass
+   56: 
+   57: 
+   58: class _BoxFake(torch.Tensor):
+   59:     """No storage; carries the box ``[(start, length), ...]`` of the full HF tensor it stands for."""
+   60: 
+   61:     @staticmethod
+   62:     def __new__(cls, box, device, sink):
+   63:         t = torch.Tensor._make_wrapper_subclass(cls, [n for _, n in box], dtype=torch.bfloat16, device=device)
+   64:         t._box, t._sink = list(box), sink
+   65:         return t
+   66: 
+   67:     def _narrow(self, dim, start, length):
+   68:         dim %= self.dim()
+   69:         s, n = self._box[dim]
+   70:         if start < 0 or start + length > n:
+   71:             raise _Unsupported(f"narrow({dim}, {start}, {length}) out of {n}")
+   72:         box = list(self._box)
+   73:         box[dim] = (s + start, length)
+   74:         return _BoxFake(box, self.device, self._sink)
+   75: 
+   76:     @classmethod
+   77:     def __torch_function__(cls, func, types, args=(), kwargs=None):
+   78:         kwargs = kwargs or {}
+   79:         if func is torch.Tensor.copy_:
+   80:             src = args[1] if len(args) > 1 else kwargs["src"]
+   81:             if isinstance(args[0], cls) or not isinstance(src, cls):
+   82:                 raise _Unsupported("copy_ into a fake")
+   83:             src._sink((src._box, args[0]))
+   84:             return args[0]
+   85:         if func in (torch.Tensor.narrow, torch.narrow) and isinstance(args[0], cls):
+   86:             return args[0]._narrow(*args[1:], **kwargs)
+   87:         # metadata (shape, dim, numel, ...) works on the wrapper; any op that needs data reaches dispatch
+   88:         with torch._C.DisableTorchFunctionSubclass():
+   89:             return func(*args, **kwargs)
+   90: 
+   91:     @classmethod
+   92:     def __torch_dispatch__(cls, func, types, args=(), kwargs=None):
+   93:         raise _Unsupported(f"{func} on the weight")
+   94: 
+   95: 
+   96: def read_manifest(model_path: str) -> dict[str, list[int]]:
+   97:     """HF name -> full shape, from the safetensors headers only (no tensor data is read)."""
+   98:     from safetensors import safe_open
+   99: 
+  100:     files = sorted(glob.glob(os.path.join(model_path, "*.safetensors")))
+  101:     if not files:
+  102:         logger.warning("rank-local bake: no *.safetensors in %r, every tensor is sent full", model_path)
+  103:     manifest = {}
+  104:     for f in files:
+  105:         with safe_open(f, framework="pt") as st:
+  106:             for k in st.keys():
+  107:                 manifest[k] = list(st.get_slice(k).get_shape())
+  108:     return manifest
+  109: 
+  110: 
+  111: def bake(model: torch.nn.Module, model_path: str) -> RankLocalPlan:
+  112:     """Dry-run ``model.load_weights`` once per checkpoint name; see the module docstring.
+  113: 
+  114:     Runs on the real parameters: a loader may still write before it reaches the weight (e.g. zeroing
+  115:     the vocab padding rows), which is harmless because the trainer sends every weight right after.
+  116:     """
+  117:     device = next(model.parameters()).device
+  118:     owners = {p.untyped_storage().data_ptr(): (n, p) for n, p in model.named_parameters()}
+  119:     plan, errors = RankLocalPlan(), {}
+  120:     for name, shape in read_manifest(model_path).items():
+  121:         copies = []
+  122:         try:
+  123:             with torch.no_grad():
+  124:                 model.load_weights([(name, _BoxFake([(0, n) for n in shape], device, copies.append))])
+  125:         except Exception as e:  # any loader we cannot follow keeps the full tensor
+  126:             errors[name] = f"{type(e).__name__}: {e}"
+  127:             continue
+  128:         if len(copies) != 1:  # 0: skipped by the model (e.g. tied lm_head); >1: several destinations

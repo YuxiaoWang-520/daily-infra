@@ -1,0 +1,437 @@
+{
+  "at": "2026-12-02T17:28:55.191612+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "torch": "2.15.0",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "device": "cpu"
+  },
+  "exercise1": {
+    "spec": {
+      "num_layers": 4,
+      "hidden_size": 64,
+      "num_q_heads": 8,
+      "num_kv_heads": 4,
+      "head_dim": 8,
+      "intermediate_size": 128
+    },
+    "megatron_qkv_roundtrip_bit_exact": true,
+    "naive_contiguous_split_corrupts_gqa": true,
+    "cases": [
+      {
+        "config": {
+          "tp_train": 4,
+          "pp_train": 2,
+          "fsdp_train": 1,
+          "tp_rollout": 2,
+          "pp_rollout": 1
+        },
+        "num_rollout_replicas": 4,
+        "all_replicas_bit_exact_bf16": true,
+        "traffic": {
+          "world_size": 8,
+          "total_model_bf16_bytes": 294912,
+          "per_rollout_gpu_required_bytes": 147456,
+          "avg_local_hit_bytes": 18432.0,
+          "naive_gather_broadcast_bytes": 2322432,
+          "subgroup_allgather_bytes": 1032192,
+          "direct_min_overlap_bytes": 1032192,
+          "subgroup_size": 4,
+          "savings_vs_naive_ratio": 2.25
+        }
+      },
+      {
+        "config": {
+          "tp_train": 4,
+          "pp_train": 2,
+          "fsdp_train": 2,
+          "tp_rollout": 2,
+          "pp_rollout": 1
+        },
+        "num_rollout_replicas": 8,
+        "all_replicas_bit_exact_bf16": true,
+        "traffic": {
+          "world_size": 16,
+          "total_model_bf16_bytes": 294912,
+          "per_rollout_gpu_required_bytes": 147456,
+          "avg_local_hit_bytes": 9216.0,
+          "naive_gather_broadcast_bytes": 4700160,
+          "subgroup_allgather_bytes": 2211840,
+          "direct_min_overlap_bytes": 2211840,
+          "subgroup_size": 8,
+          "savings_vs_naive_ratio": 2.125
+        }
+      },
+      {
+        "config": {
+          "tp_train": 4,
+          "pp_train": 2,
+          "fsdp_train": 2,
+          "tp_rollout": 4,
+          "pp_rollout": 1
+        },
+        "num_rollout_replicas": 4,
+        "all_replicas_bit_exact_bf16": true,
+        "traffic": {
+          "world_size": 16,
+          "total_model_bf16_bytes": 294912,
+          "per_rollout_gpu_required_bytes": 73728,
+          "avg_local_hit_bytes": 18432.0,
+          "naive_gather_broadcast_bytes": 4700160,
+          "subgroup_allgather_bytes": 884736,
+          "direct_min_overlap_bytes": 884736,
+          "subgroup_size": 4,
+          "savings_vs_naive_ratio": 5.3125
+        }
+      },
+      {
+        "config": {
+          "tp_train": 2,
+          "pp_train": 2,
+          "fsdp_train": 2,
+          "tp_rollout": 4,
+          "pp_rollout": 1
+        },
+        "num_rollout_replicas": 2,
+        "all_replicas_bit_exact_bf16": true,
+        "traffic": {
+          "world_size": 8,
+          "total_model_bf16_bytes": 294912,
+          "per_rollout_gpu_required_bytes": 73728,
+          "avg_local_hit_bytes": 9216.0,
+          "naive_gather_broadcast_bytes": 2322432,
+          "subgroup_allgather_bytes": 1032192,
+          "direct_min_overlap_bytes": 516096,
+          "subgroup_size": 4,
+          "savings_vs_naive_ratio": 4.5
+        }
+      },
+      {
+        "config": {
+          "tp_train": 1,
+          "pp_train": 1,
+          "fsdp_train": 4,
+          "tp_rollout": 2,
+          "pp_rollout": 1
+        },
+        "num_rollout_replicas": 2,
+        "all_replicas_bit_exact_bf16": true,
+        "traffic": {
+          "world_size": 4,
+          "total_model_bf16_bytes": 294912,
+          "per_rollout_gpu_required_bytes": 147456,
+          "avg_local_hit_bytes": 36864.0,
+          "naive_gather_broadcast_bytes": 1105920,
+          "subgroup_allgather_bytes": 884736,
+          "direct_min_overlap_bytes": 442368,
+          "subgroup_size": 4,
+          "savings_vs_naive_ratio": 2.5
+        }
+      }
+    ]
+  },
+  "exercise2": {
+    "profiles": [
+      {
+        "profile": {
+          "name": "70B_colocated_8xH100_nvlink",
+          "topology": "colocated_nvlink",
+          "total_params": 70000000000,
+          "dtype_bytes": 2,
+          "num_rollout_ranks": 8,
+          "gather_bw_gb_s": 250.0,
+          "transfer_bw_gb_s": 300.0,
+          "bucket_ctrl_overhead_ms": 1.0,
+          "tree_hop_latency_ms": 0.2,
+          "available_hbm_gib": 20.0,
+          "disk_write_bw_gb_s": 4.0,
+          "disk_read_bw_gb_s": 4.0,
+          "disk_fsync_overhead_s": 2.0,
+          "num_layers": 80
+        },
+        "results": [
+          {
+            "mode": "disk_checkpoint",
+            "bucket_label": "disk",
+            "bucket_size_bytes": 1750000000,
+            "num_buckets": 80,
+            "peak_transient_hbm_gib": 1.6298145055770874,
+            "fits_hbm": true,
+            "fixed_overhead_s": 2.0,
+            "data_transfer_s": 70.0,
+            "pipeline_bubble_s": 0.0,
+            "total_sync_s": 72.0,
+            "effective_bw_gb_s": 1.9444444444444444
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "64MiB",
+            "bucket_size_bytes": 67108864,
+            "num_buckets": 2087,
+            "peak_transient_hbm_gib": 0.125,
+            "fits_hbm": true,
+            "fixed_overhead_s": 2.4111186790399115,
+            "data_transfer_s": 0.56,
+            "pipeline_bubble_s": 0.00021642308268432497,
+            "total_sync_s": 2.971335102122596,
+            "effective_bw_gb_s": 47.11686672431862
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "256MiB",
+            "bucket_size_bytes": 268435456,
+            "num_buckets": 522,
+            "peak_transient_hbm_gib": 0.5,
+            "fits_hbm": true,
+            "fixed_overhead_s": 0.5333423752533363,
+            "data_transfer_s": 0.56,
+            "pipeline_bubble_s": 0.0007980332373317411,
+            "total_sync_s": 1.094140408490668,
+            "effective_bw_gb_s": 127.95432735468161
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "512MiB",
+            "bucket_size_bytes": 536870912,
+            "num_buckets": 261,
+            "peak_transient_hbm_gib": 1.0,
+            "fits_hbm": true,
+            "fixed_overhead_s": 0.22050028919466325,
+            "data_transfer_s": 0.56,
+            "pipeline_bubble_s": 0.0015138611199986274,
+            "total_sync_s": 0.7820141503146619,
+            "effective_bw_gb_s": 179.024893531233
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "2048MiB",
+            "bucket_size_bytes": 2147483648,
+            "num_buckets": 66,
+            "peak_transient_hbm_gib": 4.0,
+            "fits_hbm": true,
+            "fixed_overhead_s": 0.0024000000000000687,
+            "data_transfer_s": 0.56,
+            "pipeline_bubble_s": 0.006882570240000385,
+            "total_sync_s": 0.5692825702400005,
+            "effective_bw_gb_s": 245.92356646538153
+          },
+          {
+            "mode": "unbucketed_full",
+            "bucket_label": "full",
+            "bucket_size_bytes": 140000000000,
+            "num_buckets": 1,
+            "peak_transient_hbm_gib": 130.385160446167,
+            "fits_hbm": false,
+            "fixed_overhead_s": 0.0012,
+            "data_transfer_s": 0.56,
+            "pipeline_bubble_s": 0.4666666666666667,
+            "total_sync_s": 1.0278666666666667,
+            "effective_bw_gb_s": 136.20443637307042
+          }
+        ],
+        "best_feasible_bucket": "2048MiB",
+        "best_feasible_sync_s": 0.5692825702400005
+      },
+      {
+        "profile": {
+          "name": "70B_disaggregated_rdma_multi_sender_R32",
+          "topology": "disaggregated_rdma",
+          "total_params": 70000000000,
+          "dtype_bytes": 2,
+          "num_rollout_ranks": 32,
+          "gather_bw_gb_s": 250.0,
+          "transfer_bw_gb_s": 100.0,
+          "bucket_ctrl_overhead_ms": 1.5,
+          "tree_hop_latency_ms": 0.25,
+          "available_hbm_gib": 16.0,
+          "disk_write_bw_gb_s": 4.0,
+          "disk_read_bw_gb_s": 4.0,
+          "disk_fsync_overhead_s": 2.0,
+          "num_layers": 80
+        },
+        "results": [
+          {
+            "mode": "disk_checkpoint",
+            "bucket_label": "disk",
+            "bucket_size_bytes": 1750000000,
+            "num_buckets": 80,
+            "peak_transient_hbm_gib": 1.6298145055770874,
+            "fits_hbm": true,
+            "fixed_overhead_s": 2.0,
+            "data_transfer_s": 70.0,
+            "pipeline_bubble_s": 0.0,
+            "total_sync_s": 72.0,
+            "effective_bw_gb_s": 1.9444444444444444
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "64MiB",
+            "bucket_size_bytes": 67108864,
+            "num_buckets": 2087,
+            "peak_transient_hbm_gib": 0.125,
+            "fits_hbm": true,
+            "fixed_overhead_s": 6.260999999999933,
+            "data_transfer_s": 1.4,
+            "pipeline_bubble_s": 0.00026843545604049446,
+            "total_sync_s": 7.661268435455973,
+            "effective_bw_gb_s": 18.273736415772472
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "256MiB",
+            "bucket_size_bytes": 268435456,
+            "num_buckets": 522,
+            "peak_transient_hbm_gib": 0.5,
+            "fits_hbm": true,
+            "fixed_overhead_s": 1.5660000000000227,
+            "data_transfer_s": 1.4,
+            "pipeline_bubble_s": 0.0010737418239978869,
+            "total_sync_s": 2.9670737418240205,
+            "effective_bw_gb_s": 47.184536746273935
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "512MiB",
+            "bucket_size_bytes": 536870912,
+            "num_buckets": 261,
+            "peak_transient_hbm_gib": 1.0,
+            "fits_hbm": true,
+            "fixed_overhead_s": 0.7829999999999919,
+            "data_transfer_s": 1.4,
+            "pipeline_bubble_s": 0.0021474836480046555,
+            "total_sync_s": 2.1851474836479965,
+            "effective_bw_gb_s": 64.068902006686
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "2048MiB",
+            "bucket_size_bytes": 2147483648,
+            "num_buckets": 66,
+            "peak_transient_hbm_gib": 4.0,
+            "fits_hbm": true,
+            "fixed_overhead_s": 0.19800000000000195,
+            "data_transfer_s": 1.4,
+            "pipeline_bubble_s": 0.008589934591999526,
+            "total_sync_s": 1.6065899345920014,
+            "effective_bw_gb_s": 87.14109119297666
+          },
+          {
+            "mode": "unbucketed_full",
+            "bucket_label": "full",
+            "bucket_size_bytes": 140000000000,
+            "num_buckets": 1,
+            "peak_transient_hbm_gib": 130.385160446167,
+            "fits_hbm": false,
+            "fixed_overhead_s": 0.003,
+            "data_transfer_s": 1.4,
+            "pipeline_bubble_s": 0.56,
+            "total_sync_s": 1.963,
+            "effective_bw_gb_s": 71.31940906775344
+          }
+        ],
+        "best_feasible_bucket": "2048MiB",
+        "best_feasible_sync_s": 1.6065899345920014
+      },
+      {
+        "profile": {
+          "name": "70B_disaggregated_rdma_single_nic_R32",
+          "topology": "disaggregated_rdma",
+          "total_params": 70000000000,
+          "dtype_bytes": 2,
+          "num_rollout_ranks": 32,
+          "gather_bw_gb_s": 250.0,
+          "transfer_bw_gb_s": 40.0,
+          "bucket_ctrl_overhead_ms": 1.5,
+          "tree_hop_latency_ms": 0.25,
+          "available_hbm_gib": 16.0,
+          "disk_write_bw_gb_s": 4.0,
+          "disk_read_bw_gb_s": 4.0,
+          "disk_fsync_overhead_s": 2.0,
+          "num_layers": 80
+        },
+        "results": [
+          {
+            "mode": "disk_checkpoint",
+            "bucket_label": "disk",
+            "bucket_size_bytes": 1750000000,
+            "num_buckets": 80,
+            "peak_transient_hbm_gib": 1.6298145055770874,
+            "fits_hbm": true,
+            "fixed_overhead_s": 2.0,
+            "data_transfer_s": 70.0,
+            "pipeline_bubble_s": 0.0,
+            "total_sync_s": 72.0,
+            "effective_bw_gb_s": 1.9444444444444444
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "64MiB",
+            "bucket_size_bytes": 67108864,
+            "num_buckets": 2087,
+            "peak_transient_hbm_gib": 0.125,
+            "fits_hbm": true,
+            "fixed_overhead_s": 6.261000000000152,
+            "data_transfer_s": 3.5,
+            "pipeline_bubble_s": 0.0002684354560611446,
+            "total_sync_s": 9.761268435456213,
+            "effective_bw_gb_s": 14.342398319000518
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "256MiB",
+            "bucket_size_bytes": 268435456,
+            "num_buckets": 522,
+            "peak_transient_hbm_gib": 0.5,
+            "fits_hbm": true,
+            "fixed_overhead_s": 1.5659999999999803,
+            "data_transfer_s": 3.5,
+            "pipeline_bubble_s": 0.001073741824018981,
+            "total_sync_s": 5.067073741823999,
+            "effective_bw_gb_s": 27.629359100190253
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "512MiB",
+            "bucket_size_bytes": 536870912,
+            "num_buckets": 261,
+            "peak_transient_hbm_gib": 1.0,
+            "fits_hbm": true,
+            "fixed_overhead_s": 0.7829999999999733,
+            "data_transfer_s": 3.5,
+            "pipeline_bubble_s": 0.002147483648006432,
+            "total_sync_s": 4.28514748364798,
+            "effective_bw_gb_s": 32.67098752942265
+          },
+          {
+            "mode": "bucketed_pipelined",
+            "bucket_label": "2048MiB",
+            "bucket_size_bytes": 2147483648,
+            "num_buckets": 66,
+            "peak_transient_hbm_gib": 4.0,
+            "fits_hbm": true,
+            "fixed_overhead_s": 0.19800000000000173,
+            "data_transfer_s": 3.5,
+            "pipeline_bubble_s": 0.008589934592001747,
+            "total_sync_s": 3.7065899345920035,
+            "effective_bw_gb_s": 37.770566064899825
+          },
+          {
+            "mode": "unbucketed_full",
+            "bucket_label": "full",
+            "bucket_size_bytes": 140000000000,
+            "num_buckets": 1,
+            "peak_transient_hbm_gib": 130.385160446167,
+            "fits_hbm": false,
+            "fixed_overhead_s": 0.003,
+            "data_transfer_s": 3.5,
+            "pipeline_bubble_s": 0.56,
+            "total_sync_s": 4.063,
+            "effective_bw_gb_s": 34.45729756337682
+          }
+        ],
+        "best_feasible_bucket": "2048MiB",
+        "best_feasible_sync_s": 3.7065899345920035
+      }
+    ]
+  }
+}

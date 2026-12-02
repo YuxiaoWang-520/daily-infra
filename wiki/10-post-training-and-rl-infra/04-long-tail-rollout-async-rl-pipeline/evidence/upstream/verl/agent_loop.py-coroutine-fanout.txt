@@ -1,0 +1,98 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/experimental/agent_loop/agent_loop.py (lines 687,781)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   687	    async def generate_sequences(self, batch: DataProto) -> DataProto:
+   688	        """Generate sequences from agent loop.
+   689	
+   690	        Args:
+   691	            batch (DataProto): Input batch.
+   692	
+   693	        Returns:
+   694	            DataProto: Output batch.
+   695	            - prompts: [bsz, prompt_length], prompt token ids from dataset.
+   696	            - responses: [bsz, response_length], output token ids include response tokens
+   697	              from LLM generation and observation tokens from tool_calls.
+   698	            - response_mask: [bsz, response_length], 1 for LLM generated tokens, 0 for observation/padding tokens.
+   699	            - input_ids: [bsz, prompt_length + response_length], whole sequence token ids, including prompt tokens
+   700	              and response tokens.
+   701	            - attention_mask: [bsz, prompt_length + response_length], 0 for padding tokens, 1 for other tokens.
+   702	            - position_ids: [bsz, prompt_length + response_length], incremental position ids.
+   703	
+   704	            For multi-turn conversations:
+   705	            responses:     |<- LLM generation ->|<- tool_calls ->|<- LLM generation ->|<- padding ->|
+   706	            response_mask: | 1, 1, 1, ..., 1, 1 | 0, 0, .., 0, 0 | 1, 1, 1, ..., 1, 1 | 0, 0, ..., 0|
+   707	        """
+   708	        config = self.rollout_config
+   709	        validate = batch.meta_info.get("validate", False)
+   710	        sampling_params = dict(
+   711	            temperature=config.temperature,
+   712	            top_p=config.top_p,
+   713	            top_k=config.top_k,
+   714	            repetition_penalty=1.0,
+   715	            logprobs=config.calculate_log_probs,
+   716	        )
+   717	
+   718	        def apply_greedy_sampling_params(params: dict[str, Any]) -> None:
+   719	            params.pop("topk_log_probs", None)
+   720	            params["top_p"] = 1.0
+   721	            params["top_k"] = -1
+   722	            params["temperature"] = 0
+   723	
+   724	        # override sampling params for validation
+   725	        if validate:
+   726	            sampling_params["top_p"] = config.val_kwargs.top_p
+   727	            sampling_params["top_k"] = config.val_kwargs.top_k
+   728	            sampling_params["temperature"] = config.val_kwargs.temperature
+   729	
+   730	        # by default, we assume it's a single turn agent
+   731	        if "agent_name" not in batch.non_tensor_batch:
+   732	            default_agent_loop = config.agent.default_agent_loop
+   733	            batch.non_tensor_batch["agent_name"] = np.array([default_agent_loop] * len(batch), dtype=object)
+   734	
+   735	        if "index" in batch.non_tensor_batch:
+   736	            index = batch.non_tensor_batch["index"]
+   737	        else:
+   738	            index = np.arange(len(batch))
+   739	
+   740	        max_samples_per_worker = RolloutTraceConfig.get_instance().max_samples_per_step_per_worker
+   741	
+   742	        # For n rollouts per sample, we trace all n rollouts for selected samples
+   743	        # Note: This sampling happens per-worker, so total traces = max_samples_per_worker * num_workers * n
+   744	        if max_samples_per_worker is not None:
+   745	            unique_sample_indices = np.unique(index)
+   746	            if max_samples_per_worker < len(unique_sample_indices):
+   747	                selected_samples = set(
+   748	                    np.random.choice(unique_sample_indices, max_samples_per_worker, replace=False).tolist()
+   749	                )
+   750	                traced_indices = set(i for i in range(len(batch)) if index[i] in selected_samples)
+   751	            else:
+   752	                traced_indices = set(range(len(batch)))
+   753	        else:
+   754	            traced_indices = set(range(len(batch)))
+   755	
+   756	        trajectory_info = await get_trajectory_info(
+   757	            batch.meta_info.get("global_steps", -1), index.tolist(), batch.meta_info.get("validate", False)
+   758	        )
+   759	
+   760	        # NOTE: __do_sample__ is an internal per-sample override used by REMAX combined rollout.
+   761	        # Do not forward it to concrete agent loops, which may reject unknown kwargs.
+   762	        per_sample_do_sample = batch.non_tensor_batch.get("__do_sample__")
+   763	        tasks = []
+   764	        for i in range(len(batch)):
+   765	            trace_this_sample = i in traced_indices
+   766	            kwargs = {k: v[i] for k, v in batch.non_tensor_batch.items() if k != "__do_sample__"}
+   767	            sample_sampling_params = dict(sampling_params)
+   768	            if not validate and per_sample_do_sample is not None and not bool(per_sample_do_sample[i]):
+   769	                apply_greedy_sampling_params(sample_sampling_params)
+   770	            tasks.append(
+   771	                asyncio.create_task(
+   772	                    self._run_agent_loop(sample_sampling_params, trajectory_info[i], trace=trace_this_sample, **kwargs)
+   773	                )
+   774	            )
+   775	        outputs = await asyncio.gather(*tasks)
+   776	
+   777	        output = self._postprocess(
+   778	            outputs, input_non_tensor_batch=batch.non_tensor_batch, validate=batch.meta_info.get("validate", False)
+   779	        )
+   780	        return output
+   781	

@@ -1,0 +1,6 @@
+$ ruff check --no-cache code
+All checks passed!
+EXIT_CODE=0
+$ ruff check --no-cache --select S,C901 code
+All checks passed!
+EXIT_CODE=0

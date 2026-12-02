@@ -1,0 +1,18 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_rollout.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L191-L204 (total 295 lines)
+
+  191:     async def resume(self, tags: list[str]):
+  192:         """Resume rollout weights or kv cache in GPU memory.
+  193: 
+  194:         Args:
+  195:             tags: weights or kv_cache.
+  196:         """
+  197:         if self.config.free_cache_engine and self._ensure_server_handle():
+  198:             await self.server_handle.wake_up.remote(tags=tags)
+  199: 
+  200:     async def release(self):
+  201:         """Release weights and kv cache in GPU memory."""
+  202:         if self.config.free_cache_engine and self._ensure_server_handle():
+  203:             await self.server_handle.sleep.remote()
+  204: 

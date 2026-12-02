@@ -1,0 +1,74 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/device_allocator/sleep_mode_backend.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L36-L105 (total 160 lines)
+
+   36: class SleepModeBackend(ABC):
+   37:     """Interface for a mechanism that frees and restores GPU state.
+   38: 
+   39:     A backend owns the *mechanism* of suspend/resume. The dispatch path
+   40:     (`/sleep` endpoint -> engine -> executor -> worker) is shared across all
+   41:     backends and lives outside this class.
+   42:     """
+   43: 
+   44:     @abstractmethod
+   45:     def suspend(self, discardable: Collection[int] = ()) -> None:
+   46:         """Free GPU state, so that `resume` restores it at the same addresses.
+   47: 
+   48:         `discardable` holds the storage addresses of the tensors the caller
+   49:         rewrites after `resume`, so they need no backup: the parameters not
+   50:         selected for preservation at level 2, nothing at level 1. A backend
+   51:         doesn't need to know the level. KV cache and workspace scratch are never
+   52:         restored.
+   53:         """
+   54:         raise NotImplementedError
+   55: 
+   56:     @abstractmethod
+   57:     def resume(self, tags: list[str] | None = None) -> None:
+   58:         """Restore previously-suspended GPU state.
+   59: 
+   60:         `tags` optionally limits which tagged allocations are restored
+   61:         (e.g. `["weights"]` or `["kv_cache"]`).
+   62:         """
+   63:         raise NotImplementedError
+   64: 
+   65:     def discard(self, tags: tuple[str, ...]) -> None:
+   66:         """Discard selected tagged allocations without preserving contents."""
+   67:         raise RuntimeError(
+   68:             f"Sleep-mode backend {type(self).__name__!r} does not support "
+   69:             "selective discard."
+   70:         )
+   71: 
+   72:     @classmethod
+   73:     def is_supported(cls) -> bool:
+   74:         """Whether this backend can run on the current platform/driver."""
+   75:         return True
+   76: 
+   77: 
+   78: class CuMemBackend(SleepModeBackend):
+   79:     """Default backend.
+   80: 
+   81:     Wraps the platform sleep-mode allocator, `CuMemAllocator` on CUDA and
+   82:     `XpuMemAllocator` on XPU. Suspend offloads per allocation between GPU and
+   83:     host, with NCCL buffers left untouched (they are outside the allocator pool).
+   84:     """
+   85: 
+   86:     def _get_allocator(self) -> MemAllocator:
+   87:         """Return the platform allocator used by this backend.
+   88: 
+   89:         Downstream subclasses may override this method to provide an allocator
+   90:         that implements the `MemAllocator` protocol.
+   91:         """
+   92:         from vllm.device_allocator import get_mem_allocator_instance
+   93: 
+   94:         return get_mem_allocator_instance()
+   95: 
+   96:     def suspend(self, discardable: Collection[int] = ()) -> None:
+   97:         self._get_allocator().sleep(("weights", "runtime", "cudagraph"), discardable)
+   98: 
+   99:     def resume(self, tags: list[str] | None = None) -> None:
+  100:         self._get_allocator().wake_up(tags)
+  101: 
+  102:     def discard(self, tags: tuple[str, ...]) -> None:
+  103:         self._get_allocator().discard(tags)
+  104: 
+  105: 

@@ -1,0 +1,123 @@
+{
+  "repository": "https://github.com/volcengine/verl.git",
+  "default_branch": "main",
+  "commit_sha": "60340a1e25d2069f6ab47cbc46ea1bce79cbee66",
+  "commit_date": "2026-12-02 13:18:39 +0800",
+  "version_file": "0.10.0.dev",
+  "fetched_at": "2026-12-02T15:27:22+08:00",
+  "license": "Apache-2.0 (archived as LICENSE.txt)",
+  "excerpts": [
+    {
+      "upstream_path": "verl/checkpoint_engine/README.md",
+      "local_file": "checkpoint_engine_README.md.txt",
+      "start_line": 1,
+      "end_line": 79,
+      "total_lines": 79,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/README.md#L1-L79"
+    },
+    {
+      "upstream_path": "verl/checkpoint_engine/base.py",
+      "local_file": "checkpoint_engine_base.py-L415-L870.txt",
+      "start_line": 415,
+      "end_line": 864,
+      "total_lines": 864,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/base.py#L415-L864"
+    },
+    {
+      "upstream_path": "verl/checkpoint_engine/nccl_checkpoint_engine.py",
+      "local_file": "nccl_checkpoint_engine.py-L57-L529.txt",
+      "start_line": 57,
+      "end_line": 529,
+      "total_lines": 529,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/nccl_checkpoint_engine.py#L57-L529"
+    },
+    {
+      "upstream_path": "verl/checkpoint_engine/sharded_nixl_checkpoint_engine.py",
+      "local_file": "sharded_nixl_checkpoint_engine.py-L1-L160.txt",
+      "start_line": 1,
+      "end_line": 160,
+      "total_lines": 1079,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/sharded_nixl_checkpoint_engine.py#L1-L160"
+    },
+    {
+      "upstream_path": "verl/checkpoint_engine/sharded_nixl_layout.py",
+      "local_file": "sharded_nixl_layout.py-L1-L320.txt",
+      "start_line": 1,
+      "end_line": 320,
+      "total_lines": 817,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/sharded_nixl_layout.py#L1-L320"
+    },
+    {
+      "upstream_path": "verl/workers/rollout/vllm_rollout/bucketed_weight_transfer.py",
+      "local_file": "bucketed_weight_transfer.py-L73-L387.txt",
+      "start_line": 73,
+      "end_line": 387,
+      "total_lines": 387,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/bucketed_weight_transfer.py#L73-L387"
+    },
+    {
+      "upstream_path": "verl/workers/rollout/vllm_rollout/weight_update_utils.py",
+      "local_file": "weight_update_utils.py-L129-L225.txt",
+      "start_line": 129,
+      "end_line": 225,
+      "total_lines": 225,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/weight_update_utils.py#L129-L225"
+    },
+    {
+      "upstream_path": "verl/workers/rollout/vllm_rollout/utils.py",
+      "local_file": "vllm_rollout_utils.py-L345-L526.txt",
+      "start_line": 345,
+      "end_line": 526,
+      "total_lines": 812,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/utils.py#L345-L526"
+    },
+    {
+      "upstream_path": "verl/workers/rollout/vllm_rollout/vllm_rollout.py",
+      "local_file": "vllm_rollout.py-L210-L275.txt",
+      "start_line": 210,
+      "end_line": 275,
+      "total_lines": 295,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_rollout.py#L210-L275"
+    },
+    {
+      "upstream_path": "verl/workers/rollout/vllm_rollout/vllm_async_server.py",
+      "local_file": "vllm_async_server.py-L1069-L1125.txt",
+      "start_line": 1069,
+      "end_line": 1125,
+      "total_lines": 1940,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_async_server.py#L1069-L1125"
+    },
+    {
+      "upstream_path": "verl/workers/rollout/vllm_rollout/rank_local_bake.py",
+      "local_file": "rank_local_bake.py-L1-L128.txt",
+      "start_line": 1,
+      "end_line": 128,
+      "total_lines": 162,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/rank_local_bake.py#L1-L128"
+    },
+    {
+      "upstream_path": "verl/workers/engine/fsdp/transformer_impl.py",
+      "local_file": "fsdp_transformer_impl.py-L874-L1021.txt",
+      "start_line": 874,
+      "end_line": 1021,
+      "total_lines": 1676,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine/fsdp/transformer_impl.py#L874-L1021"
+    },
+    {
+      "upstream_path": "verl/workers/engine/megatron/transformer_impl.py",
+      "local_file": "megatron_transformer_impl.py-L1039-L1168.txt",
+      "start_line": 1039,
+      "end_line": 1168,
+      "total_lines": 1630,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine/megatron/transformer_impl.py#L1039-L1168"
+    },
+    {
+      "upstream_path": "verl/workers/config/rollout.py",
+      "local_file": "rollout_config.py-L127-L150.txt",
+      "start_line": 127,
+      "end_line": 150,
+      "total_lines": 456,
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/config/rollout.py#L127-L150"
+    }
+  ]
+}

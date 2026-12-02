@@ -1,0 +1,78 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/config/ppo_trainer.yaml (lines 276,350)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   276	    # Trainer mode: "sync", "colocate_async", "separate_async"
+   277	    trainer_mode: sync
+   278	
+   279	    # Synchronous PPO trainer
+   280	    sync: {}
+   281	
+   282	    # Asynchronous PPO trainer with colocated trainer and rollout
+   283	    colocate_async:
+   284	
+   285	      # Number of warmup batches to add before training loop starts.
+   286	      # Fractional values are supported: e.g. 1.5 with train_batch_size=64 adds
+   287	      # one full batch (64 prompts) plus half a batch (32 prompts); the fractional
+   288	      # part is rounded down to a whole number of gen_batch_size chunks.
+   289	      num_warmup_batches: 1
+   290	
+   291	    # Asynchronous PPO trainer with separate trainer and rollout
+   292	    separate_async:
+   293	
+   294	      # Number of warmup batches to add before training loop starts.
+   295	      # Fractional values are supported: e.g. 1.5 with train_batch_size=64 adds
+   296	      # one full batch (64 prompts) plus half a batch (32 prompts); the fractional
+   297	      # part is rounded down to a whole number of gen_batch_size chunks.
+   298	      num_warmup_batches: 1
+   299	
+   300	      # Frequency of parameter synchronization between trainer and rollout
+   301	      parameter_sync_step: 4
+   302	
+   303	      # Lend idle hybrid trainer GPUs to rollout
+   304	      hybrid_rollout:
+   305	
+   306	        # Target dataclass for this configuration
+   307	        _target_: verl.trainer.config.HybridRolloutSwitchConfig
+   308	
+   309	        # Global toggle to allow the trainer to switch to rollout mode to reduce idle.
+   310	        enable_switch: false
+   311	
+   312	        # Fraction of train_batch_size that must be sampleable before the rollout replicas are reclaimed.
+   313	        switch_threshold_ratio: 0.4
+   314	
+   315	        # Automatically adapt the threshold to reduce trainer starvation when enable_switch is True.
+   316	        adaptive_switch_threshold: true
+   317	
+   318	        # Fraction added to switch_threshold_ratio after sustained trainer idle.
+   319	        switch_threshold_step_up: 0.05
+   320	
+   321	        # Fraction subtracted from switch_threshold_ratio after a sustained calm period.
+   322	        switch_threshold_step_down: 0.03
+   323	
+   324	        # Consecutive idle/calm steps required before ratio adjusts in that direction.
+   325	        switch_threshold_release_steps: 2
+   326	
+   327	        # Window size for calculating average switch cost.
+   328	        switch_cost_window_size: 3
+   329	
+   330	    # Replay buffer sampling strategy
+   331	    sampler:
+   332	
+   333	      # Maximum number of model versions that trajectory can span.
+   334	      # null disables off-policy version control entirely: no samples are
+   335	      # dropped or awaited for staleness (off-policy degree is then only
+   336	      # bounded by rollout concurrency and feed/consume balance).
+   337	      max_off_policy_threshold: 8
+   338	
+   339	      # How to handle trajectory that exceeds the maximum number of model versions
+   340	      # drop: drop the trajectory
+   341	      # wait: dropless, wait all trajectories that reach threshold to finish
+   342	      max_off_policy_strategy: drop
+   343	
+   344	      # Whether sync trainers replace failed groups that have no trajectories
+   345	      sync_refill_failed_groups: False
+   346	
+   347	      # Seconds between two checks of the rollout progress while a training step waits for its batch.
+   348	      # A batch that completes between two checks waits for the next one. Applies to the built-in replay buffers.
+   349	      poll_interval: 2.0
+   350	

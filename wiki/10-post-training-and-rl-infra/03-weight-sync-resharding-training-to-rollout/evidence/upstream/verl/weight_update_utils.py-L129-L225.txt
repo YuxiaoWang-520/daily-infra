@@ -1,0 +1,98 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/weight_update_utils.py#L129-L225
+  129: def tied_embedding_aliases(model: torch.nn.Module) -> set[str]:
+  130:     """Names of tied word-embedding parameters vLLM skips when loading.
+  131: 
+  132:     Mirrors vLLM's own alias detection (``_get_tied_embedding_params``): only
+  133:     ``VocabParallelEmbedding`` parameters count, and the first qualname reached
+  134:     by traversal is the canonical one every alias defers to.
+  135:     """
+  136:     canonical: dict[int, str] = {}
+  137:     aliases: set[str] = set()
+  138:     for prefix, submodule in model.named_modules(remove_duplicate=False):
+  139:         if not isinstance(submodule, VocabParallelEmbedding):
+  140:             continue
+  141:         for name, param in submodule.named_parameters(remove_duplicate=False):
+  142:             qualname = f"{prefix}.{name}" if prefix else name
+  143:             if canonical.setdefault(id(param), qualname) != qualname:
+  144:                 aliases.add(qualname)
+  145:     return aliases
+  146: 
+  147: 
+  148: def drop_tied_alias_updates(model: torch.nn.Module, weights: list[WeightUpdate]) -> list[WeightUpdate]:
+  149:     """Drop tied-embedding aliases (e.g. ``lm_head.weight``) from ``weights``.
+  150: 
+  151:     ``state_dict()`` on the trainer side lists every qualname of a tied
+  152:     parameter, so a refit bucket can carry ``lm_head.weight`` without the
+  153:     ``model.embed_tokens.weight`` it aliases. vLLM skips the alias and then
+  154:     rejects the bucket because the canonical name never loaded in it. The alias
+  155:     is the same storage, so dropping it loses nothing.
+  156: 
+  157:     ``aliases`` holds vLLM qualnames, while ``weights`` arrives in checkpoint
+  158:     naming, so names go through the model's ``hf_to_vllm_mapper`` first — the
+  159:     same order ``AutoWeightsLoader.load_weights`` uses. Without it a wrapped
+  160:     model never matches: Qwen3.5-VL sends ``lm_head.weight`` for what vLLM calls
+  161:     ``language_model.lm_head.weight``.
+  162:     """
+  163:     aliases = tied_embedding_aliases(model)
+  164:     if not aliases:
+  165:         return weights
+  166: 
+  167:     mapper = getattr(model, "hf_to_vllm_mapper", None)
+  168: 
+  169:     def is_alias(name: str) -> bool:
+  170:         if mapper is not None:
+  171:             # An empty result means the mapper drops the weight outright; leave
+  172:             # that to vLLM rather than treating it as an alias.
+  173:             mapped = mapper.apply_list([name])
+  174:             name = mapped[0] if mapped else name
+  175:         return name in aliases
+  176: 
+  177:     return [(name, tensor) for name, tensor in weights if not is_alias(name)]
+  178: 
+  179: 
+  180: def split_buffer_updates(
+  181:     model: torch.nn.Module, weights: list[WeightUpdate]
+  182: ) -> tuple[list[WeightUpdate], list[WeightUpdate], dict[str, torch.Tensor]]:
+  183:     """Split incoming weight updates into parameter and buffer updates.
+  184: 
+  185:     Returns the parameter updates, the buffer updates, and the model's
+  186:     ``named_buffers`` map so callers can reuse it without re-iterating.
+  187:     """
+  188:     named_buffers = dict(model.named_buffers())
+  189:     param_updates, buffer_updates = [], []
+  190:     for name, tensor in weights:
+  191:         if name in named_buffers:
+  192:             buffer_updates.append((name, tensor))
+  193:         else:
+  194:             param_updates.append((name, tensor))
+  195:     return param_updates, buffer_updates, named_buffers
+  196: 
+  197: 
+  198: @torch.no_grad()
+  199: def apply_buffer_updates(
+  200:     model: torch.nn.Module,
+  201:     buffer_updates: list[WeightUpdate],
+  202:     named_buffers: dict[str, torch.Tensor] | None = None,
+  203: ) -> int:
+  204:     """Copy updated buffer tensors into the target model in-place."""
+  205:     if not buffer_updates:
+  206:         return 0
+  207: 
+  208:     if named_buffers is None:
+  209:         named_buffers = dict(model.named_buffers())
+  210:     loaded = 0
+  211:     for name, tensor in buffer_updates:
+  212:         if name not in named_buffers:
+  213:             continue
+  214: 
+  215:         target = named_buffers[name]
+  216:         if target.shape != tensor.shape:
+  217:             raise ValueError(
+  218:                 f"Buffer shape mismatch for {name}: expected {tuple(target.shape)}, got {tuple(tensor.shape)}"
+  219:             )
+  220: 
+  221:         source = tensor.to(device=target.device, dtype=target.dtype, non_blocking=False)
+  222:         target.copy_(source, non_blocking=False)
+  223:         loaded += 1
+  224: 
+  225:     return loaded

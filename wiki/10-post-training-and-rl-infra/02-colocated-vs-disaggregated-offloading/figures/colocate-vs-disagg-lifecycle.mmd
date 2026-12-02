@@ -1,0 +1,33 @@
+flowchart TB
+    subgraph COLOC["路径 A：共置时分复用 Colocated Sync（全集群 N 卡轮流切换，verl PPOTrainerSync + vLLM CuMemAllocator）"]
+        direction TB
+        C1["1. Rollout 阶段（HBM 峰值 68.0 GiB/卡）\nvLLM 权重 32.6 + KV Cache 26.9 + 运行时 2.5 + 基底 6.0\nFSDP 参数 4.1 与优化器 24.4 静置在 Host DRAM"]
+        C2["2. on_sample_end() -> vLLM sleep(level=2)\nCuMemAllocator 仅 cuMemUnmap + cuMemRelease 物理页\n保留虚拟地址 VA 供 CUDA Graph 复用；丢弃权重与 KV 零 D2H 备份"]
+        C3["3. eval_mode -> old_log_prob（HBM 峰值 17.3 GiB/卡）\nBaseEngineCtx 仅 H2D 加载 FSDP 参数 4.1 GiB；优化器留在 Host DRAM"]
+        C4["4. train_mode -> Actor 更新（HBM 峰值 57.9 GiB/卡）\nH2D 加载优化器 24.4 GiB + 梯度 4.1 + All-Gather 3.3 + 激活 16.0\n退出时 zero_grad() 并 D2H 卸载优化器 24.4 GiB 至 Host DRAM"]
+        C5["5. 两阶段权重同步 Stage A（HBM 峰值 48.9 GiB/卡）\n关闭 expandable_segments -> resume(tags=['weights'])\nFSDP 参数 4.1 与 vLLM 权重 32.6 短暂共存并完成 IPC 写入"]
+        C6["6. 两阶段权重同步 Stage B（防止 Peer OOM）\nFSDP 参数 4.1 D2H 卸载 + empty_cache() + 全局 barrier()\n再调用 resume(tags=['kv_cache']) 映射 26.9 GiB KV 物理页"]
+
+        C1 -->|"采样完成"| C2
+        C2 -->|"释放 62.0 GiB 物理 HBM"| C3
+        C3 -->|"进入反向与步进"| C4
+        C4 -->|"on_step_end()"| C5
+        C5 -->|"先卸参数再全局栅栏"| C6
+        C6 -->|"恢复 Rollout"| C1
+    end
+
+    subgraph DISAGG["路径 B：分离异步流水 Disaggregated Async + 动态借卡（verl PPOTrainerSeparateAsync）"]
+        direction TB
+        D1["Rollout 专属池（N_R 卡，Standalone 模式）\n永不 sleep/offload，无 Host PCIe 切换\n持续流式生成并写入 Replay Buffer"]
+        D2["Trainer 专属池（N_T 卡，DetachActorWorker）\nFSDP 参数与优化器常驻 HBM\n消费 Buffer 批次完成梯度更新"]
+        D3{"训练池是否饥饿且借卡划算？\nbenefit = remaining * t_sample * (1 - N_R/N_GPU)\n> effective_switch_cost"}
+        D4["跨池权重同步（NCCL / NIXL / Mooncake）\n直接覆盖 Rollout 池权重，短暂同步停顿"]
+        D5["动态借卡 switch_to_rollout()\n临时唤醒训练卡上的 Hybrid 副本加入负载均衡\n攒够阈值后 abort + sleep -> switch_to_trainer()"]
+
+        D1 -->|"流式写入轨迹（1-step off-policy）"| D2
+        D2 -->|"on_step_end() 决策门禁"| D3
+        D3 -->|"否：配比均衡或收益不足"| D4
+        D3 -->|"是：长回复漂移导致 Rollout 成为瓶颈"| D5
+        D5 -->|"同步新权重后恢复双池"| D4
+        D4 -->|"新策略权重生效"| D1
+    end

@@ -1,0 +1,136 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/replay_buffer.py (lines 264,396)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   264	    def _dapo_filtered_keys(self, partition_id: str) -> tuple[set[str], Counter]:
+   265	        """Finished groups whose configured DAPO metric is identical across all trajectories.
+   266	
+   267	        Returns the filtered uids and a ``{shared_metric_value: group_count}`` breakdown built in the
+   268	        same scope, so the diagnostic (which reward level the no-signal groups collapse to) travels
+   269	        with the uids through the return value instead of via hidden instance state.
+   270	        """
+   271	        if partition_id == "val" or self.filter_groups_metric is None:
+   272	            return set(), Counter()
+   273	
+   274	        finished_uids = self.finished_keys[partition_id]
+   275	        classification_cache = self._dapo_classification_cache[partition_id]
+   276	        for uid in classification_cache.keys() - finished_uids:
+   277	            del classification_cache[uid]
+   278	
+   279	        new_finished_uids = finished_uids - classification_cache.keys()
+   280	        trajectory_keys = [key for key in self.partitions[partition_id] if key.split("_")[0] in new_finished_uids]
+   281	        use_canonical_reward = self.filter_groups_metric == FILTER_GROUPS_REWARD_METRIC
+   282	        metrics_by_uid: dict[str, list[float]] = defaultdict(list)
+   283	        missing_metric_uids = new_finished_uids - {key.split("_")[0] for key in trajectory_keys}
+   284	
+   285	        if trajectory_keys:
+   286	            data = tq.kv_batch_get(
+   287	                keys=trajectory_keys,
+   288	                partition_id=partition_id,
+   289	                select_fields=["rm_scores"] if use_canonical_reward else ["extra_fields"],
+   290	            )
+   291	            metric_data = list(data["rm_scores"] if use_canonical_reward else data["extra_fields"])
+   292	        else:
+   293	            metric_data = []
+   294	
+   295	        for key, value in zip(trajectory_keys, metric_data, strict=True):
+   296	            uid = key.split("_")[0]
+   297	            if use_canonical_reward:
+   298	                metrics_by_uid[uid].append(float(value.sum().item()))
+   299	            else:
+   300	                extra_fields = getattr(value, "data", value)
+   301	                reward_extra_info = extra_fields.get("reward_extra_info", {}) if isinstance(extra_fields, dict) else {}
+   302	                if self.filter_groups_metric not in reward_extra_info:
+   303	                    missing_metric_uids.add(uid)
+   304	                else:
+   305	                    metrics_by_uid[uid].append(float(reward_extra_info[self.filter_groups_metric]))
+   306	
+   307	        if missing_metric_uids:
+   308	            raise RuntimeError(
+   309	                f"Finished groups are missing DAPO metric {self.filter_groups_metric!r}: "
+   310	                f"{sorted(missing_metric_uids)[:5]}"
+   311	            )
+   312	
+   313	        for uid in new_finished_uids:
+   314	            values = metrics_by_uid[uid]
+   315	            classification_cache[uid] = float(values[0]) if len(values) > 1 and float(np.std(values)) == 0.0 else None
+   316	
+   317	        filtered_rewards = {uid: reward for uid, reward in classification_cache.items() if reward is not None}
+   318	        return set(filtered_rewards), Counter(filtered_rewards.values())
+   319	
+   320	    def _terminal_eviction_reasons(
+   321	        self, global_steps: int, partition_id: str
+   322	    ) -> tuple[set[str], set[str], set[str], Counter]:
+   323	        """Return stale, DAPO-filtered, and failed groups (plus the DAPO value->count breakdown).
+   324	
+   325	        The three sets may overlap. Callers clear and refill their union, so one prompt is never handled
+   326	        twice. ``dapo_counts`` is the {shared_metric_value: group_count} diagnostic for ``dapo_uids``; it
+   327	        rides along in the return value so no hidden state is needed between production and consumption.
+   328	        """
+   329	        if partition_id == "val":
+   330	            return set(), set(), set(), Counter()
+   331	
+   332	        dapo_uids, dapo_counts = self._dapo_filtered_keys(partition_id)
+   333	        failed_uids = set()
+   334	        if self.sync_refill_failed_groups:
+   335	            materializable_uids = {key.split("_")[0] for key in self.partitions[partition_id]}
+   336	            failed_uids = self.failure_keys[partition_id] - materializable_uids
+   337	        return set(), dapo_uids, failed_uids, dapo_counts
+   338	
+   339	    def _sampleable_terminal_keys(
+   340	        self,
+   341	        partition_id: str,
+   342	        eviction_reasons: tuple[set[str], set[str], set[str], Counter],
+   343	    ) -> set[str]:
+   344	        terminal_uids = self.finished_keys[partition_id] | self.failure_keys[partition_id]
+   345	        stale_uids, dapo_uids, failed_uids, _dapo_counts = eviction_reasons
+   346	        return terminal_uids - (stale_uids | dapo_uids | failed_uids)
+   347	
+   348	    def _evict_terminal_groups(
+   349	        self,
+   350	        global_steps: int,
+   351	        partition_id: str,
+   352	        eviction_reasons: tuple[set[str], set[str], set[str], Counter],
+   353	    ) -> tuple[set[str], int, int, dict]:
+   354	        """Evict terminal groups selected by any active policy exactly once."""
+   355	        stale_uids, dapo_uids, failed_uids, dapo_counts = eviction_reasons
+   356	        evicted_uids = stale_uids | dapo_uids | failed_uids
+   357	        if not evicted_uids:
+   358	            return set(), 0, 0, {}
+   359	
+   360	        prefix = self._metrics_prefix(partition_id)
+   361	        metrics: dict = {}
+   362	        if stale_uids:
+   363	            prompt_global_steps = self.prompt_global_steps[partition_id]
+   364	            spans = np.array(
+   365	                [global_steps - prompt_global_steps.get(uid, global_steps) + 1 for uid in stale_uids],
+   366	                dtype=float,
+   367	            )
+   368	            metrics.update(
+   369	                {
+   370	                    f"{prefix}/off_policy/evicted_samples": len(stale_uids),
+   371	                    f"{prefix}/off_policy/evicted_samples_staleness/mean": spans.mean(),
+   372	                    f"{prefix}/off_policy/evicted_samples_staleness/max": spans.max(),
+   373	                    f"{prefix}/off_policy/evicted_samples_staleness/min": spans.min(),
+   374	                }
+   375	            )
+   376	        if dapo_uids:
+   377	            metrics[f"{prefix}/filter_groups/evicted_samples"] = len(dapo_uids)
+   378	            # Non-scalar diagnostic: how many filtered (no-signal) groups collapsed to each metric value.
+   379	            metrics[DAPO_FILTERED_REWARD_COUNTS_KEY] = dict(dapo_counts)
+   380	        if failed_uids:
+   381	            metrics[f"{prefix}/rollout_failure/evicted_samples"] = len(failed_uids)
+   382	
+   383	        self._clear_groups(partition_id, evicted_uids)
+   384	        return evicted_uids, len(stale_uids), len(dapo_uids), metrics
+   385	
+   386	    def _select_prompt_uids(
+   387	        self, partition_id: str, sampleable_keys: set[str], batch_size: int
+   388	    ) -> tuple[list[str], dict[str, dict], dict[str, int]]:
+   389	        prompt_global_steps_snapshot = dict(self.prompt_global_steps[partition_id])
+   390	        partition_snapshot = dict(self.partitions[partition_id])
+   391	        ordered_keys = sorted(
+   392	            sampleable_keys,
+   393	            key=lambda key: prompt_global_steps_snapshot.get(key, 0),
+   394	        )
+   395	        return ordered_keys[:batch_size], partition_snapshot, prompt_global_steps_snapshot
+   396	

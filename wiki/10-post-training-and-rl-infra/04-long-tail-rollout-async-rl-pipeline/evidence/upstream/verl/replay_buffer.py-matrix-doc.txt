@@ -1,0 +1,34 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/replay_buffer.py (lines 86,116)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+    86	    ### [GRPO group sampling control]
+    87	    Except trajectories, we also store raw prompts in TransferQueue with key `{uid}`, with `status` tag to track
+    88	    status of GRPO group sampling.
+    89	    - pending: the prompt is sampled from dataset but its sessions are not yet started.
+    90	    - running: all sessions of the prompt are running.
+    91	    - finished: all sessions of the prompt are finished without error.
+    92	    - failure: all sessions of the prompt are finished, but at least one session failed.
+    93	    Only prompts with status `finished` or `failure` enter terminal-group handling.
+    94	
+    95	    ### [Terminal-group eviction/refill matrix]
+    96	    ``drop`` means off-policy staleness dropping. Both off-policy strategies (``drop`` and the dropless
+    97	    ``wait``, which blocks until stale in-flight prompts finish) are only for async trainers; sync sampling
+    98	    is on-policy, so ``max_off_policy_strategy`` is a NO-OP there.
+    99	    ``DAPO`` means filtering groups whose configured reward metric is identical across all trajectories,
+   100	             for async reward-computation path.
+   101	    ``failure`` is the group status described above.
+   102	    The matrix applies to the training partition, in which ``k`` is the number of prompts to evict.
+   103	    Validation treats all terminal groups as sampleable
+   104	
+   105	    |   trainer mode   |   drop   |               DAPO               |            failure            |
+   106	    | ---------------- | -------- | -------------------------------- | ----------------------------- |
+   107	    |       sync       |   NO-OP  |    Evict ``k``; refill ``2k``    |  NO-OP or opt-in refill ``k`` |
+   108	    |      async       |              All the same: Evict ``k``; refill ``k``.                       |
+   109	
+   110	    In sync mode, DAPO is opt-in and trades generation time for training stability. Each ``k`` evictions add
+   111	    ``2k`` logical refill credits, but prompts are fetched only as bounded pending/running slots become available.
+   112	    Terminal groups are filtered while other requests remain in flight. Once enough groups are sampleable, inflight
+   113	    requests are drained and discarded. By default, failed groups remain sampleable and missing trajectories are
+   114	    padded downstream. Setting ``sync_refill_failed_groups=True`` allows refilling failed samples.
+   115	    In async mode, ``num_warmup_batches`` absorbs retry cost, so all three paths refill exactly ``k`` prompts.
+   116	

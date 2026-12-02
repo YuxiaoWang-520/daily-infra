@@ -1,0 +1,166 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/utils/losses.py#L28-L192
+    28	def sft_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None):
+    29	    pad_mode = tu.get_non_tensor_data(data=data, key="pad_mode", default=DatasetPadMode.NO_PADDING)
+    30	    dp_size = data["dp_size"]
+    31	    batch_num_tokens = data["batch_num_tokens"]
+    32	
+    33	    log_prob = model_output["log_probs"]
+    34	
+    35	    if pad_mode == DatasetPadMode.NO_PADDING:
+    36	        # log_prob and loss mask are nested tensors of shape [bsz, j1]
+    37	        # for each sample, loss mask shape is [1, prompt_length + response_length]
+    38	        loss_mask = data["loss_mask"]
+    39	
+    40	        log_prob_flatten = log_prob.values()
+    41	        loss_mask_flatten = loss_mask.values()
+    42	
+    43	        # left-shift the loss mask by one token to align with log_prob
+    44	        loss_mask_flatten = torch.roll(loss_mask_flatten, shifts=-1, dims=0)
+    45	
+    46	        # NOTE: loss is averaged over all tokens in the batch across all data parallel groups,
+    47	        # For FSDP backend, the loss is directly used for backward; while for Megatron backend,
+    48	        # the loss should be scaled by `num_microbatches` for pp schedule.
+    49	        loss = -masked_sum(log_prob_flatten, loss_mask_flatten) / batch_num_tokens * dp_size
+    50	    else:
+    51	        response_mask = data["response_mask"].to(bool)
+    52	        loss = -masked_sum(log_prob, response_mask) / batch_num_tokens * dp_size
+    53	
+    54	    return loss, {}
+    55	
+    56	
+    57	def ppo_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None):
+    58	    """Computes ppo loss from model output (log_prob, entropy, values, etc. ) and old_log_probs from data."""
+    59	    log_prob = no_padding_2_padding(model_output["log_probs"], data)
+    60	    entropy = model_output.get("entropy", None)
+    61	    if entropy is not None:
+    62	        entropy = no_padding_2_padding(entropy, data)
+    63	    sc_outputs = {
+    64	        key: no_padding_2_padding(model_output[key], data)
+    65	        for key in (
+    66	            "sc_correction",
+    67	            "sc_sampler_head_mass",
+    68	            "sc_train_head_mass",
+    69	            "sc_support_aligned",
+    70	            "sc_sampler_tail_mass",
+    71	            "sc_support_unknown",
+    72	        )
+    73	        if key in model_output
+    74	    }
+    75	
+    76	    # global batch info for loss aggregation
+    77	    config.global_batch_info["dp_size"] = data["dp_size"]
+    78	    config.global_batch_info["batch_num_tokens"] = data["batch_num_tokens"]
+    79	    config.global_batch_info["global_batch_size"] = data["global_batch_size"]
+    80	    config.global_batch_info["loss_scale_factor"] = config.loss_scale_factor
+    81	
+    82	    # assumes that if any of the global batch info is set, the policy_loss_fn will
+    83	    # normalize using dp_size/global_bsz/global_token; in this case, metric aggregation should be SUM
+    84	    # to reflect the mean loss over the global batch
+    85	    if (
+    86	        data["dp_size"] > 1
+    87	        or data["batch_num_tokens"] is not None
+    88	        or data["global_batch_size"] is not None
+    89	        or config.loss_scale_factor is not None
+    90	    ):
+    91	        metric_aggregation = AggregationType.SUM
+    92	    else:
+    93	        metric_aggregation = AggregationType.MEAN
+    94	
+    95	    metrics = {}
+    96	
+    97	    # select fields and convert to padded tensor
+    98	    fields = ["response_mask", "old_log_probs", "advantages"]
+    99	    if "rollout_is_weights" in data:
+   100	        fields.append("rollout_is_weights")
+   101	    if "ref_log_prob" in data:
+   102	        fields.append("ref_log_prob")
+   103	    data = data.select(*fields).to_padded_tensor()
+   104	
+   105	    response_mask = data["response_mask"].to(bool)
+   106	    # compute policy loss
+   107	    old_log_prob = data["old_log_probs"]
+   108	    advantages = data["advantages"]
+   109	    rollout_is_weights = data.get("rollout_is_weights", None)
+   110	
+   111	    loss_agg_mode = config.loss_agg_mode
+   112	
+   113	    loss_mode = config.policy_loss.get("loss_mode", "vanilla")
+   114	
+   115	    policy_loss_fn = get_policy_loss_fn(loss_mode)
+   116	    policy_loss_kwargs = {"sc_correction": sc_outputs["sc_correction"]} if sc_outputs else {}
+   117	    pg_loss, pg_metrics = policy_loss_fn(
+   118	        old_log_prob=old_log_prob,
+   119	        log_prob=log_prob,
+   120	        advantages=advantages,
+   121	        response_mask=response_mask,
+   122	        loss_agg_mode=loss_agg_mode,
+   123	        config=config,
+   124	        rollout_is_weights=rollout_is_weights,
+   125	        **policy_loss_kwargs,
+   126	    )
+   127	
+   128	    # AggregationType.MEAN for pg metrics: assumes policy_loss_fn normalizes by local_bsz/local_tokens
+   129	    # Ex: in compute_policy_loss_vanilla, pg_metrics are pg_clipfrac, ppo_kl, pg_clipfrac_lower
+   130	    pg_metrics = Metric.from_dict(pg_metrics, aggregation=AggregationType.MEAN)
+   131	
+   132	    metrics.update(pg_metrics)
+   133	    metrics["actor/pg_loss"] = Metric(value=pg_loss, aggregation=metric_aggregation)
+   134	    # Response tokens whose update-forward log-prob is not bitwise equal to old_log_probs. The count is
+   135	    # summed across microbatches; it is scaled by dp_size so the worker's DP mean yields the global count.
+   136	    old_logprobs_mismatch = ((log_prob.float() != old_log_prob.float()) & response_mask).sum()
+   137	    metrics["actor/old_logprobs_mismatch_count"] = Metric(
+   138	        value=old_logprobs_mismatch * config.global_batch_info["dp_size"], aggregation=AggregationType.SUM
+   139	    )
+   140	    if sc_outputs:
+   141	        for key in (
+   142	            "sc_sampler_head_mass",
+   143	            "sc_train_head_mass",
+   144	            "sc_support_aligned",
+   145	            "sc_sampler_tail_mass",
+   146	            "sc_support_unknown",
+   147	        ):
+   148	            if key not in sc_outputs:
+   149	                continue
+   150	            if key in ("sc_support_aligned", "sc_sampler_tail_mass", "sc_support_unknown"):
+   151	                # Sum globally normalized token contributions across microbatches; the
+   152	                # worker's DP mean then yields a token-weighted fraction, even for uneven rows.
+   153	                global_tokens = config.global_batch_info["batch_num_tokens"]
+   154	                value = agg_loss(
+   155	                    sc_outputs[key],
+   156	                    response_mask,
+   157	                    "token-mean",
+   158	                    dp_size=config.global_batch_info["dp_size"],
+   159	                    batch_num_tokens=global_tokens,
+   160	                )
+   161	                aggregation = AggregationType.SUM if global_tokens is not None else AggregationType.MEAN
+   162	            else:
+   163	                value = masked_mean(sc_outputs[key], response_mask)
+   164	                aggregation = AggregationType.MEAN
+   165	            metrics[f"actor/{key}"] = Metric(value=value, aggregation=aggregation)
+   166	    policy_loss = pg_loss
+   167	
+   168	    # add entropy loss
+   169	    if entropy is not None:
+   170	        entropy_loss = agg_loss(
+   171	            loss_mat=entropy, loss_mask=response_mask, loss_agg_mode=loss_agg_mode, **config.global_batch_info
+   172	        )
+   173	        entropy_coeff = config.entropy_coeff
+   174	        policy_loss -= entropy_coeff * entropy_loss
+   175	        metrics["actor/entropy_loss"] = Metric(value=entropy_loss, aggregation=metric_aggregation)
+   176	
+   177	    # add kl loss
+   178	    if config.use_kl_loss:
+   179	        ref_log_prob = data["ref_log_prob"]
+   180	        # compute kl loss
+   181	        kld = kl_penalty(logprob=log_prob, ref_logprob=ref_log_prob, kl_penalty=config.kl_loss_type)
+   182	        kl_loss = agg_loss(
+   183	            loss_mat=kld, loss_mask=response_mask, loss_agg_mode=config.loss_agg_mode, **config.global_batch_info
+   184	        )
+   185	
+   186	        policy_loss += kl_loss * config.kl_loss_coef
+   187	        metrics["kl_loss"] = Metric(value=kl_loss, aggregation=metric_aggregation)
+   188	        metrics["kl_coef"] = config.kl_loss_coef
+   189	
+   190	    return policy_loss, metrics
+   191	
+   192	

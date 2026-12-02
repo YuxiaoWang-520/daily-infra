@@ -1,0 +1,1176 @@
+{
+  "at": "2026-12-02T17:33:50.518239+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "torch": "2.15.0",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "device": "cpu"
+  },
+  "exercise1": {
+    "grpo_walkthrough": {
+      "rewards": [
+        1.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "population_std_advantages": [
+        1.0,
+        -1.0,
+        1.0,
+        -1.0
+      ],
+      "verl_sample_std_advantages": [
+        0.866024,
+        -0.866024,
+        0.866024,
+        -0.866024
+      ],
+      "dr_grpo_unscaled_advantages": [
+        0.5,
+        -0.5,
+        0.5,
+        -0.5
+      ],
+      "constant_group_advantages": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ppo_clip_autograd_probe": [
+      {
+        "advantage": 1.0,
+        "ratio": 0.7,
+        "grad_wrt_log_prob": -0.7,
+        "gradient_zeroed": false
+      },
+      {
+        "advantage": 1.0,
+        "ratio": 0.9,
+        "grad_wrt_log_prob": -0.9,
+        "gradient_zeroed": false
+      },
+      {
+        "advantage": 1.0,
+        "ratio": 1.0,
+        "grad_wrt_log_prob": -1.0,
+        "gradient_zeroed": false
+      },
+      {
+        "advantage": 1.0,
+        "ratio": 1.1,
+        "grad_wrt_log_prob": -1.1,
+        "gradient_zeroed": false
+      },
+      {
+        "advantage": 1.0,
+        "ratio": 1.35,
+        "grad_wrt_log_prob": 0.0,
+        "gradient_zeroed": true
+      },
+      {
+        "advantage": -1.0,
+        "ratio": 0.7,
+        "grad_wrt_log_prob": 0.0,
+        "gradient_zeroed": true
+      },
+      {
+        "advantage": -1.0,
+        "ratio": 0.9,
+        "grad_wrt_log_prob": 0.9,
+        "gradient_zeroed": false
+      },
+      {
+        "advantage": -1.0,
+        "ratio": 1.0,
+        "grad_wrt_log_prob": 1.0,
+        "gradient_zeroed": false
+      },
+      {
+        "advantage": -1.0,
+        "ratio": 1.1,
+        "grad_wrt_log_prob": 1.1,
+        "gradient_zeroed": false
+      },
+      {
+        "advantage": -1.0,
+        "ratio": 1.35,
+        "grad_wrt_log_prob": 1.35,
+        "gradient_zeroed": false
+      }
+    ],
+    "kl_pointwise": [
+      {
+        "log_pi_minus_log_ref": -2.0,
+        "k1": -2.0,
+        "k2": 2.0,
+        "k3": 4.389056
+      },
+      {
+        "log_pi_minus_log_ref": -1.0,
+        "k1": -1.0,
+        "k2": 0.5,
+        "k3": 0.718282
+      },
+      {
+        "log_pi_minus_log_ref": -0.5,
+        "k1": -0.5,
+        "k2": 0.125,
+        "k3": 0.148721
+      },
+      {
+        "log_pi_minus_log_ref": 0.0,
+        "k1": 0.0,
+        "k2": 0.0,
+        "k3": 0.0
+      },
+      {
+        "log_pi_minus_log_ref": 0.5,
+        "k1": 0.5,
+        "k2": 0.125,
+        "k3": 0.106531
+      },
+      {
+        "log_pi_minus_log_ref": 1.0,
+        "k1": 1.0,
+        "k2": 0.5,
+        "k3": 0.367879
+      },
+      {
+        "log_pi_minus_log_ref": 2.0,
+        "k1": 2.0,
+        "k2": 2.0,
+        "k3": 1.135335
+      }
+    ],
+    "kl_monte_carlo_50k": {
+      "exact_kl": 0.244174,
+      "k1_mean": 0.243822,
+      "k1_std": 0.597408,
+      "k2_mean": 0.208169,
+      "k2_std": 0.266254,
+      "k3_mean": 0.242375,
+      "k3_std": 0.495842,
+      "k2_min": 0.016621,
+      "k3_min": 0.015655,
+      "k1_min": -1.609438
+    },
+    "gae_walkthrough": {
+      "gamma": 1.0,
+      "lam": 0.95,
+      "rewards": [
+        0.0,
+        0.0,
+        1.0,
+        99.0
+      ],
+      "values": [
+        0.2,
+        0.4,
+        0.6,
+        50.0
+      ],
+      "response_mask": [
+        1,
+        1,
+        1,
+        0
+      ],
+      "advantages": [
+        0.751,
+        0.58,
+        0.4,
+        0.0
+      ],
+      "returns": [
+        0.951,
+        0.98,
+        1.0,
+        0.0
+      ]
+    },
+    "dpo_walkthrough": {
+      "beta": 0.1,
+      "chosen_reward": 0.1,
+      "rejected_reward": -0.1,
+      "reward_margin": 0.2,
+      "loss": 0.598139,
+      "accuracy": 1.0,
+      "grad_chosen_logp": -0.045017,
+      "grad_rejected_logp": 0.045017
+    }
+  },
+  "exercise2": {
+    "cluster_7b_8gpu_longtail": {
+      "model": {
+        "name": "7B-GQA",
+        "params_billion": 7.0,
+        "num_layers": 32,
+        "num_kv_heads": 8,
+        "head_dim": 128,
+        "weight_bytes": 2
+      },
+      "cluster": {
+        "name": "8x-H100-80GiB",
+        "num_gpus": 8,
+        "hbm_gib_per_gpu": 80.0,
+        "peak_bf16_tflops": 989.0,
+        "hbm_bw_gb_s": 3350.0,
+        "sync_bw_gb_s": 300.0,
+        "train_mfu": 0.42,
+        "fwd_mfu": 0.5,
+        "prefill_mfu": 0.55,
+        "decode_bw_eff": 0.72,
+        "decode_compute_eff": 0.45
+      },
+      "prompt_len": 512,
+      "response_len": 1024,
+      "max_response_len": 3072,
+      "prompts_per_step": 64,
+      "rollout_tp_size": 1,
+      "scenarios": [
+        {
+          "label": "SFT",
+          "paradigm": "sft",
+          "group_size": 1,
+          "memory": {
+            "actor_gib": 104.31,
+            "critic_gib": 0.0,
+            "ref_gib": 0.0,
+            "rm_gib": 0.0,
+            "total_static_gib": 104.31,
+            "per_gpu_static_gib": 13.04,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 13.04,
+            "hbm_headroom_gib_per_gpu": 66.96
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 0.0,
+            "train_update_s": 1.2425,
+            "weight_sync_s": 0.0,
+            "total_step_s": 1.2425,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.0,
+            "train_share": 1.0,
+            "sync_share": 0.0,
+            "total_response_tokens": 65536,
+            "prompts_per_hour": 185437.5
+          }
+        },
+        {
+          "label": "DPO (online Ref)",
+          "paradigm": "dpo",
+          "group_size": 2,
+          "memory": {
+            "actor_gib": 104.31,
+            "critic_gib": 0.0,
+            "ref_gib": 13.04,
+            "rm_gib": 0.0,
+            "total_static_gib": 117.35,
+            "per_gpu_static_gib": 14.67,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 14.67,
+            "hbm_headroom_gib_per_gpu": 65.33
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 0.6958,
+            "train_update_s": 2.4849,
+            "weight_sync_s": 0.0,
+            "total_step_s": 3.1807,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.2188,
+            "train_share": 0.7812,
+            "sync_share": 0.0,
+            "total_response_tokens": 131072,
+            "prompts_per_hour": 72436.5
+          }
+        },
+        {
+          "label": "DPO (precomputed Ref)",
+          "paradigm": "dpo",
+          "group_size": 2,
+          "memory": {
+            "actor_gib": 104.31,
+            "critic_gib": 0.0,
+            "ref_gib": 0.0,
+            "rm_gib": 0.0,
+            "total_static_gib": 104.31,
+            "per_gpu_static_gib": 13.04,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 13.04,
+            "hbm_headroom_gib_per_gpu": 66.96
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 0.0,
+            "train_update_s": 2.4849,
+            "weight_sync_s": 0.0,
+            "total_step_s": 2.4849,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.0,
+            "train_share": 1.0,
+            "sync_share": 0.0,
+            "total_response_tokens": 131072,
+            "prompts_per_hour": 92718.8
+          }
+        },
+        {
+          "label": "PPO (4-model + RM, G=1)",
+          "paradigm": "ppo",
+          "group_size": 1,
+          "memory": {
+            "actor_gib": 104.31,
+            "critic_gib": 104.31,
+            "ref_gib": 13.04,
+            "rm_gib": 13.04,
+            "total_static_gib": 234.69,
+            "per_gpu_static_gib": 29.34,
+            "kv_cache_no_prefix_gib": 12.0,
+            "kv_cache_active_gib": 12.0,
+            "per_gpu_kv_gib": 1.5,
+            "per_gpu_static_plus_kv_gib": 30.84,
+            "hbm_headroom_gib_per_gpu": 49.16
+          },
+          "timing": {
+            "rollout_prefill_s": 0.1054,
+            "rollout_decode_s": 19.2977,
+            "rollout_s": 19.4031,
+            "reward_s": 0.3479,
+            "logprob_and_value_fwd_s": 1.0437,
+            "train_update_s": 2.4849,
+            "weight_sync_s": 0.0467,
+            "total_step_s": 23.3263,
+            "rollout_share": 0.8318,
+            "reward_share": 0.0149,
+            "logprob_share": 0.0447,
+            "train_share": 0.1065,
+            "sync_share": 0.002,
+            "total_response_tokens": 65536,
+            "prompts_per_hour": 9877.3
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=4)",
+          "paradigm": "grpo",
+          "group_size": 4,
+          "memory": {
+            "actor_gib": 104.31,
+            "critic_gib": 0.0,
+            "ref_gib": 13.04,
+            "rm_gib": 0.0,
+            "total_static_gib": 117.35,
+            "per_gpu_static_gib": 14.67,
+            "kv_cache_no_prefix_gib": 48.0,
+            "kv_cache_active_gib": 36.0,
+            "per_gpu_kv_gib": 4.5,
+            "per_gpu_static_plus_kv_gib": 19.17,
+            "hbm_headroom_gib_per_gpu": 60.83
+          },
+          "timing": {
+            "rollout_prefill_s": 0.1054,
+            "rollout_decode_s": 22.2646,
+            "rollout_s": 22.37,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 2.7831,
+            "train_update_s": 4.9699,
+            "weight_sync_s": 0.0467,
+            "total_step_s": 30.2197,
+            "rollout_share": 0.7402,
+            "reward_share": 0.0017,
+            "logprob_share": 0.0921,
+            "train_share": 0.1645,
+            "sync_share": 0.0015,
+            "total_response_tokens": 262144,
+            "prompts_per_hour": 7624.2
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=8)",
+          "paradigm": "grpo",
+          "group_size": 8,
+          "memory": {
+            "actor_gib": 104.31,
+            "critic_gib": 0.0,
+            "ref_gib": 13.04,
+            "rm_gib": 0.0,
+            "total_static_gib": 117.35,
+            "per_gpu_static_gib": 14.67,
+            "kv_cache_no_prefix_gib": 96.0,
+            "kv_cache_active_gib": 68.0,
+            "per_gpu_kv_gib": 8.5,
+            "per_gpu_static_plus_kv_gib": 23.17,
+            "hbm_headroom_gib_per_gpu": 56.83
+          },
+          "timing": {
+            "rollout_prefill_s": 0.1054,
+            "rollout_decode_s": 26.2159,
+            "rollout_s": 26.3214,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 5.5663,
+            "train_update_s": 9.9397,
+            "weight_sync_s": 0.0467,
+            "total_step_s": 41.924,
+            "rollout_share": 0.6278,
+            "reward_share": 0.0012,
+            "logprob_share": 0.1328,
+            "train_share": 0.2371,
+            "sync_share": 0.0011,
+            "total_response_tokens": 524288,
+            "prompts_per_hour": 5495.7
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=16)",
+          "paradigm": "grpo",
+          "group_size": 16,
+          "memory": {
+            "actor_gib": 104.31,
+            "critic_gib": 0.0,
+            "ref_gib": 13.04,
+            "rm_gib": 0.0,
+            "total_static_gib": 117.35,
+            "per_gpu_static_gib": 14.67,
+            "kv_cache_no_prefix_gib": 192.0,
+            "kv_cache_active_gib": 132.0,
+            "per_gpu_kv_gib": 16.5,
+            "per_gpu_static_plus_kv_gib": 31.17,
+            "hbm_headroom_gib_per_gpu": 48.83
+          },
+          "timing": {
+            "rollout_prefill_s": 0.1054,
+            "rollout_decode_s": 34.1177,
+            "rollout_s": 34.2231,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 11.1325,
+            "train_update_s": 19.8795,
+            "weight_sync_s": 0.0467,
+            "total_step_s": 65.3317,
+            "rollout_share": 0.5238,
+            "reward_share": 0.0008,
+            "logprob_share": 0.1704,
+            "train_share": 0.3043,
+            "sync_share": 0.0007,
+            "total_response_tokens": 1048576,
+            "prompts_per_hour": 3526.6
+          }
+        }
+      ]
+    },
+    "cluster_70b_64gpu_uniform": {
+      "model": {
+        "name": "70B-GQA",
+        "params_billion": 70.0,
+        "num_layers": 80,
+        "num_kv_heads": 8,
+        "head_dim": 128,
+        "weight_bytes": 2
+      },
+      "cluster": {
+        "name": "64x-H100-80GiB",
+        "num_gpus": 64,
+        "hbm_gib_per_gpu": 80.0,
+        "peak_bf16_tflops": 989.0,
+        "hbm_bw_gb_s": 3350.0,
+        "sync_bw_gb_s": 120.0,
+        "train_mfu": 0.42,
+        "fwd_mfu": 0.5,
+        "prefill_mfu": 0.55,
+        "decode_bw_eff": 0.72,
+        "decode_compute_eff": 0.45
+      },
+      "prompt_len": 512,
+      "response_len": 2048,
+      "max_response_len": 2048,
+      "prompts_per_step": 128,
+      "rollout_tp_size": 4,
+      "scenarios": [
+        {
+          "label": "SFT",
+          "paradigm": "sft",
+          "group_size": 1,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 0.0,
+            "rm_gib": 0.0,
+            "total_static_gib": 1043.08,
+            "per_gpu_static_gib": 16.3,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 16.3,
+            "hbm_headroom_gib_per_gpu": 63.7
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 0.0,
+            "train_update_s": 5.1769,
+            "weight_sync_s": 0.0,
+            "total_step_s": 5.1769,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.0,
+            "train_share": 1.0,
+            "sync_share": 0.0,
+            "total_response_tokens": 262144,
+            "prompts_per_hour": 89010.0
+          }
+        },
+        {
+          "label": "DPO (online Ref)",
+          "paradigm": "dpo",
+          "group_size": 2,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 18.34,
+            "hbm_headroom_gib_per_gpu": 61.66
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 2.8991,
+            "train_update_s": 10.3539,
+            "weight_sync_s": 0.0,
+            "total_step_s": 13.253,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.2188,
+            "train_share": 0.7812,
+            "sync_share": 0.0,
+            "total_response_tokens": 524288,
+            "prompts_per_hour": 34769.5
+          }
+        },
+        {
+          "label": "DPO (precomputed Ref)",
+          "paradigm": "dpo",
+          "group_size": 2,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 0.0,
+            "rm_gib": 0.0,
+            "total_static_gib": 1043.08,
+            "per_gpu_static_gib": 16.3,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 16.3,
+            "hbm_headroom_gib_per_gpu": 63.7
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 0.0,
+            "train_update_s": 10.3539,
+            "weight_sync_s": 0.0,
+            "total_step_s": 10.3539,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.0,
+            "train_share": 1.0,
+            "sync_share": 0.0,
+            "total_response_tokens": 524288,
+            "prompts_per_hour": 44505.0
+          }
+        },
+        {
+          "label": "PPO (4-model + RM, G=1)",
+          "paradigm": "ppo",
+          "group_size": 1,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 1043.08,
+            "ref_gib": 130.39,
+            "rm_gib": 130.39,
+            "total_static_gib": 2346.93,
+            "per_gpu_static_gib": 36.67,
+            "kv_cache_no_prefix_gib": 100.0,
+            "kv_cache_active_gib": 100.0,
+            "per_gpu_kv_gib": 1.56,
+            "per_gpu_static_plus_kv_gib": 38.23,
+            "hbm_headroom_gib_per_gpu": 41.77
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 30.5731,
+            "rollout_s": 30.8366,
+            "reward_s": 1.4495,
+            "logprob_and_value_fwd_s": 4.3486,
+            "train_update_s": 10.3539,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 48.1554,
+            "rollout_share": 0.6404,
+            "reward_share": 0.0301,
+            "logprob_share": 0.0903,
+            "train_share": 0.215,
+            "sync_share": 0.0242,
+            "total_response_tokens": 262144,
+            "prompts_per_hour": 9569.0
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=4)",
+          "paradigm": "grpo",
+          "group_size": 4,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 400.0,
+            "kv_cache_active_gib": 340.0,
+            "per_gpu_kv_gib": 5.31,
+            "per_gpu_static_plus_kv_gib": 23.65,
+            "hbm_headroom_gib_per_gpu": 56.35
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 32.2833,
+            "rollout_s": 32.5469,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 11.5964,
+            "train_update_s": 20.7078,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 66.0677,
+            "rollout_share": 0.4926,
+            "reward_share": 0.0008,
+            "logprob_share": 0.1755,
+            "train_share": 0.3134,
+            "sync_share": 0.0177,
+            "total_response_tokens": 1048576,
+            "prompts_per_hour": 6974.7
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=8)",
+          "paradigm": "grpo",
+          "group_size": 8,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 800.0,
+            "kv_cache_active_gib": 660.0,
+            "per_gpu_kv_gib": 10.31,
+            "per_gpu_static_plus_kv_gib": 28.65,
+            "hbm_headroom_gib_per_gpu": 51.35
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 34.5637,
+            "rollout_s": 34.8273,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 23.1927,
+            "train_update_s": 41.4156,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 100.6522,
+            "rollout_share": 0.346,
+            "reward_share": 0.0005,
+            "logprob_share": 0.2304,
+            "train_share": 0.4115,
+            "sync_share": 0.0116,
+            "total_response_tokens": 2097152,
+            "prompts_per_hour": 4578.1
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=16)",
+          "paradigm": "grpo",
+          "group_size": 16,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 1600.0,
+            "kv_cache_active_gib": 1300.0,
+            "per_gpu_kv_gib": 20.31,
+            "per_gpu_static_plus_kv_gib": 38.65,
+            "hbm_headroom_gib_per_gpu": 41.35
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 39.1244,
+            "rollout_s": 39.388,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 46.3854,
+            "train_update_s": 82.8311,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 169.8212,
+            "rollout_share": 0.2319,
+            "reward_share": 0.0003,
+            "logprob_share": 0.2731,
+            "train_share": 0.4878,
+            "sync_share": 0.0069,
+            "total_response_tokens": 4194304,
+            "prompts_per_hour": 2713.4
+          }
+        }
+      ]
+    },
+    "cluster_70b_64gpu_longtail": {
+      "model": {
+        "name": "70B-GQA",
+        "params_billion": 70.0,
+        "num_layers": 80,
+        "num_kv_heads": 8,
+        "head_dim": 128,
+        "weight_bytes": 2
+      },
+      "cluster": {
+        "name": "64x-H100-80GiB",
+        "num_gpus": 64,
+        "hbm_gib_per_gpu": 80.0,
+        "peak_bf16_tflops": 989.0,
+        "hbm_bw_gb_s": 3350.0,
+        "sync_bw_gb_s": 120.0,
+        "train_mfu": 0.42,
+        "fwd_mfu": 0.5,
+        "prefill_mfu": 0.55,
+        "decode_bw_eff": 0.72,
+        "decode_compute_eff": 0.45
+      },
+      "prompt_len": 512,
+      "response_len": 2048,
+      "max_response_len": 6144,
+      "prompts_per_step": 128,
+      "rollout_tp_size": 4,
+      "scenarios": [
+        {
+          "label": "SFT",
+          "paradigm": "sft",
+          "group_size": 1,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 0.0,
+            "rm_gib": 0.0,
+            "total_static_gib": 1043.08,
+            "per_gpu_static_gib": 16.3,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 16.3,
+            "hbm_headroom_gib_per_gpu": 63.7
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 0.0,
+            "train_update_s": 5.1769,
+            "weight_sync_s": 0.0,
+            "total_step_s": 5.1769,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.0,
+            "train_share": 1.0,
+            "sync_share": 0.0,
+            "total_response_tokens": 262144,
+            "prompts_per_hour": 89010.0
+          }
+        },
+        {
+          "label": "DPO (online Ref)",
+          "paradigm": "dpo",
+          "group_size": 2,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 18.34,
+            "hbm_headroom_gib_per_gpu": 61.66
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 2.8991,
+            "train_update_s": 10.3539,
+            "weight_sync_s": 0.0,
+            "total_step_s": 13.253,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.2188,
+            "train_share": 0.7812,
+            "sync_share": 0.0,
+            "total_response_tokens": 524288,
+            "prompts_per_hour": 34769.5
+          }
+        },
+        {
+          "label": "DPO (precomputed Ref)",
+          "paradigm": "dpo",
+          "group_size": 2,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 0.0,
+            "rm_gib": 0.0,
+            "total_static_gib": 1043.08,
+            "per_gpu_static_gib": 16.3,
+            "kv_cache_no_prefix_gib": 0.0,
+            "kv_cache_active_gib": 0.0,
+            "per_gpu_kv_gib": 0.0,
+            "per_gpu_static_plus_kv_gib": 16.3,
+            "hbm_headroom_gib_per_gpu": 63.7
+          },
+          "timing": {
+            "rollout_prefill_s": 0.0,
+            "rollout_decode_s": 0.0,
+            "rollout_s": 0.0,
+            "reward_s": 0.0,
+            "logprob_and_value_fwd_s": 0.0,
+            "train_update_s": 10.3539,
+            "weight_sync_s": 0.0,
+            "total_step_s": 10.3539,
+            "rollout_share": 0.0,
+            "reward_share": 0.0,
+            "logprob_share": 0.0,
+            "train_share": 1.0,
+            "sync_share": 0.0,
+            "total_response_tokens": 524288,
+            "prompts_per_hour": 44505.0
+          }
+        },
+        {
+          "label": "PPO (4-model + RM, G=1)",
+          "paradigm": "ppo",
+          "group_size": 1,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 1043.08,
+            "ref_gib": 130.39,
+            "rm_gib": 130.39,
+            "total_static_gib": 2346.93,
+            "per_gpu_static_gib": 36.67,
+            "kv_cache_no_prefix_gib": 100.0,
+            "kv_cache_active_gib": 100.0,
+            "per_gpu_kv_gib": 1.56,
+            "per_gpu_static_plus_kv_gib": 38.23,
+            "hbm_headroom_gib_per_gpu": 41.77
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 92.2471,
+            "rollout_s": 92.5107,
+            "reward_s": 1.4495,
+            "logprob_and_value_fwd_s": 4.3486,
+            "train_update_s": 10.3539,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 109.8294,
+            "rollout_share": 0.8423,
+            "reward_share": 0.0132,
+            "logprob_share": 0.0396,
+            "train_share": 0.0943,
+            "sync_share": 0.0106,
+            "total_response_tokens": 262144,
+            "prompts_per_hour": 4195.6
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=4)",
+          "paradigm": "grpo",
+          "group_size": 4,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 400.0,
+            "kv_cache_active_gib": 340.0,
+            "per_gpu_kv_gib": 5.31,
+            "per_gpu_static_plus_kv_gib": 23.65,
+            "hbm_headroom_gib_per_gpu": 56.35
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 99.6412,
+            "rollout_s": 99.9048,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 11.5964,
+            "train_update_s": 20.7078,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 133.4256,
+            "rollout_share": 0.7488,
+            "reward_share": 0.0004,
+            "logprob_share": 0.0869,
+            "train_share": 0.1552,
+            "sync_share": 0.0087,
+            "total_response_tokens": 1048576,
+            "prompts_per_hour": 3453.6
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=8)",
+          "paradigm": "grpo",
+          "group_size": 8,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 800.0,
+            "kv_cache_active_gib": 660.0,
+            "per_gpu_kv_gib": 10.31,
+            "per_gpu_static_plus_kv_gib": 28.65,
+            "hbm_headroom_gib_per_gpu": 51.35
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 109.5156,
+            "rollout_s": 109.7792,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 23.1927,
+            "train_update_s": 41.4156,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 175.6041,
+            "rollout_share": 0.6252,
+            "reward_share": 0.0003,
+            "logprob_share": 0.1321,
+            "train_share": 0.2358,
+            "sync_share": 0.0066,
+            "total_response_tokens": 2097152,
+            "prompts_per_hour": 2624.1
+          }
+        },
+        {
+          "label": "GRPO (rule verifier, G=16)",
+          "paradigm": "grpo",
+          "group_size": 16,
+          "memory": {
+            "actor_gib": 1043.08,
+            "critic_gib": 0.0,
+            "ref_gib": 130.39,
+            "rm_gib": 0.0,
+            "total_static_gib": 1173.47,
+            "per_gpu_static_gib": 18.34,
+            "kv_cache_no_prefix_gib": 1600.0,
+            "kv_cache_active_gib": 1300.0,
+            "per_gpu_kv_gib": 20.31,
+            "per_gpu_static_plus_kv_gib": 38.65,
+            "hbm_headroom_gib_per_gpu": 41.35
+          },
+          "timing": {
+            "rollout_prefill_s": 0.2636,
+            "rollout_decode_s": 129.268,
+            "rollout_s": 129.5315,
+            "reward_s": 0.05,
+            "logprob_and_value_fwd_s": 46.3854,
+            "train_update_s": 82.8311,
+            "weight_sync_s": 1.1667,
+            "total_step_s": 259.9648,
+            "rollout_share": 0.4983,
+            "reward_share": 0.0002,
+            "logprob_share": 0.1784,
+            "train_share": 0.3186,
+            "sync_share": 0.0045,
+            "total_response_tokens": 4194304,
+            "prompts_per_hour": 1772.5
+          }
+        }
+      ]
+    },
+    "cluster_70b_32gpu_stress": [
+      {
+        "label": "70B PPO (32x H100, no offload)",
+        "paradigm": "ppo",
+        "group_size": 1,
+        "memory": {
+          "actor_gib": 1043.08,
+          "critic_gib": 1043.08,
+          "ref_gib": 130.39,
+          "rm_gib": 130.39,
+          "total_static_gib": 2346.93,
+          "per_gpu_static_gib": 73.34,
+          "kv_cache_no_prefix_gib": 100.0,
+          "kv_cache_active_gib": 100.0,
+          "per_gpu_kv_gib": 3.12,
+          "per_gpu_static_plus_kv_gib": 76.47,
+          "hbm_headroom_gib_per_gpu": 3.53
+        },
+        "timing": {
+          "rollout_prefill_s": 0.5271,
+          "rollout_decode_s": 95.2595,
+          "rollout_s": 95.7866,
+          "reward_s": 2.8991,
+          "logprob_and_value_fwd_s": 8.6973,
+          "train_update_s": 20.7078,
+          "weight_sync_s": 1.1667,
+          "total_step_s": 129.2574,
+          "rollout_share": 0.7411,
+          "reward_share": 0.0224,
+          "logprob_share": 0.0673,
+          "train_share": 0.1602,
+          "sync_share": 0.009,
+          "total_response_tokens": 262144,
+          "prompts_per_hour": 3565.0
+        }
+      },
+      {
+        "label": "70B GRPO G=8 (32x H100, no offload)",
+        "paradigm": "grpo",
+        "group_size": 8,
+        "memory": {
+          "actor_gib": 1043.08,
+          "critic_gib": 0.0,
+          "ref_gib": 130.39,
+          "rm_gib": 0.0,
+          "total_static_gib": 1173.47,
+          "per_gpu_static_gib": 36.67,
+          "kv_cache_no_prefix_gib": 800.0,
+          "kv_cache_active_gib": 660.0,
+          "per_gpu_kv_gib": 20.62,
+          "per_gpu_static_plus_kv_gib": 57.3,
+          "hbm_headroom_gib_per_gpu": 22.7
+        },
+        "timing": {
+          "rollout_prefill_s": 0.5271,
+          "rollout_decode_s": 129.8354,
+          "rollout_s": 130.3625,
+          "reward_s": 0.05,
+          "logprob_and_value_fwd_s": 46.3854,
+          "train_update_s": 82.8311,
+          "weight_sync_s": 1.1667,
+          "total_step_s": 260.7958,
+          "rollout_share": 0.4999,
+          "reward_share": 0.0002,
+          "logprob_share": 0.1779,
+          "train_share": 0.3176,
+          "sync_share": 0.0045,
+          "total_response_tokens": 2097152,
+          "prompts_per_hour": 1766.9
+        }
+      }
+    ],
+    "old_logprob_bypass_ablation": [
+      {
+        "label": "70B GRPO G=8 long-tail (recompute old_log_prob)",
+        "paradigm": "grpo",
+        "group_size": 8,
+        "memory": {
+          "actor_gib": 1043.08,
+          "critic_gib": 0.0,
+          "ref_gib": 130.39,
+          "rm_gib": 0.0,
+          "total_static_gib": 1173.47,
+          "per_gpu_static_gib": 18.34,
+          "kv_cache_no_prefix_gib": 800.0,
+          "kv_cache_active_gib": 660.0,
+          "per_gpu_kv_gib": 10.31,
+          "per_gpu_static_plus_kv_gib": 28.65,
+          "hbm_headroom_gib_per_gpu": 51.35
+        },
+        "timing": {
+          "rollout_prefill_s": 0.2636,
+          "rollout_decode_s": 109.5156,
+          "rollout_s": 109.7792,
+          "reward_s": 0.05,
+          "logprob_and_value_fwd_s": 23.1927,
+          "train_update_s": 41.4156,
+          "weight_sync_s": 1.1667,
+          "total_step_s": 175.6041,
+          "rollout_share": 0.6252,
+          "reward_share": 0.0003,
+          "logprob_share": 0.1321,
+          "train_share": 0.2358,
+          "sync_share": 0.0066,
+          "total_response_tokens": 2097152,
+          "prompts_per_hour": 2624.1
+        }
+      },
+      {
+        "label": "70B GRPO G=8 long-tail (bypass_mode)",
+        "paradigm": "grpo",
+        "group_size": 8,
+        "memory": {
+          "actor_gib": 1043.08,
+          "critic_gib": 0.0,
+          "ref_gib": 130.39,
+          "rm_gib": 0.0,
+          "total_static_gib": 1173.47,
+          "per_gpu_static_gib": 18.34,
+          "kv_cache_no_prefix_gib": 800.0,
+          "kv_cache_active_gib": 660.0,
+          "per_gpu_kv_gib": 10.31,
+          "per_gpu_static_plus_kv_gib": 28.65,
+          "hbm_headroom_gib_per_gpu": 51.35
+        },
+        "timing": {
+          "rollout_prefill_s": 0.2636,
+          "rollout_decode_s": 109.5156,
+          "rollout_s": 109.7792,
+          "reward_s": 0.05,
+          "logprob_and_value_fwd_s": 11.5964,
+          "train_update_s": 41.4156,
+          "weight_sync_s": 1.1667,
+          "total_step_s": 164.0078,
+          "rollout_share": 0.6694,
+          "reward_share": 0.0003,
+          "logprob_share": 0.0707,
+          "train_share": 0.2525,
+          "sync_share": 0.0071,
+          "total_response_tokens": 2097152,
+          "prompts_per_hour": 2809.6
+        }
+      }
+    ]
+  }
+}

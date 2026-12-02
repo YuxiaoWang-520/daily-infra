@@ -1,0 +1,83 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/utils.py#L27-L108
+    27	class Role(Enum):
+    28	    """
+    29	    To create more roles dynamically, you can subclass Role and add new members
+    30	    """
+    31	
+    32	    Actor = 0
+    33	    Rollout = 1
+    34	    ActorRollout = 2
+    35	    Critic = 3
+    36	    RefPolicy = 4
+    37	    RewardModel = 5
+    38	    ActorRolloutRef = 6
+    39	    Env = 7
+    40	    TeacherModel = 8
+    41	
+    42	    def __str__(self):
+    43	        return self._get_role_string()
+    44	
+    45	    def _get_role_string(self):
+    46	        role_mapping = {
+    47	            Role.Actor: "actor",
+    48	            Role.Rollout: "rollout",
+    49	            Role.ActorRollout: "actor_rollout",
+    50	            Role.Critic: "critic",
+    51	            Role.RefPolicy: "ref",
+    52	            Role.RewardModel: "rm",
+    53	            Role.ActorRolloutRef: "actor_rollout_ref",
+    54	            Role.TeacherModel: "teacher",
+    55	        }
+    56	        return role_mapping.get(self, self.name.lower())
+    57	
+    58	    @classmethod
+    59	    def from_string(cls, name: str):
+    60	        string_mapping = {
+    61	            "actor": cls.Actor,
+    62	            "rollout": cls.Rollout,
+    63	            "actor_rollout": cls.ActorRollout,
+    64	            "critic": cls.Critic,
+    65	            "ref": cls.RefPolicy,
+    66	            "rm": cls.RewardModel,
+    67	            "actor_rollout_ref": cls.ActorRolloutRef,
+    68	        }
+    69	        role = string_mapping.get(name.lower())
+    70	        if role is None:
+    71	            raise ValueError(f"No Role found for string: {name}")
+    72	        return role
+    73	
+    74	
+    75	def need_reference_policy(
+    76	    config: DictConfig,
+    77	) -> bool:
+    78	    """Given the config, do we need ref policy."""
+    79	    return config.algorithm.get("use_kl_in_reward", False) or config.actor_rollout_ref.actor.use_kl_loss
+    80	
+    81	
+    82	def need_teacher_policy(
+    83	    config: DictConfig,
+    84	) -> bool:
+    85	    """Given the config, do we need distillation policy."""
+    86	    return is_distillation_enabled(config.get("distillation"))
+    87	
+    88	
+    89	def need_reward_model(
+    90	    config: DictConfig,
+    91	) -> bool:
+    92	    """Given the config, do we need reward model."""
+    93	    return config.reward.reward_model.enable
+    94	
+    95	
+    96	def need_critic(config: DictConfig) -> bool:
+    97	    """Given a config, do we need critic."""
+    98	    if config.critic.enable is not None:
+    99	        return bool(config.critic.enable)
+   100	    elif config.algorithm.adv_estimator == AdvantageEstimator.GAE:
+   101	        return True
+   102	    else:
+   103	        warnings.warn(
+   104	            "Disabled critic as algorithm.adv_estimator != gae. If it is not intended, please set critic.enable=True",
+   105	            stacklevel=2,
+   106	        )
+   107	        return False
+   108	

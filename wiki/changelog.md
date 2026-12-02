@@ -7,6 +7,10 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | `10.04` | — | [第 10 章](10-post-training-and-rl-infra/README.md) | [为什么在线 RL 经常大部分时间卡在少数长尾样本生成，异步流水线与 off-policy 策略陈旧度如何权衡？](10-post-training-and-rl-infra/04-long-tail-rollout-async-rl-pipeline/README.md) |
+| 2026-12-02 | `10.03` | — | [第 10 章](10-post-training-and-rl-infra/README.md) | [每次参数更新后，训练引擎分片权重怎样高效同步给不同并行度的 Rollout 推理引擎？](10-post-training-and-rl-infra/03-weight-sync-resharding-training-to-rollout/README.md) |
+| 2026-12-02 | `10.02` | — | [第 10 章](10-post-training-and-rl-infra/README.md) | [RL 训练里 Rollout 推理引擎与训练引擎该共置（Colocate）还是分离，显存卸载与切换成本怎么算？](10-post-training-and-rl-infra/02-colocated-vs-disaggregated-offloading/README.md) |
+| 2026-12-02 | `10.01` | — | [第 10 章](10-post-training-and-rl-infra/README.md) | [从 SFT／DPO 到在线 RL（PPO／GRPO），为什么系统架构会从单一训练循环变成多角色协同引擎？](10-post-training-and-rl-infra/01-sft-dpo-ppo-grpo-system-architecture/README.md) |
 | 2026-12-02 | `09.04` | — | [第 9 章](09-networking-and-rdma/README.md) | [NCCL 怎样探测拓扑并选择 Ring／Tree／NVLS 与 LL／Simple 协议，跨机带宽掉速时怎么定位调优？](09-networking-and-rdma/04-nccl-topology-algorithms-tuning/README.md) |
 | 2026-12-02 | `09.03` | — | [第 9 章](09-networking-and-rdma/README.md) | [RoCEv2 无损网络里 PFC、ECN／DCQCN 与多路径负载均衡怎样避免丢包、拥塞与死锁？](09-networking-and-rdma/03-lossless-network-pfc-ecn-load-balancing/README.md) |
 | 2026-12-02 | `09.02` | — | [第 9 章](09-networking-and-rdma/README.md) | [跨机通信为什么需要 RDMA（RoCE／IB），QP、MR 与 GPUDirect RDMA 怎样省去内核和 CPU 拷贝？](09-networking-and-rdma/02-rdma-verbs-qp-mr-gpudirect/README.md) |

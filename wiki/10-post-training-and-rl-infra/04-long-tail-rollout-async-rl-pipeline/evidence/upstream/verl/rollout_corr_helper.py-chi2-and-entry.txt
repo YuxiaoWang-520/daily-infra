@@ -1,0 +1,84 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/rollout_corr_helper.py (lines 1025,1105)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+  1025	        # Positive value means training assigns lower probability (higher PPL) than rollout
+  1026	        log_ppl_diff = mean_log_prob_rollout - mean_log_prob_training
+  1027	        metrics["log_ppl_diff"] = verl_F.masked_mean(log_ppl_diff, seq_valid_mask).detach().item()
+  1028	        metrics["log_ppl_abs_diff"] = verl_F.masked_mean(log_ppl_diff.abs(), seq_valid_mask).detach().item()
+  1029	        metrics["log_ppl_diff_max"] = log_ppl_diff.masked_fill(~seq_valid_mask, float("-inf")).max().detach().item()
+  1030	        metrics["log_ppl_diff_min"] = log_ppl_diff.masked_fill(~seq_valid_mask, float("inf")).min().detach().item()
+  1031	
+  1032	        # 2e. PPL ratio (how much higher is training PPL vs rollout PPL)
+  1033	        # Compute per-sequence ratio first, then average
+  1034	        # For numerical stability, compute in log space using log_ppl_diff
+  1035	        # Note: log_ppl_diff = log(ppl_ratio), so ppl_ratio = exp(log_ppl_diff)
+  1036	        # This is the inverse of geometric IS: ppl_ratio_i = 1 / geometric_is_i for each sequence
+  1037	        ppl_ratio = verl_F.masked_mean(torch.exp(log_ppl_diff), seq_valid_mask)  # mean(ppl_ratio_i)
+  1038	        metrics["ppl_ratio"] = ppl_ratio.detach().item()
+  1039	
+  1040	        # 2f. Chi-squared divergence: χ²(π_training || π_rollout) = E_μ[ρ²] - 1
+  1041	        # where ρ = π_training / π_rollout and μ = π_rollout (rollout distribution)
+  1042	        # This measures the variance of importance sampling weights
+  1043	        # Token-level: E_token[ρ²] - 1 (averaged over all tokens)
+  1044	        log_ratio_safe = torch.clamp(log_ratio, min=-SAFETY_BOUND, max=SAFETY_BOUND)
+  1045	        rho_token = torch.exp(log_ratio_safe)  # ρ = π_training / π_rollout (token-level)
+  1046	        rho_squared_token = rho_token.square()
+  1047	        chi2_token = verl_F.masked_mean(rho_squared_token, response_mask) - 1.0
+  1048	        metrics["chi2_token"] = chi2_token.detach().item()
+  1049	
+  1050	        # Sequence-level: E_seq[(Π ρ_t)²] - 1 = E_seq[exp(2 * Σ log ρ_t)] - 1
+  1051	        log_ratio_sum = verl_F.masked_sum(log_ratio, response_mask, axis=-1)  # Σ log ρ_t per sequence
+  1052	        log_ratio_sum_safe = torch.clamp(log_ratio_sum, min=-SAFETY_BOUND, max=SAFETY_BOUND)
+  1053	        rho_squared_seq = torch.exp(2.0 * log_ratio_sum_safe)  # (Π ρ_t)²
+  1054	        chi2_seq = verl_F.masked_mean(rho_squared_seq, seq_valid_mask) - 1.0
+  1055	        metrics["chi2_seq"] = chi2_seq.detach().item()
+  1056	
+  1057	    return metrics
+  1058	
+  1059	
+  1060	def compute_rollout_correction_and_add_to_batch(
+  1061	    batch: DataProto, rollout_corr_config: RolloutCorrectionConfig
+  1062	) -> tuple[DataProto, dict]:
+  1063	    """Compute rollout correction weights and apply rejection sampling.
+  1064	
+  1065	    Computes importance sampling weights to correct for off-policy issues between
+  1066	    rollout and training policies. Applies rejection sampling by modifying response_mask.
+  1067	    Always updates response_mask; conditionally adds IS weights.
+  1068	
+  1069	    Key behavior:
+  1070	    - response_mask: ALWAYS updated with rejection (RS exclusions removed from training)
+  1071	    - rollout_is_weights: Added to batch ONLY if rollout_is parameter is set
+  1072	
+  1073	    This separation ensures:
+  1074	    - Rejection works independently of IS weight application
+  1075	    - Metrics can be monitored before enabling IS weight correction
+  1076	
+  1077	    Args:
+  1078	        batch: DataProto with old_log_probs, rollout_log_probs, response_mask
+  1079	
+  1080	    Returns:
+  1081	        Tuple of (updated_batch, metrics):
+  1082	            updated_batch: Batch with modified response_mask (always) and rollout_is_weights (if enabled)
+  1083	            metrics: Dict of IS and off-policy metrics, all with "rollout_corr/" prefix
+  1084	
+  1085	    Note:
+  1086	        The implementation is copied from szrlee <szrlee@gmail.com>.
+  1087	    """
+  1088	    # Get new API parameters directly from config
+  1089	    rollout_is = rollout_corr_config.get("rollout_is", None)
+  1090	    rollout_is_threshold = rollout_corr_config.get("rollout_is_threshold", 2.0)
+  1091	    rollout_is_batch_normalize = rollout_corr_config.get("rollout_is_batch_normalize", False)
+  1092	    rollout_rs = rollout_corr_config.get("rollout_rs", None)
+  1093	    rollout_rs_threshold = rollout_corr_config.get("rollout_rs_threshold", None)
+  1094	
+  1095	    # Compute IS weights and get modified response_mask
+  1096	    rollout_is_weights, modified_response_mask, rollout_corr_metrics = compute_rollout_correction_and_rejection_mask(
+  1097	        old_log_prob=batch.batch["old_log_probs"],
+  1098	        rollout_log_prob=batch.batch["rollout_log_probs"],
+  1099	        response_mask=batch.batch["response_mask"],
+  1100	        rollout_is=rollout_is,
+  1101	        rollout_is_threshold=rollout_is_threshold,
+  1102	        rollout_is_batch_normalize=rollout_is_batch_normalize,
+  1103	        rollout_rs=rollout_rs,
+  1104	        rollout_rs_threshold=rollout_rs_threshold,
+  1105	    )

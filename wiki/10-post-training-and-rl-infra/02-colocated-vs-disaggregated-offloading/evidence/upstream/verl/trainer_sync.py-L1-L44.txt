@@ -1,0 +1,48 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_sync.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L1-L44 (total 44 lines)
+
+    1: # Copyright 2024 Bytedance Ltd. and/or its affiliates
+    2: #
+    3: # Licensed under the Apache License, Version 2.0 (the "License");
+    4: # you may not use this file except in compliance with the License.
+    5: # You may obtain a copy of the License at
+    6: #
+    7: #     http://www.apache.org/licenses/LICENSE-2.0
+    8: #
+    9: # Unless required by applicable law or agreed to in writing, software
+   10: # distributed under the License is distributed on an "AS IS" BASIS,
+   11: # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   12: # See the License for the specific language governing permissions and
+   13: # limitations under the License.
+   14: import logging
+   15: import os
+   16: 
+   17: from verl.trainer.ppo.v1.trainer_base import PPOTrainer, register_trainer
+   18: from verl.utils.debug import marked_timer
+   19: 
+   20: logger = logging.getLogger(__name__)
+   21: logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "INFO"))
+   22: 
+   23: 
+   24: @register_trainer("sync")
+   25: class PPOTrainerSync(PPOTrainer):
+   26:     """Synchronous PPO trainer
+   27:     1. Trainer and rollout are colocated
+   28:     2. Partial rollout is disabled
+   29:     """
+   30: 
+   31:     def on_init_end(self):
+   32:         # update weights after loading checkpoint
+   33:         self.checkpoint_manager.update_weights(self.global_steps)
+   34: 
+   35:     def on_step_end(self):
+   36:         with marked_timer("update_weights", self.timing_raw, color="red"):
+   37:             # wake up all replicas to update weights
+   38:             self.checkpoint_manager.update_weights(self.global_steps)
+   39: 
+   40:     def on_sample_end(self):
+   41:         # sleep all replicas to discard weights and kv cache
+   42:         self.checkpoint_manager.sleep_replicas()
+   43:         if self.curr_step_profile:
+   44:             self._stop_rollout_profiling()

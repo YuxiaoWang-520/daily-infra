@@ -1,0 +1,30 @@
+{
+  "repository": "volcengine/verl",
+  "remote_url": "https://github.com/volcengine/verl.git",
+  "branch": "origin/main",
+  "commit_sha": "60340a1e25d2069f6ab47cbc46ea1bce79cbee66",
+  "version_file": "0.10.0.dev",
+  "commit_date": "2026-12-02T13:18:39+08:00",
+  "fetched_at": "2026-12-02T15:27:22+08:00",
+  "verified_at": "2026-12-02T16:53:20+08:00",
+  "license": "Apache-2.0",
+  "cache_path": ".cache/upstream/verl (read-only shallow blobless clone)",
+  "notes": "origin/main development snapshot (0.10.0.dev); v1 async trainers (separate_async, colocate_async) and rollout_corr_helper are verified directly from this commit rather than assumed stable release defaults.",
+  "extracted_snippets": [
+    "trainer_separate_async.py-init.txt",
+    "trainer_separate_async.py-decoupled-old-log-prob.txt",
+    "trainer_separate_async.py-switch-and-sync.txt",
+    "trainer_colocate_async.py-partial-rollout.txt",
+    "replay_buffer.py-matrix-doc.txt",
+    "replay_buffer.py-dapo-and-selection.txt",
+    "replay_buffer.py-async-staleness.txt",
+    "llm_server.py-partial-rollout-resume.txt",
+    "agent_loop.py-coroutine-fanout.txt",
+    "agent_loop_tq.py-version-tags.txt",
+    "rollout_corr_helper.py-tis-icepop.txt",
+    "rollout_corr_helper.py-is-metrics.txt",
+    "rollout_corr_helper.py-chi2-and-entry.txt",
+    "core_algos.py-ppo-rollout-is.txt",
+    "ppo_trainer.yaml-v1-async-defaults.txt"
+  ]
+}

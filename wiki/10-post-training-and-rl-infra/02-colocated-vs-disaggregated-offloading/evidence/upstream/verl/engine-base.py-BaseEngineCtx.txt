@@ -1,0 +1,57 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine/base.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L248-L260, L315-L353 (total 460 lines)
+
+  248:     def to(self, device: str, model: bool = True, optimizer: bool = True, grad: bool = True):
+  249:         """
+  250:         Move model parameters, optimizer states, or both to the specified device.
+  251: 
+  252:         Args:
+  253:             device: Target device identifier.
+  254:             model: If True, move the model.
+  255:             optimizer: If True, move the optimizer states.
+  256:             grad: If True, move the gradient buffer.
+  257:         """
+  258:         if grad:
+  259:             assert model, "Gradient buffers must be moved to device along with model parameters"
+  260: 
+# --- L315-L353 ---
+  315: class BaseEngineCtx:
+  316:     def __init__(self, engine: BaseEngine, mode, **kwargs):
+  317:         """Base Engine context that handles load and offload
+  318: 
+  319:         Args:
+  320:             engine:
+  321:             **kwargs:
+  322:         """
+  323:         self.engine = engine
+  324:         self.mode = mode
+  325:         assert self.mode in ("train", "eval")
+  326:         self.disable_auto_offload = kwargs.pop("disable_auto_offload", False)
+  327:         self.zero_grad_on_exit = kwargs.pop("zero_grad_on_exit", True)
+  328: 
+  329:     def _context_switch(self, device):
+  330:         if self.disable_auto_offload:
+  331:             return
+  332:         if device != "cpu":
+  333:             if not self.engine.is_param_offload_enabled and not self.engine.is_optimizer_offload_enabled:
+  334:                 return
+  335:         if self.mode == "eval":
+  336:             self.engine.to(device=device, model=self.engine.is_param_offload_enabled, optimizer=False, grad=False)
+  337:         elif self.mode == "train":
+  338:             self.engine.to(
+  339:                 device=device,
+  340:                 model=self.engine.is_param_offload_enabled,
+  341:                 optimizer=self.engine.is_optimizer_offload_enabled,
+  342:                 grad=self.engine.is_param_offload_enabled,
+  343:             )
+  344: 
+  345:     def __enter__(self):
+  346:         self.engine.mode = self.mode
+  347:         self._context_switch(get_device_name())
+  348: 
+  349:     def __exit__(self, exc_type, exc_val, exc_tb):
+  350:         self._context_switch("cpu")
+  351:         self.engine.mode = None
+  352: 
+  353: 

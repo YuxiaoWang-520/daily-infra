@@ -1,0 +1,171 @@
+{
+  "repository": "https://github.com/volcengine/verl.git",
+  "branch": "origin/main",
+  "commit_sha": "60340a1e25d2069f6ab47cbc46ea1bce79cbee66",
+  "commit_date": "2026-12-02 13:18:39 +0800",
+  "fetched_at": "2026-12-02T15:27:22+08:00",
+  "license": "Apache-2.0",
+  "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "snippets": [
+    {
+      "file": "verl/workers/config/disaggregation.py",
+      "ranges": [
+        "L1-L85"
+      ],
+      "output": "disaggregation.py-L1-L85.txt",
+      "full_file_lines": 85,
+      "full_file_sha256": "0201331365475fed2ebd171d82ae638fe9d2006f6a4b466dd1e4d9331f03aec7",
+      "snippet_sha256": "f67d2c311cbdb3553477f842918d13abd0ce4af8ff9bfb4c76deb94f194bd092",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/config/disaggregation.py#L1-L85"
+    },
+    {
+      "file": "verl/trainer/ppo/v1/trainer_sync.py",
+      "ranges": [
+        "L1-L44"
+      ],
+      "output": "trainer_sync.py-L1-L44.txt",
+      "full_file_lines": 44,
+      "full_file_sha256": "bc805f2990910f29e11b45c43a0687eae645cee375ab6b9a7211650022f00186",
+      "snippet_sha256": "99530710aea5635ec75ddc38932e1c7a2644d758368d3deea614be515b2d298f",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_sync.py#L1-L44"
+    },
+    {
+      "file": "verl/trainer/ppo/v1/trainer_colocate_async.py",
+      "ranges": [
+        "L1-L50"
+      ],
+      "output": "trainer_colocate_async.py-L1-L50.txt",
+      "full_file_lines": 50,
+      "full_file_sha256": "efc3fa946cfb24ce4727b5ad92d6ac7ecffd961c5afd0d9d605436c7dbf7a025",
+      "snippet_sha256": "f57255d25b92eb4914d0e0fa614f161665b6c6645362738072f43b1fd0da2713",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_colocate_async.py#L1-L50"
+    },
+    {
+      "file": "verl/trainer/ppo/v1/trainer_separate_async.py",
+      "ranges": [
+        "L40-L232",
+        "L260-L461"
+      ],
+      "output": "trainer_separate_async.py-hybrid-switch.txt",
+      "full_file_lines": 461,
+      "full_file_sha256": "5cecf1fd2a30c63f4424fdd39b7430fbc361bf6ca433f3caf5932de5d5bd60db",
+      "snippet_sha256": "0e8824602148092bc9338fc52d2e3d2b7ba63a043e8f26d03c555d8705564a9f",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_separate_async.py#L40-L232"
+    },
+    {
+      "file": "verl/trainer/ppo/v1/trainer_base.py",
+      "ranges": [
+        "L505-L545",
+        "L630-L681"
+      ],
+      "output": "trainer_base.py-step-loop.txt",
+      "full_file_lines": 2184,
+      "full_file_sha256": "dd30c1228fac77e2adbf0866d1cdf6f484eac7b43106fb1d79591a17079a1139",
+      "snippet_sha256": "54c47824b16e894c3be3c91137b71717a4e5e3d39289db89a4549753331ba205",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_base.py#L505-L545"
+    },
+    {
+      "file": "verl/workers/engine_workers.py",
+      "ranges": [
+        "L804-L931"
+      ],
+      "output": "engine_workers.py-colocate-update-weights.txt",
+      "full_file_lines": 942,
+      "full_file_sha256": "2dfcbad42cce6635116f9f80f2038d33a6eafa7c4c666b2c0402bb6f5741779c",
+      "snippet_sha256": "76bc89f3c5e212768b58e6a2f29ee5a647fb10458a13c2ada1686b9a40ac2a6b",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine_workers.py#L804-L931"
+    },
+    {
+      "file": "verl/utils/fsdp_utils.py",
+      "ranges": [
+        "L168-L253"
+      ],
+      "output": "fsdp_utils.py-offload-load.txt",
+      "full_file_lines": 1251,
+      "full_file_sha256": "a9ae567a7c5a454b38ddd8d83028e8998d897b4395b786d0d63e56de24723230",
+      "snippet_sha256": "696c36d393cc47097e3c665a53f176b8d61ae5f1ca0e1ffb339ac430f2ff5f5d",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/utils/fsdp_utils.py#L168-L253"
+    },
+    {
+      "file": "verl/workers/engine/base.py",
+      "ranges": [
+        "L248-L260",
+        "L315-L353"
+      ],
+      "output": "engine-base.py-BaseEngineCtx.txt",
+      "full_file_lines": 460,
+      "full_file_sha256": "d2cc65110b8f380f51f2b90dbd6b36004ddbeb70e59ecde7587fcb9005715770",
+      "snippet_sha256": "e650ac9291b590462791ca7b00e52b6c7543b3d8533f0f15e7fd7e3999910c85",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine/base.py#L248-L260"
+    },
+    {
+      "file": "verl/workers/engine/fsdp/transformer_impl.py",
+      "ranges": [
+        "L590-L605",
+        "L800-L830",
+        "L1064-L1107"
+      ],
+      "output": "fsdp-transformer_impl.py-modes.txt",
+      "full_file_lines": 1676,
+      "full_file_sha256": "a6e66e4ed4af22686506c78081ba46606d18682c919888eb710d410c4173612c",
+      "snippet_sha256": "2af841337d35b533e3abcd4f65ec56b9797b47927fc34e971b2999f880605ee8",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine/fsdp/transformer_impl.py#L590-L605"
+    },
+    {
+      "file": "verl/workers/rollout/vllm_rollout/vllm_rollout.py",
+      "ranges": [
+        "L191-L204"
+      ],
+      "output": "vllm_rollout.py-resume-release.txt",
+      "full_file_lines": 295,
+      "full_file_sha256": "0c9273119fcca8b638b3273b17ef5cfae259afbcc3c1774c379248a64138c751",
+      "snippet_sha256": "3ddd091f37db871254a75dac9a981fa51fca7298b20b44984572265e422362ae",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_rollout.py#L191-L204"
+    },
+    {
+      "file": "verl/workers/rollout/vllm_rollout/vllm_async_server.py",
+      "ranges": [
+        "L1034-L1126",
+        "L1646-L1713"
+      ],
+      "output": "vllm_async_server.py-sleep-wake.txt",
+      "full_file_lines": 1940,
+      "full_file_sha256": "f92cef5bca1a5fffed19f40941d9e9709ba2fdf3644ec6a593999a76805f849e",
+      "snippet_sha256": "9fbe4e92686c0ec0819b0d4b86cabe793e365747131a6b3be011643229d1efd5",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/rollout/vllm_rollout/vllm_async_server.py#L1034-L1126"
+    },
+    {
+      "file": "verl/trainer/config/config.py",
+      "ranges": [
+        "L71-L88"
+      ],
+      "output": "config.py-HybridRolloutSwitchConfig.txt",
+      "full_file_lines": 124,
+      "full_file_sha256": "e4818cf00afe41b4e19d1244b1f42c7383fae25806b749aafcdb8efe0b42695f",
+      "snippet_sha256": "63e336c2be0de161dffc97d2cfd657ca8c3b1684b689643eb9eca5826954fe7e",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/config/config.py#L71-L88"
+    },
+    {
+      "file": "verl/workers/config/engine.py",
+      "ranges": [
+        "L76-L100"
+      ],
+      "output": "engine.py-offload-config.txt",
+      "full_file_lines": 755,
+      "full_file_sha256": "0e0c0700e2358e28902cb5ff52241274450bb44d41b5b800d8366039120a40c1",
+      "snippet_sha256": "80767612a08c787a1b907f90e07aa545dc36e780f66a488af7681d091a39ff1a",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/config/engine.py#L76-L100"
+    },
+    {
+      "file": "verl/workers/config/rollout.py",
+      "ranges": [
+        "L250-L268"
+      ],
+      "output": "rollout.py-memory-config.txt",
+      "full_file_lines": 456,
+      "full_file_sha256": "d1ec50cc6bb96f7cb8ad2e151c3b653997c3c6670dd213fe01bb77963ae78a90",
+      "snippet_sha256": "ddd56399df1d2cd7cacede3e50d879f32d759b4f398ba904d7bfd2a56af8e537",
+      "permalink": "https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/config/rollout.py#L250-L268"
+    }
+  ]
+}

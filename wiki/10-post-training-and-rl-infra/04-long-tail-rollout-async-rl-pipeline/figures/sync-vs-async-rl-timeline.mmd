@@ -1,0 +1,22 @@
+flowchart TD
+    subgraph S1["模式 A：同步屏障（Sync Barrier，staleness = 0）"]
+        A1["64 个 Prompt / 512 条轨迹并发解码"] --> A2["前 488 条（95.3%）在 2,500 tokens 内结束"]
+        A2 --> A3["4 条 16,000-token 拖尾占据后 13,500 ticks（99.2% 槽位空转）"]
+        A3 --> A4["全局屏障后整批训练（Train）与权重同步（Sync v0 -> v1）"]
+    end
+
+    subgraph S2["模式 B：共置部分生成（Partial Rollout，Kimi k1.5 / verl colocate_async）"]
+        B1["预取 1.5x Prompt 池并发解码"] --> B2["凑满 64 组即触发 abort_replicas（保留长轨迹已生成前缀）"]
+        B2 --> B3["sleep_replicas 释放显存 -> 训练更新 -> 同步权重（v0 -> v1）"]
+        B3 --> B4["resume_generation_replicas：长轨迹携带前缀续写（形成混合策略轨迹）"]
+    end
+
+    subgraph S3["模式 C：有界陈旧度全异步解耦（Decoupled Async，AReaL / verl separate_async）"]
+        C1["独立 Rollout GPU 池持续流式生成，打标 start_version / log_probs"] --> C2["TransferQueue / ReplayBuffer（按 max_off_policy_threshold 截流：wait 或 drop）"]
+        C2 --> C3["独立 Trainer GPU 池并行训练：三策略解耦（pi_rollout / pi_old / pi_theta）"]
+        C3 --> C4["截断 IS（TIS）修正 Drift 1，PPO Clip 控制 Drift 2，周期权重同步"]
+        C4 -.->|"异步权重推送（更新 rollout_version）"| C1
+    end
+
+    S1 --> S2
+    S2 --> S3

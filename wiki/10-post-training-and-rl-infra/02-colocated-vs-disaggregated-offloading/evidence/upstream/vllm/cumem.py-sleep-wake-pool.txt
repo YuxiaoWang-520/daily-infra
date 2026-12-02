@@ -1,0 +1,339 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/device_allocator/cumem.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L62-L170, L266-L490 (total 490 lines)
+
+   62: class CuMemAllocator:
+   63:     """A singleton class that manages a memory pool for CUDA tensors.
+   64:     The memory in this pool can be offloaded or discarded when the
+   65:     allocator sleeps.
+   66: 
+   67:     Inside the `use_memory_pool(tag)` context, all tensors created will
+   68:     be allocated in the memory pool, and has the same tag as the
+   69:     tag passed to the context.
+   70: 
+   71:     When we call `sleep`, all tensors with the specified tag will be
+   72:     offloaded to CPU memory, and the rest of the tensors will be discarded.
+   73:     When we call `wake_up`, all tensors that are previously offloaded
+   74:     will be loaded back to GPU memory, and the rest of the tensors will
+   75:     have empty memory (zeroed on ROCm).
+   76: 
+   77:     The `_create_and_map`, `_unmap_and_release`, `_create_cpu_backup`,
+   78:     `_release_cpu_backup`, `_copy`, `_get_pluggable_allocator`, and
+   79:     `_use_memory_pool_with_allocator` methods are subclass hooks for
+   80:     out-of-tree device allocators. Their names and signatures form the
+   81:     subclassing contract; renaming them or changing their signatures is
+   82:     a breaking change.
+   83: 
+   84:     Why it needs to be a singleton?
+   85:     When allocated tensors are garbage collected, PyTorch will call
+   86:     the free callback, which will call the `python_free_callback` method.
+   87:     The C-extension uses a global variable to store the function of an
+   88:     instance of this class. If we create multiple instances of this class,
+   89:     the global variable will be overwritten and the free callback will
+   90:     not work as expected.
+   91:     """
+   92: 
+   93:     instance: "CuMemAllocator | None" = None
+   94:     default_tag: str = "default"
+   95: 
+   96:     @staticmethod
+   97:     def get_instance() -> "CuMemAllocator":
+   98:         """CuMemAllocator is a singleton class.
+   99:         We cannot call the constructor directly.
+  100:         Call this method to get the instance.
+  101:         """
+  102:         assert cumem_available, "cumem allocator is not available"
+  103:         if CuMemAllocator.instance is None:
+  104:             CuMemAllocator.instance = CuMemAllocator()
+  105:             # Ensure MemPool/allocator wrappers are released before interpreter
+  106:             # finalization tears down PyTorch allocator internals.
+  107:             atexit.register(CuMemAllocator._shutdown_singleton)
+  108:         return CuMemAllocator.instance
+  109: 
+  110:     @staticmethod
+  111:     def _shutdown_singleton() -> None:
+  112:         instance = CuMemAllocator.instance
+  113:         if instance is None:
+  114:             return
+  115:         try:
+  116:             instance.release_pools()
+  117:         except Exception:
+  118:             logger.exception("CuMemAllocator singleton shutdown failed")
+  119: 
+  120:     def __init__(self):
+  121:         self.pointer_to_data: dict[int, AllocationData] = {}
+  122:         self.current_tag: str = CuMemAllocator.default_tag
+  123:         self.allocator_and_pools: dict[str, list[Any]] = {}
+  124:         # Creating strong references to the two callbacks here to prevent
+  125:         # these ephemeral bound-method objects being garbage collected.
+  126:         # See discussions in https://github.com/vllm-project/vllm/pull/22724
+  127:         self.python_malloc_callback = self._python_malloc_callback
+  128:         self.python_free_callback = self._python_free_callback
+  129: 
+  130:     @staticmethod
+  131:     def _create_and_map(allocation_handle: HandleType) -> None:
+  132:         python_create_and_map(*allocation_handle)
+  133: 
+  134:     @staticmethod
+  135:     def _unmap_and_release(allocation_handle: HandleType) -> None:
+  136:         python_unmap_and_release(*allocation_handle)
+  137: 
+  138:     @staticmethod
+  139:     def _create_cpu_backup(size_in_bytes: int) -> torch.Tensor:
+  140:         backup = torch.frombuffer(
+  141:             mmap.mmap(-1, size_in_bytes, flags=mmap.MAP_PRIVATE), dtype=torch.uint8
+  142:         )
+  143:         if PIN_MEMORY:
+  144:             error = libcudart.cudaHostRegister(backup.data_ptr(), size_in_bytes)
+  145:             if error:
+  146:                 libcudart.cudaGetLastError()
+  147:                 logger.warning_once(
+  148:                     "cudaHostRegister failed (error %d); sleep mode CPU backups "
+  149:                     "fall back to pageable memory.",
+  150:                     error,
+  151:                 )
+  152:         return backup
+  153: 
+  154:     @staticmethod
+  155:     def _release_cpu_backup(backup: torch.Tensor) -> None:
+  156:         if backup.is_pinned() and libcudart.cudaHostUnregister(backup.data_ptr()):
+  157:             libcudart.cudaGetLastError()
+  158: 
+  159:     @staticmethod
+  160:     def _copy(src_ptr: int, dst_ptr: int, nbytes: int) -> None:
+  161:         """Copy `nbytes` bytes from `src_ptr` to `dst_ptr`."""
+  162:         libcudart.cudaMemcpy(dst_ptr, src_ptr, nbytes)
+  163: 
+  164:     def _get_pluggable_allocator(self) -> torch.cuda.memory.CUDAPluggableAllocator:
+  165:         init_module(self.python_malloc_callback, self.python_free_callback)
+  166:         return torch.cuda.memory.CUDAPluggableAllocator(
+  167:             lib_name, "my_malloc", "my_free"
+  168:         )
+  169: 
+  170:     @contextmanager
+# --- L266-L490 ---
+  266:     def sleep(
+  267:         self,
+  268:         offload_tags: tuple[str, ...] | str | None = None,
+  269:         discardable: Collection[int] = (),
+  270:     ) -> None:
+  271:         """Put the allocator in sleep mode.
+  272:         All data in the memory allocation with the specified tag will be
+  273:         offloaded to CPU memory, and others will be discarded.
+  274: 
+  275:         Args:
+  276:             offload_tags: The tags of the memory allocation that will be
+  277:                 offloaded. The rest of the memory allocation will be discarded.
+  278:             discardable: Addresses of tensors the caller rewrites after waking.
+  279:                 Weights allocations holding nothing else are discarded too.
+  280: 
+  281:         """
+  282:         if offload_tags is None:
+  283:             # by default, allocated tensors are offloaded
+  284:             # when the allocator sleeps
+  285:             offload_tags = (CuMemAllocator.default_tag,)
+  286:         elif isinstance(offload_tags, str):
+  287:             offload_tags = (offload_tags,)
+  288: 
+  289:         assert isinstance(offload_tags, tuple)
+  290: 
+  291:         total_bytes = 0
+  292:         backup_bytes = 0
+  293:         has_policy_conflict = False
+  294:         discarded = discardable_allocations(self.allocator_and_pools, discardable)
+  295: 
+  296:         for ptr, data in self.pointer_to_data.items():
+  297:             offload = data.tag in offload_tags and ptr not in discarded
+  298:             if data.is_asleep:
+  299:                 if offload != (data.cpu_backup_tensor is not None):
+  300:                     has_policy_conflict = True
+  301:                 continue
+  302:             total_bytes += data.handle[1]
+  303:             if offload:
+  304:                 backup_bytes += data.handle[1]
+  305:             self._put_to_sleep(ptr, data, offload)
+  306: 
+  307:         logger.info(
+  308:             "CuMemAllocator: sleep freed %.2f GiB memory in total, of which "
+  309:             "%.2f GiB is backed up in CPU and the rest %.2f GiB is discarded "
+  310:             "directly.",
+  311:             total_bytes / 1024**3,
+  312:             backup_bytes / 1024**3,
+  313:             (total_bytes - backup_bytes) / 1024**3,
+  314:         )
+  315: 
+  316:         if has_policy_conflict:
+  317:             logger.warning(
+  318:                 "CuMemAllocator: sleep cannot change the policy of "
+  319:                 "already-asleep allocations; the existing policy was kept."
+  320:             )
+  321: 
+  322:         gc.collect()
+  323:         torch.accelerator.empty_cache()
+  324: 
+  325:     def _put_to_sleep(self, ptr: int, data: AllocationData, offload: bool) -> None:
+  326:         if offload:
+  327:             if data.cpu_backup_tensor is None:
+  328:                 data.cpu_backup_tensor = self._create_cpu_backup(data.handle[1])
+  329:             cpu_ptr = data.cpu_backup_tensor.data_ptr()
+  330:             self._copy(ptr, cpu_ptr, data.handle[1])
+  331:         elif data.cpu_backup_tensor is not None:
+  332:             self._release_cpu_backup(data.cpu_backup_tensor)
+  333:             data.cpu_backup_tensor = None
+  334:         try:
+  335:             self._unmap_and_release(data.handle)
+  336:         finally:
+  337:             data.is_asleep = True
+  338: 
+  339:     def discard(self, tags: tuple[str, ...] | str) -> None:
+  340:         """Discard mapped allocations with the given tags without CPU backup."""
+  341:         if isinstance(tags, str):
+  342:             tags = (tags,)
+  343: 
+  344:         discarded_bytes = 0
+  345:         has_policy_conflict = False
+  346:         for ptr, data in self.pointer_to_data.items():
+  347:             if data.tag not in tags:
+  348:                 continue
+  349:             if data.is_asleep:
+  350:                 if data.cpu_backup_tensor is not None:
+  351:                     has_policy_conflict = True
+  352:                 continue
+  353:             torch.accelerator.synchronize(data.handle[0])
+  354:             self._put_to_sleep(ptr, data, offload=False)
+  355:             discarded_bytes += data.handle[1]
+  356: 
+  357:         logger.info(
+  358:             "CuMemAllocator: discarded %.2f GiB for tags %s.",
+  359:             discarded_bytes / 1024**3,
+  360:             tags,
+  361:         )
+  362: 
+  363:         if has_policy_conflict:
+  364:             logger.warning(
+  365:                 "CuMemAllocator: discard cannot change the policy of "
+  366:                 "already-asleep allocations; the existing policy was kept."
+  367:             )
+  368: 
+  369:     def wake_up(self, tags: list[str] | None = None) -> None:
+  370:         """Wake up the allocator from sleep mode.
+  371:         All data that is previously offloaded will be loaded back to GPU
+  372:         memory, and the rest will have empty memory (zeroed on ROCm).
+  373: 
+  374:         Args:
+  375:             tags: The deferrable tags (weights, kv_cache) to load back to GPU
+  376:                 memory; every other tag is always loaded back. If None, all
+  377:                 memory allocation will be loaded back to GPU memory.
+  378: 
+  379:         """
+  380:         gc.collect()
+  381:         torch.accelerator.empty_cache()
+  382: 
+  383:         for ptr, data in self.pointer_to_data.items():
+  384:             if not data.is_asleep:
+  385:                 continue
+  386:             if tags is None or data.tag in tags or data.tag not in DEFERRABLE_TAGS:
+  387:                 handle = data.handle
+  388:                 self._create_and_map(handle)
+  389:                 data.is_asleep = False
+  390:                 if data.cpu_backup_tensor is not None:
+  391:                     cpu_ptr = data.cpu_backup_tensor.data_ptr()
+  392:                     self._copy(cpu_ptr, ptr, handle[1])
+  393:                 elif current_platform.is_rocm():
+  394:                     # amdgpu <6.14 may return stale VRAM (#44972); drop with its support
+  395:                     libcudart.cudaMemset(ptr, 0, handle[1])
+  396:                     torch.accelerator.synchronize()
+  397: 
+  398:     @contextmanager
+  399:     def use_memory_pool(self, tag: str | None = None):
+  400:         """A context manager to use the memory pool.
+  401:         All memory allocation created inside the context will be allocated
+  402:         in the memory pool, and has the specified tag.
+  403: 
+  404:         Args:
+  405:             tag: The tag of the memory allocation. If None, the default tag
+  406:                 will be used.
+  407: 
+  408:         """
+  409:         if tag is None:
+  410:             tag = CuMemAllocator.default_tag
+  411: 
+  412:         assert isinstance(tag, str)
+  413: 
+  414:         # Expandable segments are incompatible with the memory pool used for
+  415:         # sleep mode (see https://github.com/pytorch/pytorch/issues/147851).
+  416:         # If the user has enabled expandable segments, temporarily disable
+  417:         # them for the duration of the memory pool context and restore on
+  418:         # exit. The whole config string is rewritten, not just this one
+  419:         # field: torch resets every option that is absent from the string it
+  420:         # is handed, so a bare "expandable_segments:False" would also drop
+  421:         # max_split_size_mb, garbage_collection_threshold and
+  422:         # roundup_power2_divisions for the rest of the process.
+  423:         prev_conf = current_alloc_conf()
+  424:         expandable_was_enabled = conf_flag_enabled(prev_conf, EXPANDABLE_SEGMENTS)
+  425:         if expandable_was_enabled:
+  426:             set_alloc_conf(with_conf_flag(prev_conf, EXPANDABLE_SEGMENTS, False))
+  427: 
+  428:         old_tag = self.current_tag
+  429:         self.current_tag = tag
+  430:         try:
+  431:             if tag != old_tag:
+  432:                 # Older pools of this tag are never reused, so trim them.
+  433:                 for pool, _ in self.allocator_and_pools.get(tag, []):
+  434:                     self._trim(pool)
+  435:             with self._use_memory_pool_with_allocator() as data:
+  436:                 # start to hit another PyTorch bug in PyTorch 2.6,
+  437:                 # possibly because of gc-related issue w.r.t. the allocator
+  438:                 # and the memory pool.
+  439:                 # to avoid the issue, we keep a reference of the data.
+  440:                 # see https://github.com/pytorch/pytorch/issues/146431 .
+  441:                 self.allocator_and_pools.setdefault(tag, []).append(data)
+  442:                 yield
+  443:                 # PyTorch's bug, torch.accelerator.empty_cache() does not
+  444:                 # release memory held by a pluggable allocator, see
+  445:                 # https://github.com/pytorch/pytorch/issues/145168 .
+  446:                 # if we have some memory allocated and then freed,
+  447:                 # the memory will not be released, e.g. in online
+  448:                 # quantization, where the model is created in higher
+  449:                 # precision, and then quantized in lower precision.
+  450:                 # Find all unused allocations and manually release them.
+  451:                 # TODO: we should expose `empty_cache` method in the memory
+  452:                 # pool.
+  453:                 # TODO: ask for help from PyTorch team to expose this method.
+  454:                 self._trim(data[0])
+  455:         finally:
+  456:             self.current_tag = old_tag
+  457:             if expandable_was_enabled:
+  458:                 set_alloc_conf(prev_conf)
+  459: 
+  460:     def _trim(self, pool: Any) -> None:
+  461:         """Release free segments of a pool that is never allocated from again."""
+  462:         for allocation in pool.snapshot():
+  463:             data = self.pointer_to_data.get(allocation["address"])
+  464:             if allocation["allocated_size"] == 0 and data and not data.is_asleep:
+  465:                 self._unmap_and_release(
+  466:                     self._python_free_callback(allocation["address"])
+  467:                 )
+  468: 
+  469:     @contextmanager
+  470:     def cudagraph_pool(self) -> Generator[tuple[int, int]]:
+  471:         """Tag CUDA graph capture allocations and yield the graph pool id."""
+  472:         if "cudagraph" not in self.allocator_and_pools:
+  473:             allocator = self._get_pluggable_allocator()
+  474:             mem_pool = torch.cuda.memory.MemPool(allocator._allocator)
+  475:             self.allocator_and_pools["cudagraph"] = [(mem_pool, allocator)]
+  476:         old_tag = self.current_tag
+  477:         self.current_tag = "cudagraph"
+  478:         try:
+  479:             # capture_begin routes allocations to this pool; no use_mem_pool.
+  480:             yield self.allocator_and_pools["cudagraph"][0][0].id
+  481:         finally:
+  482:             self.current_tag = old_tag
+  483: 
+  484:     def get_current_usage(self) -> int:
+  485:         """Get the total number of bytes allocated in the memory pool."""
+  486:         sum_bytes: int = 0
+  487:         for data in self.pointer_to_data.values():
+  488:             handle = data.handle
+  489:             sum_bytes += handle[1]
+  490:         return sum_bytes

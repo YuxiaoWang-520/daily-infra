@@ -1,0 +1,84 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "16463f0f386fe6260fb6c0c037f28f687c8a122b",
+  "commit_date": "2026-12-02 14:22:14 +0800",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0",
+  "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "snippets": [
+    {
+      "file": "vllm/device_allocator/__init__.py",
+      "ranges": [
+        "L1-L78"
+      ],
+      "output": "device_allocator-init.py-L1-L78.txt",
+      "full_file_lines": 78,
+      "full_file_sha256": "4832170dda4d4e9944c7ac3392ef4d4847d418092df7f0f16257358557039529",
+      "snippet_sha256": "85a1a6a259d0add478babffb66f4d6125f9e9d14305b1dec96a2b7ceb38ce460",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/device_allocator/__init__.py#L1-L78"
+    },
+    {
+      "file": "vllm/device_allocator/sleep_mode_backend.py",
+      "ranges": [
+        "L36-L105"
+      ],
+      "output": "sleep_mode_backend.py-L36-L105.txt",
+      "full_file_lines": 160,
+      "full_file_sha256": "ca17820dd119a60927b8e62a89ade7fb758810356a84b5b752d35d354747bd57",
+      "snippet_sha256": "3c167e4696168a2afb32e2854568a2dd04457aaa3a266067b89b5cb2d5190aab",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/device_allocator/sleep_mode_backend.py#L36-L105"
+    },
+    {
+      "file": "vllm/device_allocator/cumem.py",
+      "ranges": [
+        "L62-L170",
+        "L266-L490"
+      ],
+      "output": "cumem.py-sleep-wake-pool.txt",
+      "full_file_lines": 490,
+      "full_file_sha256": "c4e3d74d4d9ba624b200baad9a69e78a1ffe81c25bb026dc2689f6fe251244db",
+      "snippet_sha256": "124f1995fbe0bc3afa686affa431cd4b14cf20d68d768a122609fcec6d54f76a",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/device_allocator/cumem.py#L62-L170"
+    },
+    {
+      "file": "vllm/v1/worker/gpu_worker.py",
+      "ranges": [
+        "L342-L431",
+        "L454-L471",
+        "L628-L665",
+        "L979-L1012"
+      ],
+      "output": "gpu_worker.py-sleep-wake-pools.txt",
+      "full_file_lines": 1994,
+      "full_file_sha256": "9dd2f01600643b2d2fbde827113539787998082c7981b2c5aef32fc0a96c159a",
+      "snippet_sha256": "eb509d1ba6db8bab3b2f50ad095581907c3d494a0276445a36992e95cd8e2ba3",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu_worker.py#L342-L431"
+    },
+    {
+      "file": "csrc/cumem_allocator.cpp",
+      "ranges": [
+        "L137-L295",
+        "L354-L484",
+        "L580-L604",
+        "L670-L820"
+      ],
+      "output": "cumem_allocator.cpp-vmm-core.txt",
+      "full_file_lines": 844,
+      "full_file_sha256": "0a0e85bed735e7a2311496345523978f8e235ccb053e0f0de5cd70090f293e28",
+      "snippet_sha256": "58cf6611af588f683e41f7fd404b5d587c7dace15dea2ea4fef03aaf7726785f",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/cumem_allocator.cpp#L137-L295"
+    },
+    {
+      "file": "vllm/compilation/cudagraph_pool.py",
+      "ranges": [
+        "L1-L45"
+      ],
+      "output": "cudagraph_pool.py-L1-L45.txt",
+      "full_file_lines": 45,
+      "full_file_sha256": "7df951fab2d7be17e8d42d151d9ac7b70c0a57d71951beba8899b02eeafe341e",
+      "snippet_sha256": "f6f2d4be2d9335ab1c7dff76fee171e4ca9eac19cc99ff36067bf15b9a50463a",
+      "permalink": "https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/compilation/cudagraph_pool.py#L1-L45"
+    }
+  ]
+}

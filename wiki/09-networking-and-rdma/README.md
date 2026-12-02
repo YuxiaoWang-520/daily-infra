@@ -8,7 +8,7 @@ planned_sections: 0
 
 # 第 9 章：集群互联、RDMA 网络与集合通信调优
 
-> 上一章：[第 8 章：模型量化原理、算法与工程落地](../08-quantization/README.md) ｜ [返回全书总目录](../index.md)
+> 上一章：[第 8 章：模型量化原理、算法与工程落地](../08-quantization/README.md) ｜ [返回全书总目录](../index.md) ｜ 下一章：[第 10 章：后训练与强化学习系统（RLHF／GRPO Infra）](../10-post-training-and-rl-infra/README.md)
 
 ## 本章核心问题
 
@@ -53,4 +53,4 @@ flowchart LR
 ## 跨章衔接
 
 - **上承**：承接 [04.08 PD 分离部署](../04-inference-serving/08-prefill-decode-disaggregation/README.md) 中的跨机 KV 传输带宽约束、[第 5 章：分布式并行与集合通信](../05-distributed-parallelism/README.md) 中的逻辑通信量模型（`05.02`、`05.04`、`05.07`），以及 [06.05 训练 Profiler 时间轴](../06-training-memory-and-reliability/05-training-profiler-timeline/README.md) 中的通信重叠观测。
-- **下启**：本章的机内拓扑、RDMA 零拷贝与 NCCL 调优知识将直接支撑后续第 10 章（后训练与 RL 系统的跨引擎权重广播与重分片）及第 12 章（大规模集群慢卡与 NCCL Hang 排障），详见 [选题路线](../../ROADMAP.md)。
+- **下启**：本章的机内拓扑、RDMA 零拷贝与 NCCL 调优知识直接支撑 [第 10 章：后训练与强化学习系统（RLHF／GRPO Infra）](../10-post-training-and-rl-infra/README.md) 中的跨引擎权重广播与重分片（`10.03`），以及后续第 12 章（大规模集群慢卡与 NCCL Hang 排障），详见 [选题路线](../../ROADMAP.md)。

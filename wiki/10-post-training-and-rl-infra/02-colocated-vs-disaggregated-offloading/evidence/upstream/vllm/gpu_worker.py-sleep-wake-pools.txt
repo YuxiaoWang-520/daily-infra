@@ -1,0 +1,187 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/vllm/v1/worker/gpu_worker.py
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L342-L431, L454-L471, L628-L665, L979-L1012 (total 1994 lines)
+
+  342:     def _discardable_parameters(self, model: nn.Module) -> set[int]:
+  343:         """Storage of the parameters the weight update rewrites."""
+  344:         storage = {
+  345:             name: parameter.untyped_storage().data_ptr()
+  346:             for name, parameter in self._get_sleep_parameters(model).items()
+  347:         }
+  348:         preserved: set[int] = set()
+  349:         for pattern in self.model_config.sleep_preserve_parameter_names:
+  350:             matches = fnmatch_filter(storage, pattern)
+  351:             if not matches and pattern != "draft.*":
+  352:                 raise ValueError(f"No parameter matches sleep retention: {pattern}")
+  353:             preserved.update(storage[name] for name in matches)
+  354:         draft_names = fnmatch_filter(storage, "draft.*")
+  355:         patterns = self.model_config.sleep_preserve_parameter_names
+  356:         if draft_names and not any(fnmatch_filter(draft_names, p) for p in patterns):
+  357:             logger.warning_once(
+  358:                 "Level 2 sleep discards draft model weights; reload_weights "
+  359:                 "restores only the target. Unless the draft is updated "
+  360:                 "separately, set --sleep-preserve-parameter-names 'draft.*' "
+  361:                 "to keep them."
+  362:             )
+  363:         return set(storage.values()) - preserved
+  364: 
+  365:     def sleep(self, level: int = 1) -> None:
+  366:         if loader := _bound_model_loader(self.model_runner):
+  367:             loader.on_sleep(level)
+  368: 
+  369:         torch.accelerator.synchronize()
+  370:         free_bytes_before_sleep = torch.accelerator.get_memory_info()[0]
+  371:         # Level 2 keeps everything the weight update doesn't rewrite.
+  372:         discardable = (
+  373:             self._discardable_parameters(self.model_runner.model)
+  374:             if level == 2
+  375:             else set()
+  376:         )
+  377: 
+  378:         if has_kv_transfer_group():
+  379:             get_kv_transfer_group().unregister_kv_caches()
+  380:         # An extensible KV cache lives outside the allocator pool; keep its
+  381:         # reservation so views and graphs stay valid.
+  382:         extensible_kv_cache = getattr(self.model_runner, "extensible_kv_cache", None)
+  383:         if extensible_kv_cache is not None:
+  384:             extensible_kv_cache.release_physical()
+  385:         self.sleep_mode_backend.suspend(discardable)
+  386:         if self.vllm_config.model_config.enable_nccl_comm_suspend:
+  387:             suspend_device_comms()
+  388: 
+  389:         torch.accelerator.synchronize()
+  390:         deadline = time.monotonic() + (5.0 if current_platform.is_rocm() else 0)
+  391:         while True:
+  392:             free_bytes_after_sleep, total = torch.accelerator.get_memory_info()
+  393:             freed_bytes = free_bytes_after_sleep - free_bytes_before_sleep
+  394:             if freed_bytes >= 0 or time.monotonic() >= deadline:
+  395:                 break
+  396:             time.sleep(0.1)
+  397: 
+  398:         used_bytes = total - free_bytes_after_sleep
+  399:         assert freed_bytes >= 0, "Memory usage increased after sleeping."
+  400:         logger.info(
+  401:             "Sleep mode freed %s GiB memory, %s GiB memory is still in use.",
+  402:             format_gib(freed_bytes),
+  403:             format_gib(used_bytes),
+  404:         )
+  405: 
+  406:     def wake_up(self, tags: list[str] | None = None) -> None:
+  407:         self.sleep_mode_backend.resume(tags)
+  408:         wake_kv_cache = tags is None or "kv_cache" in tags
+  409:         # Back the extensible KV cache before the connector re-registers it.
+  410:         extensible_kv_cache = getattr(self.model_runner, "extensible_kv_cache", None)
+  411:         if extensible_kv_cache is not None and wake_kv_cache:
+  412:             extensible_kv_cache.recommit()
+  413:         if has_kv_transfer_group() and wake_kv_cache:
+  414:             get_kv_transfer_group().restore_kv_caches()
+  415:         if self.vllm_config.model_config.enable_nccl_comm_suspend:
+  416:             resume_device_comms()
+  417: 
+  418:         self.synchronize_device()
+  419: 
+  420:         if loader := _bound_model_loader(self.model_runner):
+  421:             loader.on_wake_up(tags)
+  422: 
+  423:     def discard(self, tags: tuple[str, ...]) -> None:
+  424:         if has_kv_transfer_group() and "kv_cache" in tags:
+  425:             get_kv_transfer_group().unregister_kv_caches()
+  426:         # Outside the allocator pool, like in sleep.
+  427:         extensible_kv_cache = getattr(self.model_runner, "extensible_kv_cache", None)
+  428:         if extensible_kv_cache is not None and "kv_cache" in tags:
+  429:             extensible_kv_cache.release_physical()
+  430:         self.sleep_mode_backend.discard(tags)
+  431: 
+# --- L454-L471 ---
+  454:     def _maybe_get_memory_pool_context(self, tag: str) -> AbstractContextManager:
+  455:         if (
+  456:             current_platform.is_cuda_alike()
+  457:             and not self.vllm_config.model_config.enable_cumem_allocator
+  458:         ):
+  459:             return nullcontext()
+  460: 
+  461:         if (
+  462:             current_platform.is_xpu()
+  463:             and not self.vllm_config.model_config.enable_sleep_mode
+  464:         ):
+  465:             return nullcontext()
+  466: 
+  467:         if current_platform.is_cpu():
+  468:             return nullcontext()
+  469: 
+  470:         return get_mem_allocator_instance().use_memory_pool(tag=tag)
+  471: 
+# --- L628-L665 ---
+  628:         init_workspace_manager(
+  629:             self.device,
+  630:             num_ubatches,
+  631:             _num_workspace_lanes(self.vllm_config),
+  632:             # Scratch holds no state across steps: discard it on sleep.
+  633:             alloc_context=lambda: self._maybe_get_memory_pool_context("workspace"),
+  634:         )
+  635:         with self._maybe_get_memory_pool_context(tag="runtime"):
+  636:             self.model_runner: GPUModelRunner = self._make_model_runner()
+  637:         if self.rank == 0:
+  638:             # If usage stat is enabled, collect relevant info.
+  639:             report_usage_stats(self.vllm_config)
+  640: 
+  641:     def _make_model_runner(self) -> "GPUModelRunner":
+  642:         """Construct the platform's model runner; subclasses override this."""
+  643:         if self.vllm_config.is_mm_encoder_only:
+  644:             from vllm.v1.worker.mm_encoder_model_runner import MMEncoderModelRunner
+  645: 
+  646:             return MMEncoderModelRunner(self.vllm_config, self.device)
+  647:         from vllm.v1.worker.gpu.model_runner import GPUModelRunner
+  648: 
+  649:         return GPUModelRunner(self.vllm_config, self.device)
+  650: 
+  651:     def handle_ft_command(self, ft_request):
+  652:         assert self.worker_sentinel is not None
+  653:         return self.worker_sentinel.handle_command(ft_request)
+  654: 
+  655:     # FIXME(youkaichao & ywang96): Use TorchDispatchMode instead of memory pool
+  656:     # to hijack tensor allocation.
+  657:     def load_model(self, *, load_dummy_weights: bool = False) -> None:
+  658:         with (
+  659:             self._maybe_get_memory_pool_context(tag="weights"),
+  660:             set_current_vllm_config(self.vllm_config),
+  661:             self._scoped_allocator_max_split(max_split_size_mb=_MAX_SPLIT_SIZE_MB),
+  662:             self._external_weight_charges.track(),
+  663:         ):
+  664:             self.model_runner.load_model(load_dummy_weights=load_dummy_weights)
+  665: 
+# --- L979-L1012 ---
+  979:         allocation_context = self._maybe_get_memory_pool_context(tag="kv_cache")
+  980:         if self.cache_config.enable_extensible_kv_cache:
+  981:             kv_cache_config = pad_kv_cache_segments(
+  982:                 kv_cache_config,
+  983:                 self.cache_config.get_resolved_kv_cache_layout(),
+  984:                 granule_size(torch.accelerator.current_device_index()),
+  985:                 registers_memory=registers_kv_cache_memory(self.vllm_config),
+  986:             )
+  987:             # The connector is created in `extend_kv_cache`, once the
+  988:             # memory it registers is final.
+  989:             self._kv_cache_config = kv_cache_config
+  990:         else:
+  991:             ensure_kv_transfer_initialized(self.vllm_config, kv_cache_config)
+  992:             # If the connector provides a custom memory pool (e.g. Mooncake
+  993:             # NVLink/BAREX), use it for KV cache allocation; otherwise fall
+  994:             # back to the standard CuMem pool.
+  995:             if has_kv_transfer_group():
+  996:                 mem_pool_context = get_kv_transfer_group().get_mem_pool_context()
+  997:                 if mem_pool_context is not None:
+  998:                     allocation_context = mem_pool_context
+  999: 
+ 1000:         # Offload KV-init state, except on XPU, whose outermost pool would win.
+ 1001:         runtime_pool = (
+ 1002:             nullcontext()
+ 1003:             if current_platform.is_xpu()
+ 1004:             else self._maybe_get_memory_pool_context(tag="runtime")
+ 1005:         )
+ 1006:         with runtime_pool:
+ 1007:             if self.cache_config.enable_extensible_kv_cache:
+ 1008:                 self.model_runner.initialize_kv_cache(
+ 1009:                     kv_cache_config,
+ 1010:                     kv_cache_allocation_context=allocation_context,
+ 1011:                     extensible=True,
+ 1012:                 )

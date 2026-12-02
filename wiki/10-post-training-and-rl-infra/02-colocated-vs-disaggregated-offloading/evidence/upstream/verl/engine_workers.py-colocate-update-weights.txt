@@ -1,0 +1,132 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/engine_workers.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L804-L931 (total 942 lines)
+
+  804:     @register(dispatch_mode=Dispatch.ONE_TO_ALL, blocking=False)
+  805:     @DistProfiler.annotate(color="orange", role="update_weights")
+  806:     @RLInsightLogger.trace_state_decorator(
+  807:         "update_weight",
+  808:         state_lane_id=lambda self: f"rank_{self.rank}",
+  809:     )
+  810:     async def update_weights(self, global_steps: int = None, mode: str = "auto"):
+  811:         """Update weights from trainer to rollout.
+  812: 
+  813:         1. For sync training with colocated trainer and rollout, update rollout directly from model engine.
+  814:            - before update_weights: rollout should be in sleep mode.
+  815:            - after update_weights: rollout should be in wake_up mode.
+  816:         2. For async training with disaggregated trainer and rollout, send_weights only by checkpoint engine.
+  817: 
+  818:         LoRA handling: when model.lora.merge=True (peft_merge), LoRA is merged into
+  819:         base weights before sync. The engine returns full HF-keyed params with
+  820:         peft_config=None, so the rollout receives a standard weight update.
+  821: 
+  822:         Args:
+  823:             global_steps: Current global training step count, passed to rollout for logging/tracking.
+  824:             mode: Weight update strategy. Supported values:
+  825:                 - ``"auto"``: Automatically resolve to the backend configured in
+  826:                   ``config.rollout.checkpoint_engine.backend`` (default).
+  827:                 - ``"naive"``: Direct in-process weight sync between colocated trainer
+  828:                   and rollout. Used for synchronous training where both share the same
+  829:                   process. Rollout must be in sleep mode before this call.
+  830:                 - Any other value: Delegates to
+  831:                   :meth:`checkpoint_engine.send_weights` for asynchronous weight
+  832:                   transfer via checkpoint engine, suitable for disaggregated
+  833:                   trainer/rollout deployments.
+  834:         """
+  835: 
+  836:         # Resolve mode: "auto" falls back to config, explicit values take precedence
+  837:         effective_mode = mode if mode != "auto" else self.config.rollout.checkpoint_engine.backend
+  838: 
+  839:         # 0. send_weights for disaggregated or vLLM-native checkpoint engines
+  840:         if effective_mode != "naive":
+  841:             if getattr(self, "lora_resync_base", False):
+  842:                 raise ValueError(
+  843:                     f"model.lora.resync_base needs the naive weight sync, got {effective_mode!r}: other modes never "
+  844:                     "re-send the LoRA adapter, so discarding the rollout weights on sleep would lose it."
+  845:                 )
+  846:             is_colocated = bool(getattr(self.checkpoint_engine, "is_colocated", False))
+  847:             if is_colocated:
+  848:                 set_expandable_segments(False)
+  849:                 get_torch_device().empty_cache()
+  850:             try:
+  851:                 if getattr(self.checkpoint_engine, "requires_engine", False) or getattr(
+  852:                     self.checkpoint_engine, "send_weights_takes_engine", False
+  853:                 ):
+  854:                     # engines owning the sync state machine or vLLM WeightSource drive the training engine directly.
+  855:                     metrics = await self.checkpoint_engine.send_weights(self.actor.engine, global_steps=global_steps)
+  856:                 else:
+  857:                     per_tensor_param, _ = self.actor.engine.get_per_tensor_param()
+  858:                     metrics = await self.checkpoint_engine.send_weights(per_tensor_param, global_steps=global_steps)
+  859:                 if self.actor.engine.is_param_offload_enabled:
+  860:                     self.actor.engine.to("cpu", model=True, optimizer=False, grad=False)
+  861:                 if is_colocated:
+  862:                     get_torch_device().synchronize()
+  863:                     get_torch_device().empty_cache()
+  864:                     if torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
+  865:                         await asyncio.to_thread(torch.distributed.barrier)
+  866:             finally:
+  867:                 if is_colocated:
+  868:                     set_expandable_segments(True)
+  869:             return metrics or {}
+  870: 
+  871:         set_expandable_segments(False)
+  872:         get_torch_device().empty_cache()
+  873:         log_gpu_memory_usage("Before resume weights", logger=logger)
+  874: 
+  875:         # 1. resume rollout memory (weights were released during sleep)
+  876:         # sleep_level=1 (adapter mode) in SGLang never released weights, so do not resume them.
+  877:         # vLLM is different: its level-1 sleep goes through CuMemAllocator.sleep(offload_tags=("weights",))
+  878:         is_sglang = self.config.rollout.get("name", "") == "sglang"
+  879:         if is_sglang:
+  880:             resume_weights = self.config.rollout.free_cache_engine and getattr(self.rollout, "sleep_level", 2) != 1
+  881:         else:
+  882:             # vLLM: level-1 sleep still unmaps weights → must resume.
+  883:             resume_weights = self.config.rollout.free_cache_engine
+  884:         if resume_weights:
+  885:             await self.rollout.resume(tags=["weights"])
+  886:         log_gpu_memory_usage("After resume weights", logger=logger)
+  887: 
+  888:         # 2. determine if we need a base weight sync (adapter path only)
+  889:         per_tensor_param, peft_config = self.actor.engine.get_per_tensor_param(
+  890:             layered_summon=self.layered_summon, base_sync_done=True
+  891:         )
+  892: 
+  893:         do_lora_base_sync = (
+  894:             not self.peft_merge and peft_config is not None and (self.lora_resync_base or not self.base_sync_done)
+  895:         )
+  896: 
+  897:         # 3. sync weights: For SGLang, we need base first (when needed), then adapter/merged
+  898:         if do_lora_base_sync:
+  899:             # The FSDP exporter rejects layered_summon for a base export; Megatron ignores the flag.
+  900:             per_tensor_param_base, _base_peft_config = self.actor.engine.get_per_tensor_param(
+  901:                 layered_summon=self.layered_summon, base_sync_done=False
+  902:             )
+  903:             await self.rollout.update_weights(
+  904:                 per_tensor_param_base, peft_config=_base_peft_config, base_sync_done=False, global_steps=global_steps
+  905:             )
+  906: 
+  907:         await self.rollout.update_weights(
+  908:             per_tensor_param, peft_config=peft_config, base_sync_done=True, global_steps=global_steps
+  909:         )
+  910: 
+  911:         log_gpu_memory_usage("After update_weights", logger=logger)
+  912: 
+  913:         # 3. offload model to cpu
+  914:         if self.actor.engine.is_param_offload_enabled:
+  915:             self.actor.engine.to("cpu", model=True, optimizer=False, grad=False)
+  916:         get_torch_device().synchronize()
+  917:         get_torch_device().empty_cache()
+  918:         log_gpu_memory_usage("After offload model to cpu", logger=logger)
+  919: 
+  920:         # 4. resume kv_cache
+  921:         if self.config.rollout.free_cache_engine:
+  922:             # All trainer ranks enter this naive sync path via ONE_TO_ALL. Wait for
+  923:             # their offload and device cleanup before a leader wakes the rollout
+  924:             # workers; local device synchronization alone cannot prevent OOM on peers.
+  925:             await asyncio.to_thread(torch.distributed.barrier)
+  926:             await self.rollout.resume(tags=["kv_cache"])
+  927:         log_gpu_memory_usage("After resume kv_cache", logger=logger)
+  928: 
+  929:         self.base_sync_done = True
+  930:         set_expandable_segments(True)
+  931: 

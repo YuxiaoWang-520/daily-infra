@@ -1,0 +1,19 @@
+test_public_function_signatures_match_exactly (test_answers.TestApiParity.test_public_function_signatures_match_exactly) ... ok
+test_dpo_pairwise_loss_multi_item_and_guards (test_answers.TestExercise1Algorithms.test_dpo_pairwise_loss_multi_item_and_guards) ... ok
+test_gae_masked_recursion_gamma_interior_mask_nan_and_guards (test_answers.TestExercise1Algorithms.test_gae_masked_recursion_gamma_interior_mask_nan_and_guards) ... ok
+test_grpo_hand_worked_verl_sample_std_and_drgrpo (test_answers.TestExercise1Algorithms.test_grpo_hand_worked_verl_sample_std_and_drgrpo) ... ok
+test_grpo_integer_scores_promote_to_float_instead_of_truncating (test_answers.TestExercise1Algorithms.test_grpo_integer_scores_promote_to_float_instead_of_truncating) ... ok
+test_grpo_zero_std_constant_group_and_guards (test_answers.TestExercise1Algorithms.test_grpo_zero_std_constant_group_and_guards) ... ok
+test_kl_k1_k2_k3_k3_plus_and_invalid_estimator (test_answers.TestExercise1Algorithms.test_kl_k1_k2_k3_k3_plus_and_invalid_estimator) ... ok
+test_ppo_asymmetric_clip_dual_clip_and_masked_nan_safety (test_answers.TestExercise1Algorithms.test_ppo_asymmetric_clip_dual_clip_and_masked_nan_safety) ... ok
+test_ppo_clipped_surrogate_gradient_zeroing_outside_clip_interval (test_answers.TestExercise1Algorithms.test_ppo_clipped_surrogate_gradient_zeroing_outside_clip_interval) ... ok
+test_70b_static_memory_ledger_ratios_and_variants (test_answers.TestExercise2MemoryAndTimingAnalyzer.test_70b_static_memory_ledger_ratios_and_variants) ... ok
+test_rollout_dominance_prefix_cache_and_gqa_kv_replication (test_answers.TestExercise2MemoryAndTimingAnalyzer.test_rollout_dominance_prefix_cache_and_gqa_kv_replication) ... ok
+test_validation_guards_and_starter_stubs (test_answers.TestExercise2MemoryAndTimingAnalyzer.test_validation_guards_and_starter_stubs) ... ok
+test_cli_atomic_write_traversal_and_symlink_rejections (test_answers.TestSuitesAndCliRunner.test_cli_atomic_write_traversal_and_symlink_rejections) ... ok
+test_suites_produce_finite_json (test_answers.TestSuitesAndCliRunner.test_suites_produce_finite_json) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 4.454s
+
+OK

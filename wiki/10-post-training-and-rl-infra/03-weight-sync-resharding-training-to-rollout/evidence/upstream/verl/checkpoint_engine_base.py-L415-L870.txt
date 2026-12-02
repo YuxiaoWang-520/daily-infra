@@ -1,0 +1,451 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/checkpoint_engine/base.py#L415-L864
+  415: @dataclass
+  416: class WeightUpdateTicket:
+  417:     version: int | None
+  418:     trainer_published: list[ray.ObjectRef]
+  419:     rollout_committed: concurrent.futures.Future
+  420: 
+  421:     async def wait_published(self):
+  422:         """Wait until trainer workers have published this weight version."""
+  423:         return await asyncio.gather(*self.trainer_published)
+  424: 
+  425:     async def wait_committed(self):
+  426:         """Wait until rollout workers have installed this weight version."""
+  427:         return await asyncio.wrap_future(self.rollout_committed)
+  428: 
+  429: 
+  430: class CheckpointEngineManager:
+  431:     """Checkpoint engine manager to coordinate weight synchronization between actor and rollout replicas.
+  432: 
+  433:     - ME: model engine, FSDP, MCore, VeOmni, export full tensor generator `get_per_tensor_param`
+  434:     - CE: checkpoint engine, NCCL, NIXL, etc
+  435: 
+  436:     In actor, model engine and checkpoint engine are in same process.
+  437:     In rollout, checkpoint engine and rollout worker are in separate process, update weights via cuda ipc.
+  438: 
+  439:     ```
+  440:     ┌────────┬────────┬─────┬────────┐         ┌───────────────────┬───────────────────┐
+  441:     │ ┌────┐ │ ┌────┐ │     │ ┌────┐ │         │     Replica 0     │     Replica 1     │
+  442:     │ │ ME0│ │ │ ME1│ │     │ │ MEn│ │         ├────┬────┬────┬────┼────┬────┬────┬────┤
+  443:     │ └──┬─┘ │ └────┘ │ ... │ └────┘ │         │ 0  │ 1  │ 2  │ 3  │ 0  │ 1  │ 2  │ 3  │
+  444:     │    v   |        |     |        |         └──┬─┴──┬─┴──┬─┴──┬─┴──┬─┴──┬─┴──┬─┴──┬─┘
+  445:     | ┌──┴─┐ │ ┌────┐ │     │ ┌────┐ │            ^    ^    ^   cuda ipc   ^    ^    ^
+  446:     │ │ CE │ │ │ CE │ │     │ │ CE │ │         ┌──┴─┬──┴─┬──┴─┬──┴─┬──┴─┬──┴─┬──┴─┬──┴─┐
+  447:     │ └──┬─┘ │ └────┘ │     │ └────┘ │         │ CE │ CE │ CE │ CE │ CE │ CE │ CE │ CE |
+  448:     └────┼───┴────────┴─────┴────────┘         └──┬─┴──┬─┴──┬─┴──┬─┴──┬─┴──┬─┴──┬─┴──┬─┘
+  449:          v                                        |    |    |    |    |    |    |    |
+  450:          └─────────────(nccl/nixl/..)─────────────┴────┴────┴────┴────┴────┴────┴────┘
+  451:     ```
+  452: 
+  453:     Design notes:
+  454: 
+  455:     1. Coupled strong synchronization (``support_publish_weights=False``), such as NCCL/NIXL:
+  456:        the trainer sender and rollout receiver must participate in the same transfer. The manager waits for the
+  457:        previous update to commit, aborts in-flight generation, releases the rollout KV cache, builds the communication
+  458:        topology, and starts trainer send plus rollout receive. ``update_weights`` returns only after rollout installs
+  459:        the version, both sides finalize the transfer, and rollout generation resumes.
+  460: 
+  461:     2. Decoupled publish/commit (``support_publish_weights=True``), such as a trainer D2H snapshot followed by an
+  462:        asynchronous rollout RDMA read: after synchronously building the control-plane topology, the manager starts
+  463:        trainer publish and schedules rollout commit on its background event loop. ``update_weights`` returns once the
+  464:        immutable trainer snapshot is published; in parallel, the background task aborts generation, releases the KV
+  465:        cache, fetches and installs that version, finalizes the transfer, and resumes rollout.
+  466: 
+  467:     The manager allows at most one uncommitted version. Every new update first waits for the previous rollout commit,
+  468:     which bounds snapshot lifetime and prevents versions from being installed out of order.
+  469: 
+  470:     Args:
+  471:         config: The checkpoint engine config.
+  472:         actor_wg: The actor worker group (the training side that produces weights).
+  473:         replicas: The list of rollout replicas.
+  474:     """
+  475: 
+  476:     def __init__(
+  477:         self,
+  478:         config: CheckpointEngineConfig,
+  479:         actor_wg: RayWorkerGroup,
+  480:         replicas: list[RolloutReplica],
+  481:     ) -> None:
+  482:         self.config = config
+  483:         self.backend = config.backend
+  484:         import_external_libs(self.config.custom_backend_module or None)
+  485:         self.backend_cls = CheckpointEngineRegistry.get(config.backend)
+  486:         self.actor_wg = actor_wg
+  487:         self.replicas = replicas
+  488:         # set while a sync is writing rollout weights; a failed sync leaves it set, so generation stays
+  489:         # blocked until a later sync completes. It lives in this manager, so a replica resumed through
+  490:         # another handle (fully_async rollouter rebalance) bypasses it; move it onto the server actors
+  491:         # if those paths need it
+  492:         self._weights_dirty = False
+  493:         self._applied_global_steps = None
+  494: 
+  495:         self._update_ticket = None
+  496:         self._background_loop = asyncio.new_event_loop()
+  497:         self._background_loop_ready = threading.Event()
+  498:         self._background_loop_thread = threading.Thread(
+  499:             target=self._run_background_loop,
+  500:             name="checkpoint-engine-manager",
+  501:             daemon=True,
+  502:         )
+  503:         self._background_loop_thread.start()
+  504:         if not self._background_loop_ready.wait(timeout=5):
+  505:             self.close()
+  506:             raise RuntimeError("Failed to start CheckpointEngineManager background event loop.")
+  507: 
+  508:     def _run_background_loop(self):
+  509:         asyncio.set_event_loop(self._background_loop)
+  510:         self._background_loop_ready.set()
+  511:         self._background_loop.run_forever()
+  512: 
+  513:     def close(self):
+  514:         """Stop and close the background event loop."""
+  515:         loop = getattr(self, "_background_loop", None)
+  516:         thread = getattr(self, "_background_loop_thread", None)
+  517:         if loop is None or thread is None:
+  518:             return
+  519: 
+  520:         if thread.is_alive():
+  521:             loop.call_soon_threadsafe(loop.stop)
+  522:             thread.join()
+  523:         if not loop.is_closed():
+  524:             loop.close()
+  525: 
+  526:     def build_process_group(self, rollout: RayWorkerGroup):
+  527:         """Build process group for actor worker group and rollout replicas."""
+  528:         actor_wg = self.actor_wg
+  529: 
+  530:         # 1. prepare all workers
+  531:         metadata = ray.get(
+  532:             actor_wg.execute_checkpoint_engine(["prepare"] * actor_wg.world_size)
+  533:             + rollout.execute_checkpoint_engine(["prepare"] * rollout.world_size)
+  534:         )
+  535: 
+  536:         # 2. build communication topology between all workers
+  537:         actor_wg_kwargs, rollout_kwargs = self.backend_cls.build_topology(
+  538:             actor_wg.world_size, rollout.world_size, metadata
+  539:         )
+  540:         for k, v in actor_wg_kwargs.items():
+  541:             assert len(v) == actor_wg.world_size, f"actor_wg_kwargs[{k}] must have length of {actor_wg.world_size}"
+  542:         for k, v in rollout_kwargs.items():
+  543:             assert len(v) == rollout.world_size, f"rollout_kwargs[{k}] must have length of {rollout.world_size}"
+  544: 
+  545:         actor_wg_kwargs["method"] = ["init_process_group"] * actor_wg.world_size
+  546:         rollout_kwargs["method"] = ["init_process_group"] * rollout.world_size
+  547: 
+  548:         # 3. init process group between all workers
+  549:         ray.get(
+  550:             actor_wg.execute_checkpoint_engine(**actor_wg_kwargs) + rollout.execute_checkpoint_engine(**rollout_kwargs)
+  551:         )
+  552: 
+  553:     def add_replicas(self, replicas: list[RolloutReplica]):
+  554:         """Add rollout replicas to the manager for elastic scale up, will rebuild process group.
+  555: 
+  556:         Args:
+  557:             replicas: The list of rollout replicas to add.
+  558:         """
+  559:         self.replicas.extend(replicas)
+  560: 
+  561:     def remove_replicas(self, replicas: list[RolloutReplica]):
+  562:         """Remove rollout replicas from the manager for elastic scale down, will rebuild process group.
+  563: 
+  564:         Args:
+  565:             replicas: The list of rollout replicas to remove.
+  566:         """
+  567:         replicas_set = set(replicas)
+  568:         self.replicas = [r for r in self.replicas if r not in replicas_set]
+  569: 
+  570:     @auto_await
+  571:     async def sleep_replicas(self):
+  572:         """Sleep all rollout replicas: free weight and kv_cache device memory."""
+  573:         await asyncio.gather(*[r.sleep() for r in self.replicas])
+  574: 
+  575:     @auto_await
+  576:     async def wake_up_replicas(self):
+  577:         """Resume all rollout replicas: recover kv_cache and weights device memory."""
+  578:         await asyncio.gather(*[r.wake_up() for r in self.replicas])
+  579: 
+  580:     @auto_await
+  581:     async def abort_replicas(self, reject_request: bool = False):
+  582:         """Abort all in-flight requests on every replica.
+  583: 
+  584:         Args:
+  585:             reject_request: Fail requests arriving behind the closed gate instead of
+  586:                 parking them, for replicas that will not resume generation soon.
+  587:         """
+  588:         await asyncio.gather(*[r.abort_all_requests(reject_request=reject_request) for r in self.replicas])
+  589: 
+  590:     @auto_await
+  591:     async def resume_generation_replicas(self):
+  592:         """Resume generation on all replicas after abort_all_requests."""
+  593:         if self._weights_dirty:
+  594:             raise RuntimeError(
+  595:                 "rollout weights are mixed after a failed weight sync (last complete sync: global step "
+  596:                 f"{self._applied_global_steps}); run update_weights again before resuming generation"
+  597:             )
+  598:         await asyncio.gather(*[r.resume_generation() for r in self.replicas])
+  599: 
+  600:     @auto_await
+  601:     async def release_kv_cache_replicas(self):
+  602:         """Release kv_cache of all rollout replicas before NCCL weight sync.
+  603: 
+  604:         Unlike sleep_replicas(), this only frees the kv_cache and leaves model
+  605:         weights untouched, so the NCCL transfer can write directly into the
+  606:         existing weight buffers.  Call resume_kv_cache_replicas() after sync.
+  607:         """
+  608:         await asyncio.gather(*[r.release_kv_cache() for r in self.replicas])
+  609: 
+  610:     @auto_await
+  611:     async def resume_kv_cache_replicas(self):
+  612:         """Restore kv_cache of all rollout replicas after NCCL weight sync.
+  613: 
+  614:         Counterpart to release_kv_cache_replicas().
+  615:         """
+  616:         await asyncio.gather(*[r.resume_kv_cache() for r in self.replicas])
+  617: 
+  618:     @staticmethod
+  619:     def _merge_sync_metrics(results: list[Any]) -> dict[str, Any]:
+  620:         sync_metrics = {}
+  621:         for result in results:
+  622:             if isinstance(result, dict):
+  623:                 sync_metrics.update(result)
+  624:         return sync_metrics
+  625: 
+  626:     @auto_await
+  627:     async def wait_for_weight_update(self):
+  628:         """Wait until the rollout replicas hold the weights of the last ``update_weights``.
+  629: 
+  630:         With a backend that publishes weights (``support_publish_weights=True``), ``update_weights`` returns
+  631:         once the trainer has published them, and the rollout commit finishes on the background loop. Trainers
+  632:         call this before anything that must see the new weights (validation) and before the training loop
+  633:         exits. For coupled backends the last update is already committed, so this returns at once.
+  634:         """
+  635:         if self._update_ticket is not None:
+  636:             await self._update_ticket.wait_committed()
+  637: 
+  638:     @auto_await
+  639:     async def update_weights(self, global_steps: int = None):
+  640:         """Update weights from actor worker group to rollout replicas.
+  641: 
+  642:         Args:
+  643:             global_steps: The global steps of the actor worker group.
+  644:         """
+  645:         # 0. update weights for sync training with colocated actor and rollout
+  646:         # No global_steps check here: the only caller without one wakes replicas back up on unchanged
+  647:         # weights, so the current salt still matches what the external KV store holds.
+  648:         if self.backend == "naive":
+  649:             await asyncio.gather(*self.actor_wg.update_weights(global_steps=global_steps, mode=self.backend))
+  650:             return {}
+  651: 
+  652:         if getattr(getattr(self, "backend_cls", None), "is_vllm_native", False):
+  653:             return await self._update_weights_vllm_native(global_steps=global_steps)
+  654: 
+  655:         # Wait previous update to be committed
+  656:         if self._update_ticket is not None:
+  657:             await self._update_ticket.wait_committed()
+  658: 
+  659:         self._update_ticket = await self.submit_update(global_steps=global_steps)
+  660:         if self.backend_cls.support_publish_weights:
+  661:             published = await self._update_ticket.wait_published()
+  662:             return self._merge_sync_metrics(published)
+  663:         else:
+  664:             try:
+  665:                 return await self._update_ticket.wait_committed()
+  666:             except Exception:
+  667:                 # raised to this caller already, so a retry must not raise it again from the wait above
+  668:                 self._update_ticket = None
+  669:                 raise
+  670: 
+  671:     def _collect_vllm_targets(self) -> tuple[list[Any], list[int], list[Any]]:
+  672:         server_handles, replica_world_sizes, wake_servers = [], [], []
+  673:         for replica in self.replicas:
+  674:             targets = (
+  675:                 replica.get_weight_transfer_targets()
+  676:                 if hasattr(replica, "get_weight_transfer_targets")
+  677:                 else [(replica.servers[0], replica.world_size)]
+  678:             )
+  679:             free_cache = bool(getattr(getattr(replica, "config", None), "free_cache_engine", False))
+  680:             for handle, ws in targets:
+  681:                 server_handles.append(handle)
+  682:                 replica_world_sizes.append(ws)
+  683:                 if free_cache:
+  684:                     wake_servers.append(handle)
+  685:         return server_handles, replica_world_sizes, wake_servers
+  686: 
+  687:     async def _update_weights_vllm_native(self, global_steps: int | None = None) -> dict[str, Any]:
+  688:         """Drive vLLM's native WeightTransferEngine directly from trainer to vLLM servers."""
+  689:         if global_steps is None and any(r.config.external_kv_cache_invalidation == "salt" for r in self.replicas):
+  690:             raise ValueError("external_kv_cache_invalidation='salt' requires global_steps on every weight update")
+  691: 
+  692:         server_handles, replica_world_sizes, wake_servers = self._collect_vllm_targets()
+  693:         if not server_handles:
+  694:             return {}
+  695: 
+  696:         is_colocated = bool(getattr(self.backend_cls, "is_colocated", False))
+  697:         if is_colocated:
+  698:             if wake_servers:
+  699:                 await asyncio.gather(*[h.wake_up.remote(tags=["weights"]) for h in wake_servers])
+  700:         else:
+  701:             await self.abort_replicas()
+  702:             await self.release_kv_cache_replicas()
+  703: 
+  704:         n = self.actor_wg.world_size
+  705:         await asyncio.gather(
+  706:             *self.actor_wg.execute_checkpoint_engine(
+  707:                 ["configure_targets"] * n,
+  708:                 server_handles=[server_handles] * n,
+  709:                 replica_world_sizes=[replica_world_sizes] * n,
+  710:             )
+  711:         )
+  712:         results = await asyncio.gather(*self.actor_wg.update_weights(global_steps=global_steps, mode=self.backend))
+  713:         await asyncio.gather(*self.actor_wg.execute_checkpoint_engine(["finalize"] * n))
+  714: 
+  715:         await asyncio.gather(*[h.clear_kv_cache.remote() for h in server_handles])
+  716:         if global_steps is not None:
+  717:             await asyncio.gather(*[h.set_global_steps.remote(global_steps) for h in server_handles])
+  718: 
+  719:         if is_colocated:
+  720:             if wake_servers:
+  721:                 await asyncio.gather(*[h.wake_up.remote(tags=["kv_cache"]) for h in wake_servers])
+  722:         else:
+  723:             await self.resume_kv_cache_replicas()
+  724:             await self.resume_generation_replicas()
+  725:         return self._merge_sync_metrics(results)
+  726: 
+  727:     async def submit_update(self, global_steps: int | None, rollout_quiesced: bool = False) -> WeightUpdateTicket:
+  728:         # Salted external KV caches tell weights apart only by global_steps, and the shared KV store
+  729:         # is no longer wiped, so a weight change without a new version would serve stale KV.
+  730:         if global_steps is None and any(r.config.external_kv_cache_invalidation == "salt" for r in self.replicas):
+  731:             raise ValueError("external_kv_cache_invalidation='salt' requires global_steps on every weight update")
+  732: 
+  733:         # 1. create a temporay worker group for all replicas
+  734:         workers = []
+  735:         for replica in self.replicas:
+  736:             workers.extend(replica.workers)
+  737:         rollout = RayWorkerGroup(worker_handles=workers, ray_cls_with_init=RayClassWithInitArgs(cls=_worker_cls))
+  738: 
+  739:         if not self.backend_cls.support_publish_weights:
+  740:             # Coupled transports allocate receive buffers and start collectives in
+  741:             # build_process_group(), so preserve the original ordering: quiesce
+  742:             # rollout and release its KV cache before either of those operations.
+  743:             await self.abort_replicas()
+  744:             await self.release_kv_cache_replicas()
+  745: 
+  746:         # 2. build process group
+  747:         self.build_process_group(rollout)
+  748: 
+  749:         rollout.fetch_rollout_layout()
+  750: 
+  751:         # 3. trainer publish weights
+  752:         trainer_published = self.actor_wg.update_weights(global_steps=global_steps, mode=self.backend)
+  753: 
+  754:         # 4. rollout consume weights
+  755:         rollout_committed = asyncio.run_coroutine_threadsafe(
+  756:             self._commit_update(
+  757:                 rollout=rollout,
+  758:                 trainer_published=trainer_published,
+  759:                 global_steps=global_steps,
+  760:             ),
+  761:             self._background_loop,
+  762:         )
+  763:         return WeightUpdateTicket(
+  764:             version=global_steps,
+  765:             trainer_published=trainer_published,
+  766:             rollout_committed=rollout_committed,
+  767:         )
+  768: 
+  769:     async def _commit_update(
+  770:         self,
+  771:         rollout: RayWorkerGroup,
+  772:         trainer_published: list[ray.ObjectRef],
+  773:         global_steps: int | None,
+  774:     ):
+  775:         """Install a published weight version on rollout workers."""
+  776:         if self.backend_cls.support_publish_weights:
+  777:             await self.abort_replicas()
+  778:             await self.release_kv_cache_replicas()
+  779: 
+  780:         self._weights_dirty = True
+  781:         rollout_committed = rollout.update_weights(global_steps=global_steps)
+  782:         results = await asyncio.gather(*trainer_published, *rollout_committed)
+  783:         self._weights_dirty = False
+  784:         self._applied_global_steps = global_steps
+  785: 
+  786:         await asyncio.gather(
+  787:             *self.actor_wg.execute_checkpoint_engine(["finalize"] * self.actor_wg.world_size),
+  788:             *rollout.execute_checkpoint_engine(["finalize"] * rollout.world_size),
+  789:         )
+  790: 
+  791:         await self.resume_kv_cache_replicas()
+  792:         await self.resume_generation_replicas()
+  793:         return self._merge_sync_metrics(results[: self.actor_wg.world_size])
+  794: 
+  795: 
+  796: async def split_weight_chunks(
+  797:     weights: Generator[tuple[str, torch.Tensor], None, None], bucket_size: int, meta_only: bool = False
+  798: ) -> AsyncGenerator[tuple[TensorMeta, torch.Tensor | None], None]:
+  799:     """Split the weight into chunks.
+  800: 
+  801:     Args:
+  802:         weights: The weights generator.
+  803:         bucket_size: Max bucket size in bytes.
+  804: 
+  805:     Yields:
+  806:         A tuple of the weight chunk metadata and the buffer.
+  807:     """
+  808:     async for name, weight in ensure_async_iterator(weights):
+  809:         buffer = weight.view(-1).view(torch.uint8)
+  810:         chunk_offset = 0
+  811:         while chunk_offset < weight.nbytes:
+  812:             chunk_size = min(bucket_size, weight.nbytes - chunk_offset)
+  813:             tensor_meta = TensorMeta(
+  814:                 name=name,
+  815:                 shape=weight.shape,
+  816:                 dtype=weight.dtype,
+  817:                 chunk_offset=chunk_offset,
+  818:                 chunk_size=chunk_size,
+  819:                 offset=None,
+  820:             )
+  821:             yield (tensor_meta, None if meta_only else buffer[chunk_offset : chunk_offset + chunk_size])
+  822:             chunk_offset += chunk_size
+  823: 
+  824: 
+  825: async def merge_weight_chunks(
+  826:     chunks: Generator[tuple[TensorMeta, torch.Tensor], None, None], bucket_size: int
+  827: ) -> AsyncGenerator[tuple[str, torch.Tensor], None]:
+  828:     """Merge the weight chunks into the original weight.
+  829: 
+  830:     Args:
+  831:         chunks: The chunks generator.
+  832:         bucket_size: Max bucket size in bytes.
+  833: 
+  834:     Yields:
+  835:         A tuple of the name of the weight tensor and the tensor itself.
+  836:     """
+  837:     merge_name, merge_weight, merge_buffer, merge_offset = None, None, None, 0
+  838:     async for tensor_meta, chunk in chunks:
+  839:         assert chunk.dtype == torch.uint8, f"Chunk dtype must be uint8, but got {chunk.dtype}"
+  840:         nbytes = tensor_meta.shape.numel() * tensor_meta.dtype.itemsize
+  841: 
+  842:         # weight is small enough to fit in one bucket
+  843:         if nbytes <= bucket_size:
+  844:             assert merge_weight is None, f"Weight must be None, but got {merge_name}"
+  845:             name, weight = tensor_meta.name, chunk.view(tensor_meta.dtype).view(tensor_meta.shape)
+  846:             yield (name, weight)
+  847:             continue
+  848: 
+  849:         if merge_weight is None:
+  850:             assert tensor_meta.chunk_offset == 0, f"Chunk offset must be 0, but got {tensor_meta}"
+  851:             merge_name, merge_weight = (
+  852:                 tensor_meta.name,
+  853:                 torch.empty(tensor_meta.shape, dtype=tensor_meta.dtype, device=chunk.device),
+  854:             )
+  855:             merge_buffer = merge_weight.view(-1).view(torch.uint8)
+  856:             merge_offset = 0
+  857: 
+  858:         assert tensor_meta.name == merge_name
+  859:         assert merge_offset == tensor_meta.chunk_offset
+  860:         merge_buffer[tensor_meta.chunk_offset : tensor_meta.chunk_offset + tensor_meta.chunk_size] = chunk
+  861:         merge_offset += tensor_meta.chunk_size
+  862:         if tensor_meta.chunk_offset + tensor_meta.chunk_size == nbytes:
+  863:             yield (merge_name, merge_weight)
+  864:             merge_name, merge_weight, merge_buffer, merge_offset = None, None, None, 0

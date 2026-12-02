@@ -1,0 +1,125 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/agent_loop_tq.py (lines 112,233)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   112	    async def _run_prompt(self, prompt: dict, sampling_params: dict, trajectory: dict, trace: bool = False) -> None:
+   113	        """Spawn multiple agent loops in parallel according to rollout.n or rollout.val_kwargs.n."""
+   114	        uid, partition_id = prompt["uid"], "train" if not trajectory["validate"] else "val"
+   115	        await tq.async_kv_put(key=uid, partition_id=partition_id, tag={"status": "running"})
+   116	        tasks = []
+   117	        try:
+   118	            # NOTE: user can dynamically adjust n for each sample here, e.g according to task difficulty.
+   119	            config = self.config.actor_rollout_ref.rollout
+   120	            n = prompt.pop("__rollout_n__", config.n if not trajectory["validate"] else config.val_kwargs.n)
+   121	            do_sample = prompt.pop("__do_sample__", True)
+   122	
+   123	            run_sampling_params = dict(sampling_params)
+   124	            if not trajectory["validate"] and not do_sample:
+   125	                apply_greedy_sampling_params(run_sampling_params)
+   126	
+   127	            tasks = []
+   128	            for i in range(n):
+   129	                task = asyncio.create_task(
+   130	                    self._run_agent_loop(
+   131	                        run_sampling_params, trajectory=trajectory, trace=trace, session_id=i, **prompt
+   132	                    )
+   133	                )
+   134	                tasks.append(task)
+   135	
+   136	            # Publish a terminal status only after every session settles, so no sibling can write after
+   137	            # ReplayBuffer clears a failed group.
+   138	            session_errors = await _settle_session_tasks(tasks)
+   139	            if session_errors:
+   140	                for error in session_errors:
+   141	                    logger.error(
+   142	                        f"Error in _run_prompt for uid={uid}",
+   143	                        exc_info=(type(error), error, error.__traceback__),
+   144	                    )
+   145	                status = "failure"
+   146	            else:
+   147	                status = "finished"
+   148	            await tq.async_kv_put(key=uid, partition_id=partition_id, tag={"status": status})
+   149	        except Exception as e:
+   150	            logger.exception(f"Error in _run_prompt: {e}")
+   151	            if tasks:
+   152	                await _settle_session_tasks(tasks)
+   153	            await tq.async_kv_put(key=uid, partition_id=partition_id, tag={"status": "failure"})
+   154	
+   155	    async def _agent_loop_postprocess(
+   156	        self, output: AgentLoopOutput | list[AgentLoopOutput], validate, **kwargs
+   157	    ) -> None:
+   158	        """Put agent loop outputs into TransferQueue."""
+   159	        uid, session_id = kwargs["uid"], kwargs["session_id"]
+   160	        outputs = output if isinstance(output, list) else [output]
+   161	        if not outputs:
+   162	            logger.warning(f"Empty output for prompt {uid}_{session_id}")
+   163	            return
+   164	
+   165	        await self._compute_score(outputs, kwargs=kwargs)
+   166	
+   167	        final_output = outputs[-1]
+   168	        # TODO: Support output:list[AgentLoopOutput]
+   169	        await self._compute_teacher_logprobs(
+   170	            final_output,
+   171	            prompt_ids=final_output.prompt_ids,
+   172	            response_ids=final_output.response_ids,
+   173	            validate=validate,
+   174	            sample_kwargs=kwargs,
+   175	        )
+   176	
+   177	        if final_output.reward_score is not None:
+   178	            for output in outputs[:-1]:
+   179	                output.reward_score = final_output.reward_score
+   180	                output.extra_fields["reward_extra_info"] = final_output.extra_fields["reward_extra_info"]
+   181	
+   182	        # NOTE: agent loop may has multiple outputs, put each output into TransferQueue.
+   183	        # key format: {uid}_{session_id}_{index}
+   184	        # - uid: raw prompt uid from dataset
+   185	        # - session_id: session id for rollout.n sampling
+   186	        # - index: index of agent loop output
+   187	        keys, fields, tags = [], [], []
+   188	        for i, output in enumerate(outputs):
+   189	            prompts = torch.tensor(output.prompt_ids, dtype=torch.int64)
+   190	            responses = torch.tensor(output.response_ids, dtype=torch.int64)
+   191	            input_ids = torch.cat([prompts, responses], dim=0)
+   192	            attention_mask = torch.ones_like(input_ids, dtype=torch.int64)
+   193	            multi_modal_inputs = self._compute_multi_modal_inputs(output, input_ids)
+   194	            position_ids = self._compute_position_ids(
+   195	                input_ids.unsqueeze(0), attention_mask.unsqueeze(0), multi_modal_inputs
+   196	            ).squeeze(0)
+   197	
+   198	            keys.append(f"{uid}_{session_id}_{i}")
+   199	            field = output.as_dict()
+   200	            field.update(kwargs)
+   201	            # do not store raw image/video
+   202	            field.pop("multi_modal_data", None)
+   203	            # TODO: uniform response_mask and loss_mask
+   204	            field["loss_mask"] = field["response_mask"]
+   205	            field["input_ids"] = input_ids
+   206	            field["position_ids"] = position_ids
+   207	            field["multi_modal_inputs"] = multi_modal_inputs
+   208	            fields.append(field)
+   209	            prompt_len, response_len = field["prompts"].size(0), field["responses"].size(0)
+   210	            tags.append(
+   211	                {
+   212	                    "status": "success",
+   213	                    "prompt_len": prompt_len,
+   214	                    "response_len": response_len,
+   215	                    "seq_len": prompt_len + response_len,
+   216	                    # These tags are used for off-policy staleness control, if a trajectory
+   217	                    # spans too many global steps, we need to filter it out.
+   218	                    # global_steps: which global steps this sample is from dataloader
+   219	                    "global_steps": kwargs["global_steps"],
+   220	                    # min_global_steps: start generation model weights version of this trajectory
+   221	                    "min_global_steps": field["extra_fields"].get("min_global_steps"),
+   222	                    # max_global_steps: end generation model weights version of this trajectory
+   223	                    "max_global_steps": field["extra_fields"].get("max_global_steps"),
+   224	                }
+   225	            )
+   226	
+   227	        await tq.async_kv_batch_put(
+   228	            keys=keys,
+   229	            fields=list_of_dict_to_tensordict(fields),
+   230	            tags=tags,
+   231	            partition_id="train" if not validate else "val",
+   232	        )
+   233	

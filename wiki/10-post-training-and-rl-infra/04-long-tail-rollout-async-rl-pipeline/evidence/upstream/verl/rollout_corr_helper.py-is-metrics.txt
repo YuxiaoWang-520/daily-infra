@@ -1,0 +1,72 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/rollout_corr_helper.py (lines 745,813)
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66 (origin/main, 0.10.0.dev, fetched 2026-12-02T15:27:22+08:00)
+
+   745	    else:  # token-level
+   746	        # Token-level aggregation: the applied weights drive loss, std, and ESS,
+   747	        # while high/low fractions are measured from the raw pre-processing weights.
+   748	        metrics["rollout_is_mean"] = verl_F.masked_mean(rollout_is_weights, response_mask).item()
+   749	
+   750	        # Fraction of tokens exceeding thresholds
+   751	        rollout_is_above_threshold: torch.Tensor = raw_rollout_is_weights > rollout_is_threshold
+   752	        rollout_is_below_threshold: torch.Tensor = raw_rollout_is_weights < rollout_is_threshold_lower
+   753	        metrics["rollout_is_ratio_fraction_high"] = verl_F.masked_mean(
+   754	            rollout_is_above_threshold.float(), response_mask
+   755	        ).item()
+   756	        metrics["rollout_is_ratio_fraction_low"] = verl_F.masked_mean(
+   757	            rollout_is_below_threshold.float(), response_mask
+   758	        ).item()
+   759	
+   760	        # Max/min (mask out padding tokens)
+   761	        mask_bool: torch.Tensor = response_mask.bool()
+   762	        metrics["rollout_is_max"] = rollout_is_weights.masked_fill(~mask_bool, float("-inf")).max().item()
+   763	        metrics["rollout_is_min"] = rollout_is_weights.masked_fill(~mask_bool, float("inf")).min().item()
+   764	
+   765	    # Compute standard deviation / ESS from the actual applied weights so exact
+   766	    # IcePop diagnostics preserve zeroed-out coefficients.
+   767	    # Population variance, centered before squaring. E[x^2] - (E[x])^2 cancels in
+   768	    # float32 when sequence-level weights are constant across a sequence, so a
+   769	    # one-row batch and the same row padded with empty rows disagree by ~1e-4.
+   770	    mask_count: torch.Tensor = response_mask.sum()
+   771	    if mask_count > 1:
+   772	        weights_for_std: torch.Tensor = rollout_is_weights.clamp(min=0.0, max=rollout_is_threshold)
+   773	        rollout_is_var: torch.Tensor = verl_F.masked_var(weights_for_std, response_mask, unbiased=False)
+   774	        metrics["rollout_is_std"] = torch.sqrt(torch.clamp(rollout_is_var, min=0.0)).item()
+   775	    else:
+   776	        metrics["rollout_is_std"] = 0.0
+   777	
+   778	    # Compute Effective Sample Size (ESS) for truncated weights
+   779	    weights_for_ess: torch.Tensor = rollout_is_weights.clamp(min=0.0, max=rollout_is_threshold)
+   780	    mean_for_ess: torch.Tensor = verl_F.masked_mean(weights_for_ess, response_mask)
+   781	    is_weights_normalized: torch.Tensor = weights_for_ess / (mean_for_ess + 1e-8)  # Avoid division by zero
+   782	    metrics["rollout_is_eff_sample_size"] = (
+   783	        1.0 / verl_F.masked_mean(is_weights_normalized.square(), response_mask).item()
+   784	    )
+   785	
+   786	    # Add sequence-level metrics if weights have batch dimension
+   787	    if rollout_is_weights.dim() > 1:
+   788	        seq_mean_weights: torch.Tensor = verl_F.masked_mean(rollout_is_weights, response_mask, axis=-1)
+   789	
+   790	        metrics["rollout_is_seq_mean"] = verl_F.masked_mean(seq_mean_weights, seq_valid_mask).item()
+   791	        metrics["rollout_is_seq_std"] = (
+   792	            torch.sqrt(verl_F.masked_var(seq_mean_weights, seq_valid_mask)).item() if seq_valid_mask.sum() > 1 else 0.0
+   793	        )
+   794	        metrics["rollout_is_seq_max"] = seq_mean_weights.masked_fill(~seq_valid_mask, float("-inf")).max().item()
+   795	        metrics["rollout_is_seq_min"] = seq_mean_weights.masked_fill(~seq_valid_mask, float("inf")).min().item()
+   796	
+   797	        # Sequence deviation from ideal weight (1.0)
+   798	        seq_deviation: torch.Tensor = (seq_mean_weights - 1.0).abs()
+   799	        metrics["rollout_is_seq_max_deviation"] = seq_deviation.masked_fill(~seq_valid_mask, float("-inf")).max().item()
+   800	
+   801	        # Fraction of sequences with extreme weights. Use the raw (pre-truncation)
+   802	        # per-sequence mean: every clamped weight is <= rollout_is_threshold, so a mean
+   803	        # of clamped weights can never exceed it and the high fraction would be dead.
+   804	        raw_seq_mean_weights: torch.Tensor = verl_F.masked_mean(raw_rollout_is_weights, response_mask, axis=-1)
+   805	        metrics["rollout_is_seq_fraction_high"] = verl_F.masked_mean(
+   806	            (raw_seq_mean_weights > rollout_is_threshold).float(), seq_valid_mask
+   807	        ).item()
+   808	        metrics["rollout_is_seq_fraction_low"] = verl_F.masked_mean(
+   809	            (raw_seq_mean_weights < rollout_is_threshold_lower).float(), seq_valid_mask
+   810	        ).item()
+   811	
+   812	    return metrics
+   813	

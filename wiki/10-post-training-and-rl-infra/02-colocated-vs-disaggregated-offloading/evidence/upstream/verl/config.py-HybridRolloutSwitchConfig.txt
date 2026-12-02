@@ -1,0 +1,22 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/config/config.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L71-L88 (total 124 lines)
+
+   71: @dataclass
+   72: class HybridRolloutSwitchConfig(BaseConfig):
+   73:     """Configuration for lending idle trainer GPUs to rollout between training steps."""
+   74: 
+   75:     enable_switch: bool = False
+   76:     switch_threshold_ratio: float = 0.4
+   77:     adaptive_switch_threshold: bool = True
+   78:     switch_threshold_step_up: float = 0.05
+   79:     switch_threshold_step_down: float = 0.03
+   80:     switch_threshold_release_steps: int = 2
+   81:     switch_cost_window_size: int = 3
+   82: 
+   83:     def __post_init__(self):
+   84:         if not 0.0 < self.switch_threshold_ratio <= 1.0:
+   85:             raise ValueError(f"switch_threshold_ratio must be in (0, 1], got {self.switch_threshold_ratio}")
+   86:         if self.switch_cost_window_size <= 0:
+   87:             raise ValueError("switch_cost_window_size must be positive")
+   88: 

@@ -1,0 +1,89 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/workers/config/disaggregation.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L1-L85 (total 85 lines)
+
+    1: # Copyright 2026 Bytedance Ltd. and/or its affiliates
+    2: #
+    3: # Licensed under the Apache License, Version 2.0 (the "License");
+    4: # you may not use this file except in compliance with the License.
+    5: # You may obtain a copy of the License at
+    6: #
+    7: #     http://www.apache.org/licenses/LICENSE-2.0
+    8: #
+    9: # Unless required by applicable law or agreed to in writing, software
+   10: # distributed under the License is distributed on an "AS IS" BASIS,
+   11: # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   12: # See the License for the specific language governing permissions and
+   13: # limitations under the License.
+   14: from dataclasses import dataclass, field
+   15: from typing import Any, Optional
+   16: 
+   17: from verl.base_config import BaseConfig
+   18: 
+   19: __all__ = ["DisaggregationConfig"]
+   20: 
+   21: _ALLOWED_BACKENDS = ("nixl", "mooncake", "ascend", "mori", "fake")
+   22: _ALLOWED_MOONCAKE_PROTOCOLS = ("nvlink", "local", "rdma", "tcp")
+   23: 
+   24: 
+   25: @dataclass
+   26: class DisaggregationConfig(BaseConfig):
+   27:     """Prefill-Decode disaggregation knobs."""
+   28: 
+   29:     enabled: bool = False
+   30:     prefill_replicas: int = 1
+   31:     decode_replicas: int = 1
+   32:     decode_tensor_model_parallel_size: Optional[int] = None
+   33:     prefill_gpu_memory_utilization: Optional[float] = None
+   34:     decode_gpu_memory_utilization: Optional[float] = None
+   35:     prefill_engine_kwargs: dict[str, Any] = field(default_factory=dict)
+   36:     decode_engine_kwargs: dict[str, Any] = field(default_factory=dict)
+   37:     transfer_backend: str = "nixl"
+   38:     bootstrap_port: Optional[int] = None
+   39:     ib_device: Optional[str] = None
+   40:     mooncake_protocol: str = "nvlink"
+   41: 
+   42:     def __post_init__(self) -> None:
+   43:         if not self.enabled:
+   44:             return
+   45:         if self.transfer_backend not in _ALLOWED_BACKENDS:
+   46:             raise ValueError(f"disaggregation.transfer_backend={self.transfer_backend!r} not in {_ALLOWED_BACKENDS}")
+   47:         if self.prefill_replicas < 1 or self.decode_replicas < 1:
+   48:             raise ValueError(
+   49:                 f"disaggregation requires >=1 prefill and >=1 decode replica "
+   50:                 f"(got prefill_replicas={self.prefill_replicas}, decode_replicas={self.decode_replicas})"
+   51:             )
+   52:         if self.decode_tensor_model_parallel_size is not None and self.decode_tensor_model_parallel_size < 1:
+   53:             raise ValueError("disaggregation.decode_tensor_model_parallel_size must be positive")
+   54:         for role in ("prefill", "decode"):
+   55:             utilization = getattr(self, f"{role}_gpu_memory_utilization")
+   56:             if utilization is not None and not 0 < utilization <= 1:
+   57:                 raise ValueError(f"disaggregation.{role}_gpu_memory_utilization must be in (0, 1]")
+   58:             overrides = getattr(self, f"{role}_engine_kwargs")
+   59:             topology_keys = {
+   60:                 "tensor_parallel_size",
+   61:                 "pipeline_parallel_size",
+   62:                 "data_parallel_size",
+   63:                 "data_parallel_size_local",
+   64:                 "data_parallel_start_rank",
+   65:                 "kv_transfer_config",
+   66:                 "worker_extension_cls",
+   67:             }
+   68:             conflicting = sorted(
+   69:                 key for key, value in overrides.items() if value is not None and key.replace("-", "_") in topology_keys
+   70:             )
+   71:             if conflicting:
+   72:                 raise ValueError(f"disaggregation.{role}_engine_kwargs cannot override PD topology: {conflicting}")
+   73:         if self.bootstrap_port is not None and not (0 < self.bootstrap_port < 65536):
+   74:             raise ValueError(f"bootstrap_port out of range: {self.bootstrap_port}")
+   75:         if self.transfer_backend == "mooncake" and self.mooncake_protocol not in _ALLOWED_MOONCAKE_PROTOCOLS:
+   76:             raise ValueError(
+   77:                 f"disaggregation.mooncake_protocol={self.mooncake_protocol!r} not in {_ALLOWED_MOONCAKE_PROTOCOLS}"
+   78:             )
+   79: 
+   80:     def effective_decode_tp(self, prefill_tp: int) -> int:
+   81:         """Resolve decode TP (defaults to ``prefill_tp``). Test-only helper; runtime paths
+   82:         must inline this because OmegaConf/Ray serialization drops dataclass methods."""
+   83:         if self.decode_tensor_model_parallel_size is not None:
+   84:             return self.decode_tensor_model_parallel_size
+   85:         return prefill_tp

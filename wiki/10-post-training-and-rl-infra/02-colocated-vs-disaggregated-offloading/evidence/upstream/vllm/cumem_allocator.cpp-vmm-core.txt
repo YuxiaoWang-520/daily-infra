@@ -1,0 +1,473 @@
+# Source: https://github.com/vllm-project/vllm/blob/16463f0f386fe6260fb6c0c037f28f687c8a122b/csrc/cumem_allocator.cpp
+# Commit: 16463f0f386fe6260fb6c0c037f28f687c8a122b
+# Lines: L137-L295, L354-L484, L580-L604, L670-L820 (total 844 lines)
+
+  137: void create_and_map(unsigned long long device, ssize_t size, CUdeviceptr d_mem,
+  138: #ifndef USE_ROCM
+  139:                     CUmemGenericAllocationHandle* p_memHandle) {
+  140: #else
+  141:                     CUmemGenericAllocationHandle** p_memHandle,
+  142:                     unsigned long long* chunk_sizes, size_t num_chunks) {
+  143: #endif
+  144:   ensure_context(device);
+  145:   // Define memory allocation properties
+  146:   CUmemAllocationProp prop = {};
+  147:   prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
+  148:   prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+  149:   prop.location.id = device;
+  150:   prop.allocFlags.compressionType = CU_MEM_ALLOCATION_COMP_NONE;
+  151: 
+  152: #ifndef USE_ROCM
+  153:   int flag = 0;
+  154:   CUresult rdma_result = cuDeviceGetAttribute(
+  155:       &flag, CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WITH_CUDA_VMM_SUPPORTED,
+  156:       device);
+  157:   if (rdma_result == CUDA_SUCCESS &&
+  158:       flag) {  // support GPUDirect RDMA if possible
+  159:     prop.allocFlags.gpuDirectRDMACapable = 1;
+  160:   }
+  161:   int fab_flag = 0;
+  162:   CUresult fab_result = cuDeviceGetAttribute(
+  163:       &fab_flag, CU_DEVICE_ATTRIBUTE_HANDLE_TYPE_FABRIC_SUPPORTED, device);
+  164:   if (fab_result == CUDA_SUCCESS &&
+  165:       fab_flag) {  // support fabric handle if possible
+  166:     prop.requestedHandleTypes = CU_MEM_HANDLE_TYPE_FABRIC;
+  167:   }
+  168: #endif
+  169: 
+  170: #ifndef USE_ROCM
+  171:   // Allocate memory using cuMemCreate
+  172:   CUresult ret = (CUresult)cuMemCreate(p_memHandle, size, &prop, 0);
+  173:   if (ret) {
+  174:     if (fab_flag &&
+  175:         (ret == CUDA_ERROR_NOT_PERMITTED || ret == CUDA_ERROR_NOT_SUPPORTED)) {
+  176:       // Fabric allocation may fail without multi-node nvlink,
+  177:       // fallback to POSIX file descriptor
+  178:       prop.requestedHandleTypes = CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR;
+  179:       CUDA_CHECK(cuMemCreate(p_memHandle, size, &prop, 0));
+  180:     } else {
+  181:       CUDA_CHECK(ret);
+  182:     }
+  183:   }
+  184:   if (error_code != 0) {
+  185:     return;
+  186:   }
+  187:   CUDA_CHECK(cuMemMap(d_mem, size, 0, *p_memHandle, 0));
+  188:   if (error_code != 0) {
+  189:     return;
+  190:   }
+  191: #else
+  192:   for (auto i = 0; i < num_chunks; ++i) {
+  193:     CUDA_CHECK(cuMemCreate(p_memHandle[i], chunk_sizes[i], &prop, 0));
+  194:     if (error_code != 0) {
+  195:       // Clean up previously created handles
+  196:       for (auto j = 0; j < i; ++j) {
+  197:         cuMemRelease(*(p_memHandle[j]));
+  198:       }
+  199:       return;
+  200:     }
+  201:   }
+  202:   unsigned long long allocated_size = 0;
+  203:   for (auto i = 0; i < num_chunks; ++i) {
+  204:     void* map_addr = (void*)((uintptr_t)d_mem + allocated_size);
+  205:     CUDA_CHECK(cuMemMap(map_addr, chunk_sizes[i], 0, *(p_memHandle[i]), 0));
+  206:     if (error_code != 0) {
+  207:       // unmap previously mapped chunks
+  208:       unsigned long long unmapped_size = 0;
+  209:       for (auto j = 0; j < i; ++j) {
+  210:         void* unmap_addr = (void*)((uintptr_t)d_mem + unmapped_size);
+  211:         cuMemUnmap(unmap_addr, chunk_sizes[j]);
+  212:         unmapped_size += chunk_sizes[j];
+  213:       }
+  214:       // release all created handles
+  215:       for (auto j = 0; j < num_chunks; ++j) {
+  216:         cuMemRelease(*(p_memHandle[j]));
+  217:       }
+  218:       return;
+  219:     }
+  220:     allocated_size += chunk_sizes[i];
+  221:   }
+  222: #endif
+  223: 
+  224: #if defined(USE_ROCM) && HIP_VERSION >= 70200000
+  225:   // Also map for the host, as PyTorch does for its expandable segments: on
+  226:   // ROCm >= 7.2, Tensor.item() on a large-BAR device dereferences VRAM
+  227:   // directly from the host, which segfaults on a device-only mapping.
+  228:   constexpr int num_desc = 2;
+  229: #else
+  230:   constexpr int num_desc = 1;
+  231: #endif
+  232:   CUmemAccessDesc accessDesc[num_desc] = {};
+  233:   accessDesc[0].location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+  234:   accessDesc[0].location.id = device;
+  235:   accessDesc[0].flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+  236: #if defined(USE_ROCM) && HIP_VERSION >= 70200000
+  237:   accessDesc[1].location.type = hipMemLocationTypeHost;
+  238:   accessDesc[1].location.id = 0;  // ignored
+  239:   accessDesc[1].flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+  240: #endif
+  241: 
+  242:   CUDA_CHECK(cuMemSetAccess(d_mem, size, accessDesc, num_desc));
+  243:   if (error_code != 0) {
+  244:     return;
+  245:   }
+  246: 
+  247:   // std::cout << "create_and_map: device=" << device << ", size=" << size << ",
+  248:   // d_mem=" << d_mem << ", p_memHandle=" << p_memHandle << std::endl;
+  249: }
+  250: 
+  251: void unmap_and_release(unsigned long long device, ssize_t size,
+  252:                        CUdeviceptr d_mem,
+  253: #ifndef USE_ROCM
+  254:                        CUmemGenericAllocationHandle* p_memHandle) {
+  255: #else
+  256:                        CUmemGenericAllocationHandle** p_memHandle,
+  257:                        unsigned long long* chunk_sizes, size_t num_chunks) {
+  258: #endif
+  259:   // std::cout << "unmap_and_release: device=" << device << ", size=" << size <<
+  260:   // ", d_mem=" << d_mem << ", p_memHandle=" << p_memHandle << std::endl;
+  261:   ensure_context(device);
+  262: #ifndef USE_ROCM
+  263:   CUDA_CHECK(cuMemUnmap(d_mem, size));
+  264:   if (error_code != 0) {
+  265:     return;
+  266:   }
+  267:   CUDA_CHECK(cuMemRelease(*p_memHandle));
+  268:   if (error_code != 0) {
+  269:     return;
+  270:   }
+  271: #else
+  272:   unsigned long long allocated_size = 0;
+  273:   CUresult first_error = no_error;
+  274: 
+  275:   for (auto i = 0; i < num_chunks; ++i) {
+  276:     void* map_addr = (void*)((uintptr_t)d_mem + allocated_size);
+  277:     CUresult status = cuMemUnmap(map_addr, chunk_sizes[i]);
+  278:     if (status != no_error && first_error == no_error) {
+  279:       first_error = status;
+  280:     }
+  281:     allocated_size += chunk_sizes[i];
+  282:   }
+  283: 
+  284:   for (auto i = 0; i < num_chunks; ++i) {
+  285:     CUresult status = cuMemRelease(*(p_memHandle[i]));
+  286:     if (status != no_error && first_error == no_error) {
+  287:       first_error = status;
+  288:     }
+  289:   }
+  290: 
+  291:   if (first_error != no_error) {
+  292:     CUDA_CHECK(first_error);
+  293:   }
+  294: #endif
+  295: }
+# --- L354-L484 ---
+  354: // use CUstream instead of cudaStream_t, to avoid including cuda_runtime_api.h
+  355: void* my_malloc(ssize_t size, int device, CUstream stream) {
+  356:   ensure_context(device);
+  357: 
+  358:   // first allocation, align the size, and reserve an address, and also allocate
+  359:   // a CUmemGenericAllocationHandle
+  360: 
+  361:   // Define memory allocation properties
+  362:   CUmemAllocationProp prop = {};
+  363:   prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
+  364:   prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+  365:   prop.location.id = device;
+  366:   prop.allocFlags.compressionType = CU_MEM_ALLOCATION_COMP_NONE;
+  367: 
+  368:   // Check if the allocation is supported
+  369:   size_t granularity;
+  370:   CUDA_CHECK(cuMemGetAllocationGranularity(&granularity, &prop,
+  371:                                            CU_MEM_ALLOC_GRANULARITY_MINIMUM));
+  372:   if (error_code != 0) {
+  373:     return nullptr;
+  374:   }
+  375:   size_t alignedSize = ((size + granularity - 1) / granularity) * granularity;
+  376: 
+  377:   CUdeviceptr d_mem;
+  378: #ifndef USE_ROCM
+  379:   CUDA_CHECK(cuMemAddressReserve(&d_mem, alignedSize, 0, 0, 0));
+  380:   if (error_code != 0) {
+  381:     return nullptr;
+  382:   }
+  383: #else
+  384:   CUDA_CHECK(
+  385:       reserve_rocm_address(&d_mem, alignedSize + granularity, granularity));
+  386:   if (error_code != 0) {
+  387:     return nullptr;
+  388:   }
+  389: #endif
+  390: 
+  391: #ifndef USE_ROCM
+  392:   // allocate the CUmemGenericAllocationHandle
+  393:   CUmemGenericAllocationHandle* p_memHandle =
+  394:       (CUmemGenericAllocationHandle*)malloc(
+  395:           sizeof(CUmemGenericAllocationHandle));
+  396: #else
+  397:   // Make sure chunk size is aligned with hardware granularity. The base
+  398:   // chunk size can be configured via environment variable
+  399:   // ``VLLM_ROCM_SLEEP_MEM_CHUNK_SIZE``; otherwise
+  400:   // DEFAULT_MEMCREATE_CHUNK_SIZE is used.
+  401:   size_t base_chunk = (size_t)get_memcreate_chunk_size();
+  402:   size_t aligned_chunk_size =
+  403:       ((base_chunk + granularity - 1) / granularity) * granularity;
+  404:   size_t num_chunks =
+  405:       (alignedSize + aligned_chunk_size - 1) / aligned_chunk_size;
+  406:   CUmemGenericAllocationHandle** p_memHandle =
+  407:       (CUmemGenericAllocationHandle**)malloc(
+  408:           num_chunks * sizeof(CUmemGenericAllocationHandle*));
+  409:   unsigned long long* chunk_sizes =
+  410:       (unsigned long long*)malloc(num_chunks * sizeof(unsigned long long));
+  411:   for (auto i = 0; i < num_chunks; ++i) {
+  412:     p_memHandle[i] = (CUmemGenericAllocationHandle*)malloc(
+  413:         sizeof(CUmemGenericAllocationHandle));
+  414:     if (p_memHandle[i] == nullptr) {
+  415:       std::cerr << "ERROR: malloc failed for p_memHandle[" << i << "].\n";
+  416:       for (auto j = 0; j < i; ++j) {
+  417:         free(p_memHandle[j]);
+  418:       }
+  419:       free(p_memHandle);
+  420:       free(chunk_sizes);
+  421:       return nullptr;
+  422:     }
+  423:     chunk_sizes[i] = (unsigned long long)my_min(
+  424:         (unsigned long long)(alignedSize - i * aligned_chunk_size),
+  425:         (unsigned long long)aligned_chunk_size);
+  426:   }
+  427: #endif
+  428: 
+  429:   if (!g_python_malloc_callback) {
+  430:     std::cerr << "ERROR: g_python_malloc_callback not set.\n";
+  431:     return nullptr;
+  432:   }
+  433: 
+  434:   // Acquire GIL (not in stable ABI officially, but often works)
+  435:   PyGILState_STATE gstate = PyGILState_Ensure();
+  436: 
+  437: #ifndef USE_ROCM
+  438:   PyObject* arg_tuple = create_tuple_from_c_integers(
+  439:       (unsigned long long)device, (unsigned long long)alignedSize,
+  440:       (unsigned long long)d_mem, (unsigned long long)p_memHandle);
+  441: #else
+  442:   PyObject* arg_tuple = create_tuple_from_c_mixed(
+  443:       (unsigned long long)device, (unsigned long long)alignedSize,
+  444:       (unsigned long long)d_mem, p_memHandle, chunk_sizes, num_chunks);
+  445: #endif
+  446: 
+  447:   // Call g_python_malloc_callback
+  448:   PyObject* py_result =
+  449:       PyObject_CallFunctionObjArgs(g_python_malloc_callback, arg_tuple, NULL);
+  450:   Py_DECREF(arg_tuple);
+  451: 
+  452:   if (!py_result) {
+  453:     PyErr_Print();
+  454:     PyGILState_Release(gstate);
+  455:     return nullptr;
+  456:   }
+  457: 
+  458:   PyGILState_Release(gstate);
+  459: 
+  460:   // do the final mapping
+  461: #ifndef USE_ROCM
+  462:   create_and_map(device, alignedSize, d_mem, p_memHandle);
+  463: #else
+  464:   create_and_map(device, alignedSize, d_mem, p_memHandle, chunk_sizes,
+  465:                  num_chunks);
+  466:   free(chunk_sizes);
+  467: #endif
+  468: 
+  469:   if (error_code != 0) {
+  470:     // free address and the handle
+  471:     CUDA_CHECK(cuMemAddressFree(d_mem, alignedSize));
+  472: #ifndef USE_ROCM
+  473:     free(p_memHandle);
+  474: #else
+  475:     for (size_t i = 0; i < num_chunks; ++i) {
+  476:       free(p_memHandle[i]);
+  477:     }
+  478:     free(p_memHandle);
+  479: #endif
+  480:     return nullptr;
+  481:   }
+  482: 
+  483:   return (void*)d_mem;
+  484: }
+# --- L580-L604 ---
+  580:   // Non-ROCm path: simple integer handle already extracted; drop temporary
+  581:   // Python refs while still holding the GIL, then release it.
+  582:   Py_DECREF(py_ptr);
+  583:   Py_DECREF(py_result);
+  584:   PyGILState_Release(gstate);
+  585: 
+  586:   CUmemGenericAllocationHandle* p_memHandle =
+  587:       (CUmemGenericAllocationHandle*)recv_p_memHandle;
+  588:   unmap_and_release(device, size, d_mem, p_memHandle);
+  589: #endif
+  590: 
+  591:   // Free the virtual address. On ROCm this also covers an asleep allocation,
+  592:   // whose placeholder reservation made by sleep() is still held here.
+  593:   CUDA_CHECK(cuMemAddressFree(d_mem, size));
+  594: #ifndef USE_ROCM
+  595:   free(p_memHandle);
+  596: #else
+  597:   // Only awake allocations have per-chunk handles to free.
+  598:   for (auto i = 0; i < num_chunks; ++i) {
+  599:     free(p_memHandle[i]);
+  600:   }
+  601:   free(p_memHandle);
+  602:   free(chunk_sizes);
+  603: #endif
+  604: }
+# --- L670-L820 ---
+  670:           num_chunks * sizeof(CUmemGenericAllocationHandle*));
+  671:   if (p_memHandle == nullptr) {
+  672:     PyErr_SetString(PyExc_MemoryError, "malloc failed for p_memHandle");
+  673:     return nullptr;
+  674:   }
+  675:   unsigned long long* chunk_sizes =
+  676:       (unsigned long long*)malloc(num_chunks * sizeof(unsigned long long));
+  677:   if (chunk_sizes == nullptr) {
+  678:     free(p_memHandle);
+  679:     PyErr_SetString(PyExc_MemoryError, "malloc failed for chunk_sizes");
+  680:     return nullptr;
+  681:   }
+  682:   for (Py_ssize_t i = 0; i < num_chunks; ++i) {
+  683:     PyObject* item = PyList_GetItem(recv_p_memHandle, i);
+  684:     if (item == nullptr || !PyTuple_Check(item) || PyTuple_Size(item) != 2) {
+  685:       free(p_memHandle);
+  686:       free(chunk_sizes);
+  687:       PyErr_SetString(
+  688:           PyExc_TypeError,
+  689:           "List items must be tuples of size 2 (handle_addr, size)");
+  690:       return nullptr;
+  691:     }
+  692:     PyObject* addr_py = PyTuple_GetItem(item, 0);
+  693:     PyObject* size_py = PyTuple_GetItem(item, 1);
+  694:     if (addr_py == nullptr || size_py == nullptr) {
+  695:       free(p_memHandle);
+  696:       free(chunk_sizes);
+  697:       return nullptr;  // PyTuple_GetItem sets an exception
+  698:     }
+  699:     p_memHandle[i] =
+  700:         (CUmemGenericAllocationHandle*)PyLong_AsUnsignedLongLong(addr_py);
+  701:     if (PyErr_Occurred()) {
+  702:       free(p_memHandle);
+  703:       free(chunk_sizes);
+  704:       return nullptr;
+  705:     }
+  706:     chunk_sizes[i] = (unsigned long long)PyLong_AsUnsignedLongLong(size_py);
+  707:     if (PyErr_Occurred()) {
+  708:       free(p_memHandle);
+  709:       free(chunk_sizes);
+  710:       return nullptr;
+  711:     }
+  712:   }
+  713: 
+  714:   unmap_and_release(recv_device, recv_size, d_mem_ptr, p_memHandle, chunk_sizes,
+  715:                     num_chunks);
+  716: 
+  717:   // On ROCm/Linux, physical VRAM is only reclaimed once the virtual address
+  718:   // range is freed; hipMemUnmap + hipMemRelease alone leave the memory
+  719:   // resident (see ROCm#6021). Free the address to release physical memory,
+  720:   // then immediately re-reserve the SAME address as an empty placeholder so
+  721:   // the regular allocator cannot hand it out while we sleep. wake_up remaps
+  722:   // physical chunks into this placeholder.
+  723:   size_t reserved_size = recv_size + rocm_va_guard(recv_device);
+  724:   if (error_code == no_error) {
+  725:     CUDA_CHECK(cuMemAddressFree(d_mem_ptr, reserved_size));
+  726:     if (error_code == no_error) {
+  727:       CUdeviceptr reserved = 0;
+  728:       CUDA_CHECK(reserve_rocm_address(&reserved, reserved_size,
+  729:                                       /*alignment=*/0, d_mem_ptr));
+  730:       if (error_code == no_error && reserved != d_mem_ptr) {
+  731:         (void)cuMemAddressFree(reserved, reserved_size);
+  732:         snprintf(error_msg, sizeof(error_msg),
+  733:                  "failed to re-reserve placeholder address on sleep "
+  734:                  "(requested %#llx, got %#llx)",
+  735:                  (unsigned long long)d_mem_ptr, (unsigned long long)reserved);
+  736:         error_code = CUresult(1);
+  737:       }
+  738:     }
+  739:   }
+  740: 
+  741:   free(p_memHandle);
+  742:   free(chunk_sizes);
+  743: #endif
+  744: 
+  745:   if (error_code != 0) {
+  746:     error_code = no_error;
+  747:     PyErr_SetString(PyExc_RuntimeError, error_msg);
+  748:     return nullptr;
+  749:   }
+  750: 
+  751:   Py_RETURN_NONE;
+  752: }
+  753: 
+  754: static PyObject* python_create_and_map(PyObject* self, PyObject* args) {
+  755:   if (!args || !PyTuple_Check(args) || PyTuple_Size(args) != 4) {
+  756:     PyErr_SetString(PyExc_TypeError, "Expected a tuple of size 4");
+  757:     return nullptr;
+  758:   }
+  759: 
+  760:   unsigned long long recv_device, recv_size;
+  761:   unsigned long long recv_d_mem;
+  762: #ifndef USE_ROCM
+  763:   unsigned long long recv_p_memHandle;
+  764: #else
+  765:   PyObject* recv_p_memHandle;
+  766: #endif
+  767:   // Unpack the tuple into four C integers
+  768:   if (!PyArg_ParseTuple(args, PYARGS_PARSE, &recv_device, &recv_size,
+  769:                         &recv_d_mem, &recv_p_memHandle)) {
+  770:     // PyArg_ParseTuple sets an error if it fails
+  771:     return nullptr;
+  772:   }
+  773: 
+  774:   CUdeviceptr d_mem_ptr = (CUdeviceptr)recv_d_mem;
+  775: #ifndef USE_ROCM
+  776:   CUmemGenericAllocationHandle* p_memHandle =
+  777:       (CUmemGenericAllocationHandle*)recv_p_memHandle;
+  778: 
+  779:   create_and_map(recv_device, recv_size, d_mem_ptr, p_memHandle);
+  780: #else
+  781:   Py_ssize_t num_chunks = PyList_Size(recv_p_memHandle);
+  782:   CUmemGenericAllocationHandle** p_memHandle =
+  783:       (CUmemGenericAllocationHandle**)malloc(
+  784:           num_chunks * sizeof(CUmemGenericAllocationHandle*));
+  785:   if (p_memHandle == nullptr) {
+  786:     PyErr_SetString(PyExc_MemoryError, "malloc failed for p_memHandle");
+  787:     return nullptr;
+  788:   }
+  789:   unsigned long long* chunk_sizes =
+  790:       (unsigned long long*)malloc(num_chunks * sizeof(unsigned long long));
+  791:   if (chunk_sizes == nullptr) {
+  792:     free(p_memHandle);
+  793:     PyErr_SetString(PyExc_MemoryError, "malloc failed for chunk_sizes");
+  794:     return nullptr;
+  795:   }
+  796:   for (auto i = 0; i < num_chunks; ++i) {
+  797:     PyObject* item = PyList_GetItem(recv_p_memHandle, i);
+  798:     PyObject* addr_py = PyTuple_GetItem(item, 0);
+  799:     PyObject* size_py = PyTuple_GetItem(item, 1);
+  800:     p_memHandle[i] =
+  801:         (CUmemGenericAllocationHandle*)PyLong_AsUnsignedLongLong(addr_py);
+  802:     chunk_sizes[i] = PyLong_AsUnsignedLongLong(size_py);
+  803:   }
+  804: 
+  805:   // Address already reserved as a placeholder by sleep(); just remap chunks.
+  806:   create_and_map(recv_device, recv_size, d_mem_ptr, p_memHandle, chunk_sizes,
+  807:                  num_chunks);
+  808: 
+  809:   free(p_memHandle);
+  810:   free(chunk_sizes);
+  811: #endif
+  812: 
+  813:   if (error_code != 0) {
+  814:     error_code = no_error;
+  815:     PyErr_SetString(PyExc_RuntimeError, error_msg);
+  816:     return nullptr;
+  817:   }
+  818: 
+  819:   Py_RETURN_NONE;
+  820: }

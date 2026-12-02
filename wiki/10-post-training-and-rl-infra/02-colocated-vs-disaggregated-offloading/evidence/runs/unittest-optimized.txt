@@ -1,0 +1,22 @@
+test_70b_4node_policy_progression_hbm_and_host_dram (test_answers.TestExercise1ColocatedMemoryAndSwitch.test_70b_4node_policy_progression_hbm_and_host_dram) ... ok
+test_dual_socket_pcie_contention_and_pageable_penalty (test_answers.TestExercise1ColocatedMemoryAndSwitch.test_dual_socket_pcie_contention_and_pageable_penalty) ... ok
+test_eval_train_param_bounce_and_grad_offload_penalties (test_answers.TestExercise1ColocatedMemoryAndSwitch.test_eval_train_param_bounce_and_grad_offload_penalties) ... ok
+test_logprob_retains_unzeroed_resident_grads_and_kv_zero_clamp (test_answers.TestExercise1ColocatedMemoryAndSwitch.test_logprob_retains_unzeroed_resident_grads_and_kv_zero_clamp) ... ok
+test_single_gpu_and_fsdp1_edge_cases (test_answers.TestExercise1ColocatedMemoryAndSwitch.test_single_gpu_and_fsdp1_edge_cases) ... ok
+test_single_node_70b_fsdp8_exceeds_80gib_during_training (test_answers.TestExercise1ColocatedMemoryAndSwitch.test_single_node_70b_fsdp8_exceeds_80gib_during_training) ... ok
+test_two_stage_vs_single_stage_wake_prevents_sync_oom_on_32b_node (test_answers.TestExercise1ColocatedMemoryAndSwitch.test_two_stage_vs_single_stage_wake_prevents_sync_oom_on_32b_node) ... ok
+test_balanced_tie_and_no_drift_crossover (test_answers.TestExercise2ColocatedVsDisaggregated.test_balanced_tie_and_no_drift_crossover) ... ok
+test_cauchy_schwarz_disagg_sync_dominance (test_answers.TestExercise2ColocatedVsDisaggregated.test_cauchy_schwarz_disagg_sync_dominance) ... ok
+test_short_vs_long_response_drift_and_crossover (test_answers.TestExercise2ColocatedVsDisaggregated.test_short_vs_long_response_drift_and_crossover) ... ok
+test_sweep_monotonic_oracle_rollout_share (test_answers.TestExercise2ColocatedVsDisaggregated.test_sweep_monotonic_oracle_rollout_share) ... ok
+test_verl_hybrid_lending_gate_and_recovery (test_answers.TestExercise2ColocatedVsDisaggregated.test_verl_hybrid_lending_gate_and_recovery) ... ok
+test_cli_atomic_write_and_path_hardening (test_answers.TestValidationParityAndCLI.test_cli_atomic_write_and_path_hardening) ... ok
+test_exercises_and_answers_signature_parity (test_answers.TestValidationParityAndCLI.test_exercises_and_answers_signature_parity) ... ok
+test_nan_inf_and_bool_rejected_everywhere (test_answers.TestValidationParityAndCLI.test_nan_inf_and_bool_rejected_everywhere) ... ok
+test_topology_and_range_invariants_raise_value_error (test_answers.TestValidationParityAndCLI.test_topology_and_range_invariants_raise_value_error) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.019s
+
+OK
+Saved /var/folders/p8/mmqst5cd44b1_qqggms3w5th0000gn/T/tmp39zdox4i/run_out/results.json from Section 10.02 CPU simulation suites.

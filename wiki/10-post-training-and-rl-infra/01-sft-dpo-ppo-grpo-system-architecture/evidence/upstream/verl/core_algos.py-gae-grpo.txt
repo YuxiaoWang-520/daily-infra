@@ -1,0 +1,120 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/core_algos.py#L215-L333
+   215	@register_adv_est(AdvantageEstimator.GAE)  # or simply: @register_adv_est("gae")
+   216	def compute_gae_advantage_return(
+   217	    token_level_rewards: torch.Tensor,
+   218	    values: torch.Tensor,
+   219	    response_mask: torch.Tensor,
+   220	    gamma: torch.Tensor,
+   221	    lam: torch.Tensor,
+   222	):
+   223	    """Adapted from https://github.com/huggingface/trl/blob/main/trl/trainer/ppo_trainer.py
+   224	
+   225	    Args:
+   226	        token_level_rewards: `(torch.Tensor)`
+   227	            shape is (bs, response_length)
+   228	        values: `(torch.Tensor)`
+   229	            shape is (bs, response_length)
+   230	        response_mask: `(torch.Tensor)`
+   231	            shape is (bs, response_length). [EOS] mask. The token after [EOS] have mask zero.
+   232	        gamma is `(float)`
+   233	            discounted factor used in RL
+   234	        lam: `(float)`
+   235	            lambda value when computing Generalized Advantage Estimation (https://arxiv.org/abs/1506.02438)
+   236	
+   237	    Returns:
+   238	        advantages: `(torch.Tensor)`
+   239	            shape: (bs, response_length)
+   240	        Returns: `(torch.Tensor)`
+   241	            shape: (bs, response_length)
+   242	
+   243	    """
+   244	    with torch.no_grad():
+   245	        nextvalues = 0
+   246	        lastgaelam = 0
+   247	        advantages_reversed = []
+   248	        gen_len = token_level_rewards.shape[-1]
+   249	
+   250	        for t in reversed(range(gen_len)):
+   251	            delta = token_level_rewards[:, t] + gamma * nextvalues - values[:, t]
+   252	            lastgaelam_ = delta + gamma * lam * lastgaelam
+   253	
+   254	            # skip values and TD-error on observation tokens
+   255	            nextvalues = values[:, t] * response_mask[:, t] + (1 - response_mask[:, t]) * nextvalues
+   256	            lastgaelam = lastgaelam_ * response_mask[:, t] + (1 - response_mask[:, t]) * lastgaelam
+   257	
+   258	            advantages_reversed.append(lastgaelam)
+   259	        advantages = torch.stack(advantages_reversed[::-1], dim=1)
+   260	
+   261	        returns = advantages + values
+   262	        advantages = verl_F.masked_whiten(advantages, response_mask)
+   263	    return advantages, returns
+   264	
+   265	
+   266	# NOTE(sgm): this implementation only consider outcome supervision, where the reward is a scalar.
+   267	@register_adv_est(AdvantageEstimator.GRPO)  # or simply: @register_adv_est("grpo")
+   268	def compute_grpo_outcome_advantage(
+   269	    token_level_rewards: torch.Tensor,
+   270	    response_mask: torch.Tensor,
+   271	    index: np.ndarray,
+   272	    epsilon: float = 1e-6,
+   273	    norm_adv_by_std_in_grpo: bool = True,
+   274	    config: Optional[AlgoConfig] = None,
+   275	) -> tuple[torch.Tensor, torch.Tensor]:
+   276	    """
+   277	    Compute advantage for GRPO, operating only on Outcome reward
+   278	    (with only one scalar reward for each response).
+   279	
+   280	    Args:
+   281	        token_level_rewards: `(torch.Tensor)`
+   282	            shape is (bs, response_length)
+   283	        response_mask: `(torch.Tensor)`
+   284	            shape is (bs, response_length)
+   285	        index: `(np.ndarray)`
+   286	            index array for grouping
+   287	        epsilon: `(float)`
+   288	            small value to avoid division by zero
+   289	        norm_adv_by_std_in_grpo: `(bool)`
+   290	            whether to scale the GRPO advantage
+   291	        config: `(Optional[AlgoConfig])`
+   292	            algorithm configuration object
+   293	
+   294	    Note:
+   295	        If norm_adv_by_std_in_grpo is True, the advantage is scaled by the std, as in the original GRPO.
+   296	        If False, the advantage is not scaled, as in Dr.GRPO (https://arxiv.org/abs/2503.20783).
+   297	
+   298	    Returns:
+   299	        advantages: `(torch.Tensor)`
+   300	            shape is (bs, response_length)
+   301	        Returns: `(torch.Tensor)`
+   302	            shape is (bs, response_length)
+   303	    """
+   304	    scores = token_level_rewards.sum(dim=-1)
+   305	
+   306	    id2score = defaultdict(list)
+   307	    id2mean = {}
+   308	    id2std = {}
+   309	
+   310	    with torch.no_grad():
+   311	        bsz = scores.shape[0]
+   312	        for i in range(bsz):
+   313	            id2score[index[i]].append(scores[i])
+   314	        for idx in id2score:
+   315	            if len(id2score[idx]) == 1:
+   316	                id2mean[idx] = torch.tensor(0.0)
+   317	                id2std[idx] = torch.tensor(1.0)
+   318	            elif len(id2score[idx]) > 1:
+   319	                scores_tensor = torch.stack(id2score[idx])
+   320	                id2mean[idx] = torch.mean(scores_tensor)
+   321	                id2std[idx] = torch.std(scores_tensor)
+   322	            else:
+   323	                raise ValueError(f"no score in prompt index: {idx}")
+   324	        for i in range(bsz):
+   325	            if norm_adv_by_std_in_grpo:
+   326	                scores[i] = (scores[i] - id2mean[index[i]]) / (id2std[index[i]] + epsilon)
+   327	            else:
+   328	                scores[i] = scores[i] - id2mean[index[i]]
+   329	        scores = scores.unsqueeze(-1) * response_mask
+   330	
+   331	    return scores, scores
+   332	
+   333	

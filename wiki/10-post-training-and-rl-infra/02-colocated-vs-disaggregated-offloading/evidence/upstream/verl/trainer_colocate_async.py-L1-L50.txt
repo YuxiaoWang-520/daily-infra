@@ -1,0 +1,54 @@
+# Source: https://github.com/volcengine/verl/blob/60340a1e25d2069f6ab47cbc46ea1bce79cbee66/verl/trainer/ppo/v1/trainer_colocate_async.py
+# Commit: 60340a1e25d2069f6ab47cbc46ea1bce79cbee66
+# Lines: L1-L50 (total 50 lines)
+
+    1: # Copyright 2024 Bytedance Ltd. and/or its affiliates
+    2: #
+    3: # Licensed under the Apache License, Version 2.0 (the "License");
+    4: # you may not use this file except in compliance with the License.
+    5: # You may obtain a copy of the License at
+    6: #
+    7: #     http://www.apache.org/licenses/LICENSE-2.0
+    8: #
+    9: # Unless required by applicable law or agreed to in writing, software
+   10: # distributed under the License is distributed on an "AS IS" BASIS,
+   11: # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   12: # See the License for the specific language governing permissions and
+   13: # limitations under the License.
+   14: from verl.trainer.ppo.v1.trainer_base import PPOTrainer, register_trainer
+   15: from verl.utils.debug import marked_timer
+   16: from verl.workers.rollout.llm_server import FullyAsyncLLMServerClient
+   17: 
+   18: 
+   19: @register_trainer("colocate_async")
+   20: class PPOTrainerColocateAsync(PPOTrainer):
+   21:     """Asynchronous PPO trainer
+   22:     1. Trainer and rollout are colocated.
+   23:     2. Partial rollout is enabled.
+   24:     """
+   25: 
+   26:     def get_llm_client(self):
+   27:         """Get the LLM server client for rollout generation."""
+   28:         return self.llm_server_manager.get_client(client_cls=FullyAsyncLLMServerClient)
+   29: 
+   30:     def on_init_end(self):
+   31:         # update weights after loading checkpoint
+   32:         self.checkpoint_manager.update_weights(self.global_steps)
+   33: 
+   34:     def on_train_begin(self):
+   35:         self._add_async_warmup_batches(self.config.trainer.v1.colocate_async.num_warmup_batches)
+   36: 
+   37:     def on_step_end(self):
+   38:         with marked_timer("update_weights", self.timing_raw, color="red"):
+   39:             # wake up all replicas to update weights
+   40:             self.checkpoint_manager.update_weights(self.global_steps)
+   41:             # resume generation
+   42:             self.checkpoint_manager.resume_generation_replicas()
+   43: 
+   44:     def on_sample_end(self):
+   45:         # abort all unfinished requests and pause generation
+   46:         self.checkpoint_manager.abort_replicas()
+   47:         # sleep all replicas to discard weights and kv cache
+   48:         self.checkpoint_manager.sleep_replicas()
+   49:         if self.curr_step_profile:
+   50:             self._stop_rollout_profiling()
