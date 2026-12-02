@@ -1,0 +1,47 @@
+# 日更发布日志（Changelog）
+
+本文件按 `Asia/Shanghai` 发布日期倒序记录全部已通过审查并归档的 Wiki 小节。
+
+- **职责分离**：[全书总目录](index.md) 按教科书章节组织阅读顺序；本日志专门记录生产时间、历史序号对照与每日幂等去重依据（周一至周五每日最多发布一篇新小节）。
+- **历史说明**：2026-10-22 与 2026-10-23 两日按用户授权集中完成起步前 10 篇（见 [起步说明](../docs/BOOTSTRAP10.md)）；其余日期均严格遵循每工作日最多一篇。
+
+| 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
+| --- | --- | --- | --- | --- |
+| 2026-12-02 | `07.07` | 38 | [第 7 章](07-training-data-and-optimization/README.md) | [学习率调度应跟随 microbatch、optimizer step 还是有效 token，warmup 怎样影响训练？](07-training-data-and-optimization/07-learning-rate-schedule-clocks/README.md) |
+| 2026-12-01 | `07.06` | 37 | [第 7 章](07-training-data-and-optimization/README.md) | [训练中的全局梯度范数与裁剪，在梯度累积和参数分片后应该怎样计算？](07-training-data-and-optimization/06-global-gradient-norm-clipping/README.md) |
+| 2026-11-30 | `07.05` | 36 | [第 7 章](07-training-data-and-optimization/README.md) | [AdamW 的动量、权重衰减与更新精度，怎样影响显存和训练行为？](07-training-data-and-optimization/05-adamw-state-weight-decay-precision/README.md) |
+| 2026-11-27 | `07.04` | 35 | [第 7 章](07-training-data-and-optimization/README.md) | [混合精度训练中的 loss scaling、溢出检测与跳步，怎样影响梯度和训练进度？](07-training-data-and-optimization/04-amp-loss-scaling-skipped-steps/README.md) |
+| 2026-11-26 | `07.03` | 34 | [第 7 章](07-training-data-and-optimization/README.md) | [变长序列怎样做长度分桶与 packing，padding、吞吐和损失分母有何关系？](07-training-data-and-optimization/03-length-bucketing-sequence-packing/README.md) |
+| 2026-11-25 | `07.02` | 33 | [第 7 章](07-training-data-and-optimization/README.md) | [训练数据怎样分片并 shuffle，才能兼顾吞吐和可复现性？](07-training-data-and-optimization/02-data-sharding-shuffle/README.md) |
+| 2026-11-24 | `06.04` | 32 | [第 6 章](06-training-memory-and-reliability/README.md) | [异步 checkpoint 怎样与训练重叠，何时才算保存完成？](06-training-memory-and-reliability/04-async-checkpoint-staging/README.md) |
+| 2026-11-23 | `06.05` | 31 | [第 6 章](06-training-memory-and-reliability/README.md) | [训练 profiler 的时间轴怎样区分 CPU 提交、GPU 执行与通信等待？](06-training-memory-and-reliability/05-training-profiler-timeline/README.md) |
+| 2026-11-20 | `05.07` | 30 | [第 5 章](05-distributed-parallelism/README.md) | [MoE 的 token 怎样路由到专家，为什么 Expert Parallel 需要 AllToAll？](05-distributed-parallelism/07-moe-expert-parallel-alltoall/README.md) |
+| 2026-11-19 | `05.06` | 29 | [第 5 章](05-distributed-parallelism/README.md) | [Context Parallel 怎样切分长序列，Attention 如何在各 rank 间交换 K／V？](05-distributed-parallelism/06-context-parallel-attention/README.md) |
+| 2026-11-18 | `05.05` | 28 | [第 5 章](05-distributed-parallelism/README.md) | [Pipeline Parallel 怎样调度 microbatch，气泡和激活显存之间如何取舍？](05-distributed-parallelism/05-pipeline-parallel-schedules/README.md) |
+| 2026-11-17 | `05.04` | 27 | [第 5 章](05-distributed-parallelism/README.md) | [Tensor Parallel 怎样切分线性层，AllReduce 与 AllGather 分别出现在何处？](05-distributed-parallelism/04-tensor-parallel-linear/README.md) |
+| 2026-11-16 | `03.03` | 26 | [第 3 章](03-compiler-runtime-and-memory/README.md) | [CUDA caching allocator 怎样复用显存，为什么会出现碎片与 OOM？](03-compiler-runtime-and-memory/03-cuda-caching-allocator/README.md) |
+| 2026-11-13 | `03.02` | 25 | [第 3 章](03-compiler-runtime-and-memory/README.md) | [torch.compile 怎样捕获计算，graph break 与重新编译各会增加什么开销？](03-compiler-runtime-and-memory/02-torch-compile-guards/README.md) |
+| 2026-11-12 | `03.01` | 24 | [第 3 章](03-compiler-runtime-and-memory/README.md) | [CUDA Graph 怎样减少重复提交开销，哪些动态行为会让捕获失效？](03-compiler-runtime-and-memory/01-cuda-graph-replay/README.md) |
+| 2026-11-11 | `05.02` | 23 | [第 5 章](05-distributed-parallelism/README.md) | [AllReduce 的数据怎样沿链路流动，为什么增加 GPU 后通信反而更慢？](05-distributed-parallelism/02-allreduce-links-topology/README.md) |
+| 2026-11-10 | `06.03` | 22 | [第 6 章](06-training-memory-and-reliability/README.md) | [训练中断后，checkpoint 怎样恢复一致的进度？](06-training-memory-and-reliability/03-training-checkpoint-recovery/README.md) |
+| 2026-11-09 | `05.03` | 21 | [第 5 章](05-distributed-parallelism/README.md) | [FSDP／ZeRO 怎样分片参数、梯度与优化器状态？](05-distributed-parallelism/03-fsdp-zero-state-sharding/README.md) |
+| 2026-11-06 | `07.01` | 20 | [第 7 章](07-training-data-and-optimization/README.md) | [训练在等数据，怎样判断瓶颈在磁盘、CPU 还是传输？](07-training-data-and-optimization/01-dataloader-input-pipeline/README.md) |
+| 2026-11-05 | `06.02` | 19 | [第 6 章](06-training-memory-and-reliability/README.md) | [用重算换显存的代价如何计算？](06-training-memory-and-reliability/02-activation-checkpointing/README.md) |
+| 2026-11-04 | `06.01` | 18 | [第 6 章](06-training-memory-and-reliability/README.md) | [参数之外，训练显存究竟花在哪里？](06-training-memory-and-reliability/01-training-memory-accounting/README.md) |
+| 2026-11-03 | `05.01` | 17 | [第 5 章](05-distributed-parallelism/README.md) | [训练的梯度为什么需要通信，通信能否与计算重叠？](05-distributed-parallelism/01-ddp-gradient-overlap/README.md) |
+| 2026-11-02 | `04.06` | 16 | [第 4 章](04-inference-serving/README.md) | [多个请求什么时候能安全复用同一段前缀？](04-inference-serving/06-prefix-cache-safe-reuse/README.md) |
+| 2026-10-30 | `04.05` | 15 | [第 4 章](04-inference-serving/README.md) | [长 Prompt 为什么会干扰其他请求，如何拆分 Prefill？](04-inference-serving/05-chunked-prefill-interference/README.md) |
+| 2026-10-29 | `04.04` | 14 | [第 4 章](04-inference-serving/README.md) | [请求为何需要逐步调度，batch 大小由什么决定？](04-inference-serving/04-continuous-batching-scheduling/README.md) |
+| 2026-10-28 | `04.03` | 13 | [第 4 章](04-inference-serving/README.md) | [KV Cache 为什么需要分页，逻辑 token 怎样找到物理块？](04-inference-serving/03-paged-kv-block-table/README.md) |
+| 2026-10-27 | `04.02` | 12 | [第 4 章](04-inference-serving/README.md) | [KV Cache 怎么算大小，MHA、GQA、MQA 各改变了什么？](04-inference-serving/02-kv-cache-capacity-gqa/README.md) |
+| 2026-10-26 | `04.01` | 11 | [第 4 章](04-inference-serving/README.md) | [生成一个 token 时，哪些数据可以复用？](04-inference-serving/01-prefill-decode-kv-cache/README.md) |
+| 2026-10-23 | `02.07` | 10 | [第 2 章](02-gpu-and-kernels/README.md) | [Attention 的计算与中间张量从哪里来，为什么需要分块？](02-gpu-and-kernels/07-attention-online-softmax/README.md) |
+| 2026-10-23 | `02.06` | 09 | [第 2 章](02-gpu-and-kernels/README.md) | [算子融合什么时候划算，什么时候会适得其反？](02-gpu-and-kernels/06-kernel-fusion/README.md) |
+| 2026-10-23 | `02.05` | 08 | [第 2 章](02-gpu-and-kernels/README.md) | [Tensor Core 怎样使用，什么条件决定它是否有效？](02-gpu-and-kernels/05-tensor-core-conditions/README.md) |
+| 2026-10-23 | `02.04` | 07 | [第 2 章](02-gpu-and-kernels/README.md) | [为什么矩阵乘法需要分块与数据复用？](02-gpu-and-kernels/04-gemm-tiling/README.md) |
+| 2026-10-23 | `02.03` | 06 | [第 2 章](02-gpu-and-kernels/README.md) | [GPU 计时为什么需要理解异步执行和同步？](02-gpu-and-kernels/03-gpu-asynchronous-timing/README.md) |
+| 2026-10-22 | `02.02` | 05 | [第 2 章](02-gpu-and-kernels/README.md) | [GPU 如何把一次算子调用分配给线程、warp 和 block？](02-gpu-and-kernels/02-gpu-parallel-mapping/README.md) |
+| 2026-10-22 | `02.01` | 04 | [第 2 章](02-gpu-and-kernels/README.md) | [一个算子究竟受算力还是内存带宽限制？](02-gpu-and-kernels/01-roofline-basics/README.md) |
+| 2026-10-22 | `01.03` | 03 | [第 1 章](01-tensor-and-numerics/README.md) | [同一个计算，为什么 FP32、BF16、FP16 的结果不同？](01-tensor-and-numerics/03-floating-point-formats/README.md) |
+| 2026-10-22 | `01.02` | 02 | [第 1 章](01-tensor-and-numerics/README.md) | [广播看似没有复制数据，为什么仍可能增加计算或访存？](01-tensor-and-numerics/02-broadcasting-cost/README.md) |
+| 2026-10-22 | `01.01` | 01 | [第 1 章](01-tensor-and-numerics/README.md) | [Tensor 的 shape 一样，为什么 view、复制和访问方式仍然不同？](01-tensor-and-numerics/01-tensor-shape-stride-contiguity/README.md) |

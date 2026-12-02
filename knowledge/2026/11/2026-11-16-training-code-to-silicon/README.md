@@ -131,7 +131,7 @@ PyTorch 官方的设备接入文档也覆盖运行时、算子、Python 前端�
 
 `X @ W` 首先是一条由主机 CPU 解释或编译执行的 Python 表达式。PyTorch 的 Python 绑定进入 C++ 操作入口。一个 Tensor 携带 `shape`、`stride`、`dtype`、`device`、storage offset 和 storage 等信息。Python 对象和大部分管理信息在主机端，CUDA Tensor 的数值存储位于设备可访问的内存中。
 
-本例连续 FP32 的 `X` 使用 `24 B` 数值存储，`W` 使用 `48 B`。`X[1,2]` 相对数据首地址的字节偏移为 `(1×3+2)×4=20 B`。只改视图的 shape／stride 可以不搬动数值。CUDA device pointer 的位模式可以存放在 CPU 的参数结构中，实际解引用则必须遵守设备地址映射和内存访问规则。更完整的张量地址例子见已有章节。[Tensor 的 shape、stride 与连续性](../../../../wiki/2026/10/2026-10-22-tensor-shape-stride-contiguity/README.md)
+本例连续 FP32 的 `X` 使用 `24 B` 数值存储，`W` 使用 `48 B`。`X[1,2]` 相对数据首地址的字节偏移为 `(1×3+2)×4=20 B`。只改视图的 shape／stride 可以不搬动数值。CUDA device pointer 的位模式可以存放在 CPU 的参数结构中，实际解引用则必须遵守设备地址映射和内存访问规则。更完整的张量地址例子见已有章节。[Tensor 的 shape、stride 与连续性](../../../../wiki/01-tensor-and-numerics/01-tensor-shape-stride-contiguity/README.md)
 
 把数据放到 `device="cuda"` 会走设备分配与必要的数据复制路径。之后在同一设备上连续做 `mm`、ReLU 和 backward，张量可以持续留在设备内存。训练也需要主机的数据加载、解码和预处理，这些生产数据的工作可以与设备执行重叠。本文的固定小例子从已经构造好的张量开始。
 
@@ -184,7 +184,7 @@ PyTorch 的导数定义把 `mm` 接到两个矩阵梯度函数，把 ReLU 接到
 | 后端自有 kernel | 激活、逐元素操作、归约、索引或特定融合 | 补足库覆盖面，控制特定模型和设备上的性能 |
 | 编译器生成的 kernel | 根据捕获的操作图生成设备程序 | 融合、特化、选择 tile、减少临时张量和提交开销 |
 
-本例显式调用 `matmul`、加法和 ReLU，没有卷积。各行操作可能由不同实现承担。cuDNN 的公开接口已经覆盖操作图，因此框架图优化和库图执行也存在衔接空间。NCCL 提供多设备通信原语，通信与训练的结合可接着阅读 DDP 章节。[cuDNN 当前接口概览](https://docs.nvidia.com/deeplearning/cudnn/backend/latest/developer/overview.html)、[NCCL Overview](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/overview.html)、[DDP 梯度通信与重叠](../../../../wiki/2026/11/2026-11-03-ddp-gradient-overlap/README.md)
+本例显式调用 `matmul`、加法和 ReLU，没有卷积。各行操作可能由不同实现承担。cuDNN 的公开接口已经覆盖操作图，因此框架图优化和库图执行也存在衔接空间。NCCL 提供多设备通信原语，通信与训练的结合可接着阅读 DDP 章节。[cuDNN 当前接口概览](https://docs.nvidia.com/deeplearning/cudnn/backend/latest/developer/overview.html)、[NCCL Overview](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/overview.html)、[DDP 梯度通信与重叠](../../../../wiki/05-distributed-parallelism/01-ddp-gradient-overlap/README.md)
 
 这里的 **kernel** 指一次可在设备上启动的计算程序。一个框架操作可能启动多个 kernel，例如分阶段归约、额外布局转换或复杂算法。多个框架操作也可能融合成一个 kernel，例如 GEMM 的 bias／激活 epilogue。因此，观察到 `3` 个 `aten::mm` 只能说明本次 CPU 框架层的操作次数。设备执行事件需要设备侧采集。
 
@@ -212,7 +212,7 @@ PTX 保留一层面向虚拟架构的表示。实际设备需要可执行的本�
 
 ### 5.2 `torch.compile` 增加了图级生成路径
 
-对适用的训练程序，典型 PyTorch 编译路径包含 Dynamo 捕获 Python 中的 Tensor 计算，使用 FX 图表示，训练编译通过 AOTAutograd 等机制组织前后向，再由 Inductor 选择外部库或生成 kernel。捕获边界、后端、动态形状和版本会影响实际图及编译结果。已有章节详细解释 guard 与重新编译。[torch.compile、guard 与图捕获](../../../../wiki/2026/11/2026-11-13-torch-compile-guards/README.md)
+对适用的训练程序，典型 PyTorch 编译路径包含 Dynamo 捕获 Python 中的 Tensor 计算，使用 FX 图表示，训练编译通过 AOTAutograd 等机制组织前后向，再由 Inductor 选择外部库或生成 kernel。捕获边界、后端、动态形状和版本会影响实际图及编译结果。已有章节详细解释 guard 与重新编译。[torch.compile、guard 与图捕获](../../../../wiki/03-compiler-runtime-and-memory/02-torch-compile-guards/README.md)
 
 本篇执行了 `torch.fx.symbolic_trace(forward)`，观察到 `matmul → add → relu → sub → square → mean` 的前向图，并测试该图的数值。这份 FX 输出展示了图表示，运行记录中的设备仍为 CPU。关于 Inductor、Triton 和 CUDA 的路径由源码另行说明。[FX 真实输出](evidence/runs/03-demo.json)
 
@@ -274,9 +274,9 @@ sequenceDiagram
     R-->>H: 返回可读取的主机值
 ```
 
-图中省略了具体队列协议与初始化细节，表示通用的先后关系。所读 PyTorch NVIDIA CUDA 标量读取路径会分配 pinned host scalar，再执行 `memcpy_and_sync` 后读取数值。因此，读取 CUDA loss 的 `.item()` 会在这条路径建立主机等待点。每步都读取标量还会改变可重叠的工作范围。[标量读取实现](https://github.com/pytorch/pytorch/blob/7d191ca7274de43d574c2dbe35365fefd008babf/aten/src/ATen/native/cuda/CUDAScalar.cu#L59-L83)、[异步执行与计时](../../../../wiki/2026/10/2026-10-23-gpu-asynchronous-timing/README.md)
+图中省略了具体队列协议与初始化细节，表示通用的先后关系。所读 PyTorch NVIDIA CUDA 标量读取路径会分配 pinned host scalar，再执行 `memcpy_and_sync` 后读取数值。因此，读取 CUDA loss 的 `.item()` 会在这条路径建立主机等待点。每步都读取标量还会改变可重叠的工作范围。[标量读取实现](https://github.com/pytorch/pytorch/blob/7d191ca7274de43d574c2dbe35365fefd008babf/aten/src/ATen/native/cuda/CUDAScalar.cu#L59-L83)、[异步执行与计时](../../../../wiki/02-gpu-and-kernels/03-gpu-asynchronous-timing/README.md)
 
-运行时的 allocator 也常在已经获得的设备内存中复用块，以降低频繁分配的开销。复用时要处理 stream 生命周期和碎片。新设备可以先实现语义正确的基础分配，再逐步增加缓存、统计和诊断能力。[CUDA caching allocator 与 OOM](../../../../wiki/2026/11/2026-11-16-cuda-caching-allocator/README.md)
+运行时的 allocator 也常在已经获得的设备内存中复用块，以降低频繁分配的开销。复用时要处理 stream 生命周期和碎片。新设备可以先实现语义正确的基础分配，再逐步增加缓存、统计和诊断能力。[CUDA caching allocator 与 OOM](../../../../wiki/03-compiler-runtime-and-memory/03-cuda-caching-allocator/README.md)
 
 ## 7. 第 6—7 层，驱动、固件与命令处理各做什么？
 
@@ -337,7 +337,7 @@ store_fp32(pC, acc)
 
 `W` 每行有 `4` 个 FP32，因此沿第一列取值时，地址每次增加 `16 B`。三次累加的值依次为 `1、1、4`。计算单元要接收操作数，地址生成和访存路径要把值送进来，输出路径要把 `4` 存回去。后续 bias／ReLU 再得到 `5`。这段伪指令只解释一个输出元素，实际高效 GEMM 会让许多输出共同复用输入，并可能采用不同粒度的矩阵指令。
 
-这是数学到存储／运算的教学映射。实际 GPU 的 GEMM 通常按 tile 组织复用、流水化搬运，并在适用条件下使用矩阵单元。某个小尺寸、类型、架构和精度配置最终采用哪些指令，需检查所选 kernel 的设备反汇编与运行证据。[GEMM 分块与数据复用](../../../../wiki/2026/10/2026-10-23-gemm-tiling/README.md)、[Tensor Core 的适用条件](../../../../wiki/2026/10/2026-10-23-tensor-core-conditions/README.md)
+这是数学到存储／运算的教学映射。实际 GPU 的 GEMM 通常按 tile 组织复用、流水化搬运，并在适用条件下使用矩阵单元。某个小尺寸、类型、架构和精度配置最终采用哪些指令，需检查所选 kernel 的设备反汇编与运行证据。[GEMM 分块与数据复用](../../../../wiki/02-gpu-and-kernels/04-gemm-tiling/README.md)、[Tensor Core 的适用条件](../../../../wiki/02-gpu-and-kernels/05-tensor-core-conditions/README.md)
 
 ### 8.3 为什么有矩阵单元还需要大量其他硬件？
 

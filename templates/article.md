@@ -3,12 +3,19 @@ title: "填写一个核心问题"
 date: "YYYY-MM-DD"
 timezone: "Asia/Shanghai"
 status: draft
+chapter: "CC-chapter-slug"
+section: "SS"
+article_id: "CC.SS"
 topics: []
 prerequisites: []
 source_checked_at: "填写实际检索时间及 UTC offset"
 ---
 
 # 填写核心问题
+
+<!-- textbook-nav -->
+> 所属章节：[第 N 章：章名](../README.md) ｜ 本节编号：`CC.SS` ｜ 发布日期：`YYYY-MM-DD`
+> 上一节：[上一节标题](../SS_prev-slug/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
 
 > 用两三句话给出核心结论，说明它在什么场景下成立，以及读完后能做什么。
 
@@ -73,4 +80,4 @@ source_checked_at: "填写实际检索时间及 UTC offset"
 
 列出简化假设、未验证部分、常见误区和下一步问题。每个重要外部事实在正文附近引用来源。
 
-资料归档：[参考资料与证据](references.md)。审查与实验：[审查记录](review.md)。返回 [Wiki 索引](../../../index.md)。
+资料归档：[参考资料与证据](references.md)。审查与实验：[审查记录](review.md)。返回 [本章总览](../README.md) · [全书总目录](../../index.md)。

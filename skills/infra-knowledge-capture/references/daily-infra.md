@@ -9,15 +9,15 @@
 
 这些是用户指定的发布配置，不是来源项目资料。所有 Git 命令显式指定目标仓库的工作目录；在其他项目调用本技能时，不操作来源项目的分支、远端或暂存区。目的仓库不存在时报告阻塞，不自行创建或替换远端仓库。
 
-开始前读取目标仓库的 `AGENTS.md`、`docs/EDITORIAL.md`、`docs/DAILY_TASK.md`、`wiki/index.md`、`knowledge/index.md` 和相关模板；实际内容优先于本文件中的历史假设。
+开始前读取目标仓库的 `AGENTS.md`、`docs/EDITORIAL.md`、`docs/DAILY_TASK.md`、`wiki/index.md`、`wiki/changelog.md`、`knowledge/index.md` 和相关模板；实际内容优先于本文件中的历史假设。
 
 ## 放到哪里
 
 | 情况 | 处理方式 |
 | --- | --- |
-| 同一原理已在 Wiki 或知识索引中讲清 | 无新增知识则不改；有缺口则补充已有文章，同时更新其资料、审查和必要验证。 |
-| 工作中提炼出独立的通用技术问题 | 使用 `knowledge/YYYY/MM/YYYY-MM-DD-topic/`，更新 `knowledge/index.md`。 |
-| 用户明确要求完整 Wiki 章节 | 使用 `templates/article.md`，遵守完整 Wiki 的证据、图解、习题和日更频率要求；不要擅自挤占或改动排程。 |
+| 同一原理已在 Wiki 章节或知识索引中讲清 | 无新增知识则不改；有缺口则补充已有小节或文档，同时更新其资料、审查、校验和和必要验证。 |
+| 工作中提炼出独立的通用技术问题 | 使用 `knowledge/YYYY/MM/YYYY-MM-DD-topic/`，更新 `knowledge/index.md`，并在对应专题章的 `wiki/<CC>-<chapter-slug>/README.md` 挂交叉延伸阅读链接。 |
+| 用户明确要求完整 Wiki 章节或小节 | 使用 `templates/chapter.md`／`templates/article.md`，归档到 `wiki/<CC>-<chapter-slug>/<SS>-<topic>/`，遵守完整 Wiki 的证据、图解、习题、导航和日更频率要求；不要擅自挤占或改动排程。 |
 | 尚有证据或验证缺口 | 已脱敏内容放入 `drafts/knowledge/YYYY-MM-DD-topic/`，保留 `type: knowledge`，不进发布索引，不推送未经审查的草稿。 |
 
 使用实际 `Asia/Shanghai` 日期；`topic` 用知识主题的英文短名，不用项目或客户标识。按需知识文档不占工作日日更名额，不改动每日任务或自动化配置；同主题重复调用恢复原有条目，避免重复归档。
@@ -38,7 +38,7 @@ review.md       # 技术、教学及脱敏审查，实际验证与未验证范�
 
 ## 提交与同步
 
-用户要求知识沉淀或调用本技能，且未要求仅草稿时，已授权完成脱敏和审查后的提交推送。遵循 `docs/DAILY_TASK.md` 的身份、远端和同步核验；本按需流程的内容白名单为本篇已审查目录、对应索引及必要的已有文章修正，不局限于日更流程的 `wiki/` 路径。
+用户要求知识沉淀或调用本技能，且未要求仅草稿时，已授权完成脱敏和审查后的提交推送。遵循 `docs/DAILY_TASK.md` 的身份、远端和同步核验；本按需流程的内容白名单为本篇已审查目录、对应索引、相关专题章 `README.md` 的交叉延伸链接及必要的已有文章修正，不局限于日更流程的 `wiki/` 路径。发布前运行 `python3 scripts/verify_wiki.py` 检查全库链接与校验和。
 
 “演练”“模拟”“dry run”“只展示产物”覆盖默认发布流程：只在回复展示拟稿和动作，不写仓库、不更新索引、不执行 Git；后续明确要求实际执行时才继续。“仅草稿”可以保存已脱敏草稿，但不提交推送。正常发布已获授权，无需再确认。
 

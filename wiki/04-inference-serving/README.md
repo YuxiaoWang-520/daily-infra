@@ -1,0 +1,57 @@
+---
+chapter: "04-inference-serving"
+title: "第 4 章：大模型推理引擎与服务调度"
+status: active
+published_sections: 6
+planned_sections: 3
+---
+
+# 第 4 章：大模型推理引擎与服务调度
+
+> 上一章：[第 3 章：编译、运行时与显存管理](../03-compiler-runtime-and-memory/README.md) ｜ [返回全书总目录](../index.md) ｜ 下一章：[第 5 章：分布式并行与集合通信](../05-distributed-parallelism/README.md)
+
+## 本章核心问题
+
+把一个训练好的大模型上线提供服务，难点不再是单次前向能否算出来，而是**如何在有限显存下同时承载大量长度各异的并发请求，并兼顾首字延迟（TTFT）、生成间隔（ITL）与整体吞吐？**
+
+本章以真实推理引擎（如 vLLM）的数据流为主线，从单请求自回归生成的 Prefill／Decode 差异讲起，依次拆解 KV Cache 容量模型、分页块表（PagedAttention）、连续批处理（Continuous Batching）、分块预填充（Chunked Prefill）和跨请求前缀缓存（Prefix Caching）。
+
+## 知识地图与学习顺序
+
+```mermaid
+flowchart LR
+  S1["04.01 Prefill / Decode<br/>与 KV Cache 复用"] --> S2["04.02 KV 容量计算<br/>MHA / GQA / MQA"]
+  S2 --> S3["04.03 分页 KV Cache<br/>块表与物理块管理"]
+  S3 --> S4["04.04 连续批处理<br/>准入、预算与延迟权衡"]
+  S4 --> S5["04.05 Chunked Prefill<br/>拆分长 Prompt 消除干扰"]
+  S5 --> S6["04.06 Prefix Caching<br/>前缀哈希、共享块与隔离"]
+  S6 -. "规划中" .-> S7["04.07 在线压测与容量规划<br/>开环 vs 闭环"]
+```
+
+## 本章小节
+
+| 节号 | 状态 | 核心问题与正文 | 关键主题 | 前置要求 |
+| --- | --- | --- | --- | --- |
+| `04.01` | 已发布 | [生成一个 token 时，哪些数据可以复用？](01-prefill-decode-kv-cache/README.md) | 自回归生成、因果不变性、Prefill 与 Decode 差异、KV Cache 生命周期 | `01.01`、`01.03`、`02.07` |
+| `04.02` | 已发布 | [KV Cache 怎么算大小，MHA、GQA、MQA 各改变了什么？](02-kv-cache-capacity-gqa/README.md) | 逐 token 显存公式、GQA／MQA head 分组、缓存精度与 TP 切分 | `01.03`、`02.07`、`04.01` |
+| `04.03` | 已发布 | [KV Cache 为什么需要分页，逻辑 token 怎样找到物理块？](03-paged-kv-block-table/README.md) | 连续预留碎片、物理块池、Block Table 槽映射、页尾余量与回收复用 | `02.07`、`04.01`、`04.02` |
+| `04.04` | 已发布 | [请求为何需要逐步调度，batch 大小由什么决定？](04-continuous-batching-scheduling/README.md) | 静态批处理空等、iteration-level 调度、token 预算、KV 容量与 TTFT／ITL | `04.01`—`04.03` |
+| `04.05` | 已发布 | [长 Prompt 为什么会干扰其他请求，如何拆分 Prefill？](05-chunked-prefill-interference/README.md) | 长 Prefill 阻塞 Decode 尾延迟、跨块因果等价性、token 预算与抢占取舍 | `02.07`、`04.01`、`04.03`、`04.04` |
+| `04.06` | 已发布 | [多个请求什么时候能安全复用同一段前缀？](06-prefix-cache-safe-reuse/README.md) | 链式前缀哈希、块对齐边界、引用计数、驱逐策略与多租户隔离 | `04.01`、`04.03`—`04.05` |
+| `04.07` | 规划中 | 在线推理压测怎样区分开环与闭环，吞吐和尾延迟为何可能误导容量规划？ | 到达率、协调遗漏、排队论直觉与 SLO 验收边界 | `02.03`、`04.04`、`04.05`、`06.05` |
+| `04.08` | 规划中 | Prefill 与 Decode 为什么要分离部署（PD Disaggregation），KV 传输瓶颈在哪里？ | 计算／带宽解耦、KV 跨机传输、路由与尾延迟收益边界 | `04.01`、`04.05`、`05.02` |
+| `04.09` | 规划中 | 投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？ | 拒绝采样、并行校验、接受率与 Decode 带宽利用率 | `02.01`、`04.01`、`04.04` |
+
+## 本章核心机制与指标对照
+
+| 优化层 | 解决的核心瓶颈 | 改善的主要指标 | 需付出的代价或新约束 |
+| --- | --- | --- | --- |
+| KV Cache + GQA（`04.01`、`04.02`） | 重复计算历史 token 的 K／V，以及长上下文显存膨胀 | 降低 Decode 计算量、扩大最大并发槽位 | 显存被历史状态占满；Decode 转为访存带宽受限；修改 GQA 需改模型结构 |
+| Paged KV（`04.03`） | 预留最大长度造成的大块内部／外部显存碎片 | 提高显存利用率与有效并发请求数 | 引入块表寻址间接层与页尾最多 `block_size - 1` 槽位余量 |
+| Continuous Batching + Chunked Prefill（`04.04`、`04.05`） | 静态批长尾空等；长 Prompt 把同批 Decode 拖慢 | 提升有效吞吐，压低 Decode 的 ITL 尾延迟 | 增大单步调度复杂度；拆分过细会拉长单个长请求的 TTFT |
+| Prefix Caching（`04.06`） | 多请求重复对同一 system prompt／文档做 Prefill | 显著降低命中请求的 TTFT 与计算开销 | 仅块对齐且前缀完全一致才能命中；需防跨租户信息侧信道与缓存抖动 |
+
+## 跨章衔接
+
+- **上承**：依赖 [第 2 章 `02.07` Attention 与分块](../02-gpu-and-kernels/07-attention-online-softmax/README.md) 及 [第 3 章](../03-compiler-runtime-and-memory/README.md) 的显存与图执行基础。
+- **下启**：想通过低比特进一步突破推理阶段的权重与 KV Cache 带宽／容量瓶颈，直接延伸阅读 [第 8 章：模型量化原理、算法与工程落地](../08-quantization/README.md)。
