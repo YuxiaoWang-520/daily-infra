@@ -1,0 +1,40 @@
+static ncclResult_t followPath(struct ncclTopoLinkList* path, struct ncclTopoNode* start, int maxSteps, float bw,
+                               int* steps) {
+  float pciBw = bw;
+  for (int step = 0; step < path->count; step++) {
+    struct ncclTopoNode* node = path->list[step]->remNode;
+    if (node->type == CPU) {
+      // Account for P2P inefficiency through Intel CPU RC
+      if (path->type == PATH_PHB && start->type == GPU && node->cpu.arch == NCCL_TOPO_CPU_ARCH_X86 &&
+          node->cpu.vendor == NCCL_TOPO_CPU_VENDOR_INTEL) {
+        pciBw = INTEL_P2P_OVERHEAD(bw);
+      }
+    }
+  }
+
+  struct ncclTopoNode* node = start;
+  for (int step = 0; step < maxSteps; step++) {
+    struct ncclTopoLink* link = path->list[step];
+    struct ncclTopoLink* revLink = NULL;
+    float fwBw = link->type == LINK_PCI ? pciBw : bw;
+    float revBw = 0;
+    if (link->remNode->type == DEV && link->remNode->dev.cudaCompCap < 80 && start->type != GPU) {
+      if (revLink == NULL) NCCLCHECK(findRevLink(node, link->remNode, link->type, &revLink));
+      revBw += fwBw / 8;
+    }
+    if (link->remNode->type == CPU && link->remNode->cpu.arch == NCCL_TOPO_CPU_ARCH_POWER && link->type == LINK_NVL) {
+      if (revLink == NULL) NCCLCHECK(findRevLink(node, link->remNode, link->type, &revLink));
+      revBw += fwBw;
+    }
+    // Coverity thinks that revLink could be NULL below.  However, we access it only if revBw is non-0, and the
+    // logic of the code is that revBw can become non-0 only if revLink is non-NULL (see the "if" statement right
+    // above).
+    // coverity[var_deref_op]
+    if (link->bw < fwBw || (revBw && revLink->bw < revBw)) {
+      *steps = step;
+      return ncclSuccess;
+    }
+    SUB_ROUND(link->bw, fwBw);
+    if (revBw) SUB_ROUND(revLink->bw, revBw);
+    node = link->remNode;
+  }

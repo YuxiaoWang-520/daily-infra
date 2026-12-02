@@ -1,0 +1,185 @@
+{
+  "repository": "https://github.com/NVIDIA/nccl.git",
+  "branch": "origin/master",
+  "tag": "v2.32.7-1",
+  "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+  "commit_date": "2026-11-23T16:38:49-08:00",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": {
+    "spdx": "Apache-2.0 (with portions under BSD-3-Clause; see LICENSE.txt)",
+    "file": "evidence/upstream/nccl/LICENSE.txt",
+    "sha256": "c1f53beabe4dbf05bd87c00f7ca6084c0cb541c3f7bf8edab7913f266018b7be"
+  },
+  "snippets": [
+    {
+      "upstream_path": "src/include/graph.h",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L119-L160",
+      "total_lines": 223,
+      "full_file_sha256": "4f2b307ceb120a45db842f4e2dc5fb035807da74dc2472fcbcba282f0fd67083",
+      "snippet_file": "evidence/upstream/nccl/master-src-include-graph.h-L119-L160.txt",
+      "snippet_sha256": "9984cd6e6567641966dff52d52e09b1263345ee8cd4d796577eb35268d726804",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/include/graph.h#L119-L160"
+    },
+    {
+      "upstream_path": "src/graph/topo.h",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L19-L92",
+      "total_lines": 337,
+      "full_file_sha256": "20aba74c2e76a41eb89c68e9815718badd75b90b91feef17a7af623b35368c09",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-topo.h-L19-L92.txt",
+      "snippet_sha256": "48e89d27e8311807490d4b182aa7203c5c622075c0983830c7fe3d3eb0f42971",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/topo.h#L19-L92"
+    },
+    {
+      "upstream_path": "src/graph/topo.h",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L314-L325",
+      "total_lines": 337,
+      "full_file_sha256": "20aba74c2e76a41eb89c68e9815718badd75b90b91feef17a7af623b35368c09",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-topo.h-L314-L325.txt",
+      "snippet_sha256": "1e95c22cbc61ab684bf4fe42169bb4910dade1d20ac70e3575e31248745f7f36",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/topo.h#L314-L325"
+    },
+    {
+      "upstream_path": "src/graph/topo.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L34-L37",
+      "total_lines": 2530,
+      "full_file_sha256": "aa80a24f149281ed4210f6370c06b10a08e5dc35d643c47856dce899aa8a7f8c",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-topo.cc-L34-L37.txt",
+      "snippet_sha256": "30a2c9a2850f8e84623574e8d57a058975e4bd835df4d197b003608d2e36658f",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/topo.cc#L34-L37"
+    },
+    {
+      "upstream_path": "src/graph/topo.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L637-L649",
+      "total_lines": 2530,
+      "full_file_sha256": "aa80a24f149281ed4210f6370c06b10a08e5dc35d643c47856dce899aa8a7f8c",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-topo.cc-L637-L649.txt",
+      "snippet_sha256": "15bfa7d8a10bcfedd945a24915f36a164328df6728034e1ce75b5382901e8eb3",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/topo.cc#L637-L649"
+    },
+    {
+      "upstream_path": "src/graph/topo.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L729-L795",
+      "total_lines": 2530,
+      "full_file_sha256": "aa80a24f149281ed4210f6370c06b10a08e5dc35d643c47856dce899aa8a7f8c",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-topo.cc-L729-L795.txt",
+      "snippet_sha256": "beb1f213711b2ea56728b1011511c88a3f51f773c7819fe325f5fa005c42bd93",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/topo.cc#L729-L795"
+    },
+    {
+      "upstream_path": "src/graph/topo.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L925-L985",
+      "total_lines": 2530,
+      "full_file_sha256": "aa80a24f149281ed4210f6370c06b10a08e5dc35d643c47856dce899aa8a7f8c",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-topo.cc-L925-L985.txt",
+      "snippet_sha256": "291f8c86238aac7048d6c292b5b6c4ca32c7e320f186b696e9238f6f736f4317",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/topo.cc#L925-L985"
+    },
+    {
+      "upstream_path": "src/graph/paths.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L52-L148",
+      "total_lines": 1122,
+      "full_file_sha256": "ea872ed9dbe1b618647a13c60944c666d485f17c319cb202601643962ca64b59",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-paths.cc-L52-L148.txt",
+      "snippet_sha256": "dcfd5bda443330dbc8fa98eac5f397274e893f898ff6273aa33c343c01b89ee1",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/paths.cc#L52-L148"
+    },
+    {
+      "upstream_path": "src/graph/paths.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L264-L462",
+      "total_lines": 1122,
+      "full_file_sha256": "ea872ed9dbe1b618647a13c60944c666d485f17c319cb202601643962ca64b59",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-paths.cc-L264-L462.txt",
+      "snippet_sha256": "961ffc645b848fc6e1ad515698d57fc59b111155bb4d808877c357d6fb949e8a",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/paths.cc#L264-L462"
+    },
+    {
+      "upstream_path": "src/graph/paths.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L494-L580",
+      "total_lines": 1122,
+      "full_file_sha256": "ea872ed9dbe1b618647a13c60944c666d485f17c319cb202601643962ca64b59",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-paths.cc-L494-L580.txt",
+      "snippet_sha256": "99bc37cb7ea694c512d42490c6871c61240e9905083f43607369509a3666b7fb",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/paths.cc#L494-L580"
+    },
+    {
+      "upstream_path": "src/graph/paths.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L734-L878",
+      "total_lines": 1122,
+      "full_file_sha256": "ea872ed9dbe1b618647a13c60944c666d485f17c319cb202601643962ca64b59",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-paths.cc-L734-L878.txt",
+      "snippet_sha256": "b4bc09870df053c9c14a797679579935fa5646b3313fde7eab002e4abc529ed9",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/paths.cc#L734-L878"
+    },
+    {
+      "upstream_path": "src/transport/p2p.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L129-L215",
+      "total_lines": 1528,
+      "full_file_sha256": "4c4514f30a98125a76ddbff92041d21f39b7c945d52e6e546eaadab0a6d1cee5",
+      "snippet_file": "evidence/upstream/nccl/master-src-transport-p2p.cc-L129-L215.txt",
+      "snippet_sha256": "db6a6a1a9c6b9526770c7d8f92e5b26c0506023630d6d63d86d35811687cf23c",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/p2p.cc#L129-L215"
+    },
+    {
+      "upstream_path": "src/transport/p2p.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L340-L357",
+      "total_lines": 1528,
+      "full_file_sha256": "4c4514f30a98125a76ddbff92041d21f39b7c945d52e6e546eaadab0a6d1cee5",
+      "snippet_file": "evidence/upstream/nccl/master-src-transport-p2p.cc-L340-L357.txt",
+      "snippet_sha256": "35d70904f26a1b2edd6b2d145e1f9991dd16b9f3979c7d498d49bf9ce1412584",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/p2p.cc#L340-L357"
+    },
+    {
+      "upstream_path": "src/transport/p2p.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L403-L455",
+      "total_lines": 1528,
+      "full_file_sha256": "4c4514f30a98125a76ddbff92041d21f39b7c945d52e6e546eaadab0a6d1cee5",
+      "snippet_file": "evidence/upstream/nccl/master-src-transport-p2p.cc-L403-L455.txt",
+      "snippet_sha256": "03721d9e755e633f8269f1f11a201e2ebb205dfd367546ac53f4cf6fd8cf0090",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/p2p.cc#L403-L455"
+    },
+    {
+      "upstream_path": "src/transport/shm.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L53-L84",
+      "total_lines": 476,
+      "full_file_sha256": "0cca67d188bcad3dbd52671ce4cd5beb991e01ec01d4efac24352c1fcaeffae2",
+      "snippet_file": "evidence/upstream/nccl/master-src-transport-shm.cc-L53-L84.txt",
+      "snippet_sha256": "5e394244894cca63d5a8433e2a777cf2a968969de06ca2c301e13bc4b7f0d6d9",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/shm.cc#L53-L84"
+    },
+    {
+      "upstream_path": "src/transport.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L15-L45",
+      "total_lines": 493,
+      "full_file_sha256": "61c3a6f7b186a0e02c7e98a4faf9b60b80b4575a0b818cc5319ed7b1e5428fa4",
+      "snippet_file": "evidence/upstream/nccl/master-src-transport.cc-L15-L45.txt",
+      "snippet_sha256": "637f196bbb83825e4960923b50405d031af9c67c58b72bcce1a461978d619f6f",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport.cc#L15-L45"
+    },
+    {
+      "upstream_path": "src/graph/search.cc",
+      "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+      "lines": "L81-L120",
+      "total_lines": 1653,
+      "full_file_sha256": "4f2cf70dfe9147553e3dbb555a3a39dbc63c90f04bc55251a664d5f6400c041b",
+      "snippet_file": "evidence/upstream/nccl/master-src-graph-search.cc-L81-L120.txt",
+      "snippet_sha256": "7592e7baa870a7650e7d1a13402325343488b48ea2e317704bb5b046903b5c2d",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/search.cc#L81-L120"
+    }
+  ]
+}

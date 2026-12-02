@@ -1,0 +1,156 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/p2p.cc#L852-L1003
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  852:   } else {
+  853:     if (wc->opcode == IBV_WC_RECV_RDMA_WITH_IMM) {
+  854:       if (req->type == NCCL_NET_IB_REQ_UNUSED && commBase->resiliency) {
+  855:         INFO(NCCL_NET,
+  856:              "NET/IB: %s: Receiver got a completion for a data transfer but retrieved an 'unused' request (req=%p, "
+  857:              "comm=%p, id=%ld, wc.status=%s(%d), wc.wr_id=%ld, wc.imm_data=%d, wc.opcode=%s(%d), wc.qp_num=%u)",
+  858:              __func__, req, commBase, req->id, ibvWcStatusStr(wc->status), wc->status, wc->wr_id, be32toh(wc->imm_data),
+  859:              ibvWcOpcodeStr(wc->opcode), wc->opcode, wc->qp_num);
+  860:         return ncclSuccess;
+  861:       }
+  862:       if (req->type != NCCL_NET_IB_REQ_RECV && !commBase->resiliency) {
+  863:         WARN("NET/IB: Receiver expected a 'recv' request but got '%s' (req=%p, comm=%p, id=%ld, wc.wr_id=%ld, "
+  864:              "wc.status=%s(%d) wc.opcode=%s(%d), wc.qp_num=%u)",
+  865:              ncclIbReqTypeStr[req->type], req, req->base, req->id, wc->wr_id, ibvWcStatusStr(wc->status), wc->status,
+  866:              ibvWcOpcodeStr(wc->opcode), wc->opcode, wc->qp_num);
+  867:         return ncclInternalError;
+  868:       }
+  869:       if (req->nreqs == 1) {
+  870:         if (commBase->recvMatchingScheme == BY_INDEX) {
+  871:           req->recv.cmplsRecords->sizes[0] = be32toh(wc->imm_data);
+  872:         } else if (req->recv.cmplsRecords->sizes[0] == 0) {
+  873:           req->recv.aggSize += wc->byte_len;
+  874:         }
+  875:       }
+  876:       TRACE(NCCL_NET, "NET/IB: %s: Got completion for a recv request (req=%p, comm=%p, id=%ld, devIndex=%d, qp_num=%u)",
+  877:             __func__, req, req->base, req->id, devIndex, wc->qp_num);
+  878:       struct ncclIbRecvComm* recvComm = (struct ncclIbRecvComm*)commBase;
+  879:       if (recvComm->prepostReceiveWorkRequests) {
+  880:         // Post another receive work request on the QP
+  881:         ncclIbQp* qp = NULL;
+  882:         int qpIndex = -1;
+  883:         NCCLCHECK(ncclIbCommBaseGetQpByQpNum(commBase, devIndex, wc->qp_num, &qp, &qpIndex));
+  884:         req->recv.cmplsRecords->completions[qpIndex] = 1;
+  885:         ncclIbPostRecvWorkRequest(qp->qp, &recvComm->ibRecvWorkRequest);
+  886:       }
+  887:       req->events[devIndex]--;
+  888:     } else if (wc->opcode == IBV_WC_RDMA_READ) {
+  889:       TRACE(NCCL_NET,
+  890:             "NET/IB: %s: Got completion for a flush request (req=%p, comm=%p, id=%ld, devIndex=%d, qp_num=%u)",
+  891:             __func__, req, req->base, req->id, devIndex, wc->qp_num);
+  892:       req->events[devIndex]--;
+  893:     } else if (wc->opcode == IBV_WC_RDMA_WRITE) {
+  894:       // This is a CTS completion
+  895:       TRACE(NCCL_NET, "NET/IB: %s: Got completion for a CTS (req=%p, comm=%p, id=%ld, devIndex=%d, qp_num=%u)",
+  896:             __func__, req, req->base, req->id, devIndex, wc->qp_num);
+  897:       if (req->type == NCCL_NET_IB_REQ_UNUSED) {
+  898:         INFO(NCCL_NET,
+  899:              "NET/IB: %s: Receiver got a completion for a CTS but retrieved an 'unused' request (req=%p, comm=%p, "
+  900:              "id=%ld, wc.wr_id=%ld, wc.opcode=%s(%d), wc.qp_num=%u, wc.imm_data=%d)",
+  901:              __func__, req, req->base, req->id, wc->wr_id, ibvWcOpcodeStr(wc->opcode), wc->opcode, wc->qp_num,
+  902:              be32toh(wc->imm_data));
+  903:         return ncclSuccess;
+  904:       }
+  905:       // On CTS completion, propagate any local speed changes to the remote sender
+  906:       if (ncclParamIbEventBasedLb() && ncclParamIbEventBasedLbRemote())
+  907:         NCCLCHECK(ncclIbPostSpeedUpdateToRemote((struct ncclIbRecvComm*)commBase));
+  908:     } else {
+  909:       WARN("NET/IB: Unknown completion (req=%p, comm=%p, id=%ld, devIndex=%d, req->type=%s, wc.wr_id=%ld, "
+  910:            "wc.opcode=%s(%d), wc.qp_num=%u, wc.imm_data=%d)",
+  911:            req, commBase, req ? req->id : -1, devIndex, ncclIbReqTypeStr[req->type], wc->wr_id,
+  912:            ibvWcOpcodeStr(wc->opcode), wc->opcode, wc->qp_num, be32toh(wc->imm_data));
+  913:       return ncclInternalError;
+  914:     }
+  915: #ifdef NCCL_ENABLE_NET_PROFILING
+  916:     // Stop Qp event for workFifo
+  917:     for (int j = 0; j < req->nreqs; j++) {
+  918:       int qpIndex = getReqQpIndex(req, j, wc->qp_num);
+  919:       NCCLCHECK(ncclProfilerFunction(&req->pInfo[j].qpEventHandles[qpIndex], ncclProfilerNetEventStop, NULL, 0, NULL));
+  920:     }
+  921: #endif
+  922:   }
+  923:   return ncclSuccess;
+  924: }
+  925: 
+  926: ncclResult_t ncclIbTest(void* request, int* done, int* sizes) {
+  927:   struct ncclIbRequest* r = (struct ncclIbRequest*)request;
+  928:   *done = 0;
+  929: 
+  930:   if (r->base->resiliency && r->base->resiliency->inProgress) {
+  931:     NCCLCHECK(ncclIbResiliencyProgress(r->base->resiliency));
+  932:   }
+  933: 
+  934:   int totalWrDone = 0;
+  935:   int wrDone = 0;
+  936:   struct ibv_wc wcs[4];
+  937:   do {
+  938:     NCCLCHECK(ncclIbStatsCheckFatalCount(&r->base->stats, __func__));
+  939:     bool complete = false;
+  940:     NCCLCHECK(ncclIbRequestIsComplete(r, &complete));
+  941:     if (complete) {
+  942:       NCCLCHECK(ncclIbRequestComplete(r, done, sizes));
+  943:       return ncclSuccess;
+  944:     }
+  945: 
+  946:     totalWrDone = 0;
+  947:     for (int i = 0; i < r->base->vProps.ndevs; i++) {
+  948:       // Reasons to skip polling this device:
+  949:       // 1. When resiliency is enabled events counters might reach negative values.
+  950:       // 2. On the sender side, a request might not use all devices (e.g., upon
+  951:       //    submission of the send request, a device was not available)
+  952:       if (!r->devBases[i] || (r->events[i] == 0 && !r->base->resiliency)) {
+  953:         continue;
+  954:       }
+  955:       TIME_START(3);
+  956:       NCCLCHECK(wrap_ibv_poll_cq(r->devBases[i]->cq, 4, wcs, &wrDone));
+  957:       if (wrDone == 0) TIME_CANCEL(3);
+  958:       else TIME_STOP(3);
+  959:       totalWrDone += wrDone;
+  960: 
+  961:       uint64_t tPollNs = 0;
+  962:       bool tPollNsValid = false;
+  963:       for (int w = 0; w < wrDone; w++) {
+  964:         struct ibv_wc* wc = wcs + w;
+  965:         if (wc->status != IBV_WC_SUCCESS) {
+  966:           // Speed update write failure is non-fatal; clear the pending flag so future updates can be sent.
+  967:           if (wc->wr_id == NCCL_IB_SPEED_UPDATE_WR_ID) {
+  968:             struct ncclIbRecvComm* rComm = (struct ncclIbRecvComm*)r->base;
+  969:             rComm->postedSpeedUpdate = false;
+  970:             continue;
+  971:           }
+  972:           if (r->base->resiliency == NULL) {
+  973:             WARN("NET/IB: Got CQE with error (devIndex=%d, req=%p, comm=%p (%s), wr_id=%lu, qp_num=%d)", i, r, r->base,
+  974:                  r->base->isSend ? "send" : "recv", wc->wr_id, wc->qp_num);
+  975:             ncclIbLogCompletionWithError(r->base, wc, i);
+  976:             // If resiliency is not enabled, we cannot recover from any error.
+  977:             return ncclRemoteError;
+  978:           }
+  979:           NCCLCHECK(ncclIbResiliencyHandleCompletionError(r->base->resiliency, wc, i));
+  980:         } else {
+  981:           if (ncclIbWqeLatEnabled) ncclIbWqeLatHandleCompletion(r->base, i, wc, &tPollNs, &tPollNsValid);
+  982:           TRACE(NCCL_NET,
+  983:                 "NET/IB: %s: Processing a completion event (devIndex=%d, comm=%p (%s), req=%p, wr_id=%lu, qp_num=%d)",
+  984:                 __func__, i, r->base, r->base->isSend ? "send" : "recv", r, wc->wr_id, wc->qp_num);
+  985:           NCCLCHECK(ncclIbCompletionEventProcess(r->base, wc, i));
+  986:         }
+  987:       }
+  988: 
+  989:       // Scan for stalled (late/missing-CQE) WQEs on every poll, including
+  990:       // iterations where poll_cq returned zero, so a hung WQE is caught
+  991:       // even when no completions are flowing.
+  992:       if (ncclIbWqeLatEnabled) ncclIbWqeLatScanStalls(r->base, i);
+  993: 
+  994:       if (wrDone == 0) continue;
+  995:       // Once the IB fatal event is reported in the async thread, we want to propagate this error
+  996:       // to communicator and prevent further polling to reduce error pollution.
+  997:       NCCLCHECK(ncclIbStatsCheckFatalCount(&ncclIbDevs[r->devBases[i]->ibDevN].stats, __func__));
+  998:     }
+  999:   } while (totalWrDone > 0);
+ 1000: 
+ 1001:   // If no (more) CQEs found on any device, return and come back later
+ 1002:   return ncclSuccess;
+ 1003: }

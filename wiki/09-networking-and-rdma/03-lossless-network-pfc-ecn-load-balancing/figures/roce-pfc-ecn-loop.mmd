@@ -1,0 +1,29 @@
+flowchart LR
+    subgraph RP["Sender RNIC (Reaction Point, RP)"]
+        QP["Multi-QP / E-ECMP Striping\nDSCP -> TC (e.g. DSCP 26 -> TC 106)"]
+        RL["DCQCN Rate Limiter\nR_C, R_T, alpha (g=1/256)"]
+        QP --> RL
+    end
+
+    subgraph Fabric["Clos Fabric: Switch Port (Congestion Point, CP)"]
+        LB["Leaf -> K Spine Links\n5-Tuple ECMP / E-ECMP / Rail / Spraying"]
+        Q["Shared Lossless Queue (Priority 3)\n0 .. K_min .. K_max < XOFF .. XOFF + Headroom"]
+        ECN{"q > K_min ?\nProbabilistic ECN\nMark IP CE=11"}
+        PFC{"q >= XOFF ?\nEmergency Safety Net\nSend 802.1Qbb XOFF"}
+        WD["PFC Watchdog\nBreak Deadlock / Pause Storm"]
+        LB --> Q
+        Q --> ECN
+        Q --> PFC
+        PFC -. "Stuck > Watchdog Timeout" .-> WD
+    end
+
+    subgraph NP["Receiver RNIC (Notification Point, NP)"]
+        RX["Receive Packet\nCheck IP ECN == CE (11)"]
+        CNP["Generate CNP (BTH Opcode 0x81)\nMax 1 CNP / flow / 50 us"]
+        RX --> CNP
+    end
+
+    RL -- "RoCEv2 Data (ECT=10)" --> LB
+    ECN -- "CE-Marked Data" --> RX
+    CNP -- "End-to-End CNP Feedback\nR_C <- R_C * (1 - alpha/2)" --> RL
+    PFC -. "Hop-by-Hop Pause (XOFF / XON)\nBlocks ALL Flows on Priority 3 (Victim HoL!)" .-> RL

@@ -1,0 +1,89 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/init.cc#L1443-L1528
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/init.cc (lines 1443-1528)
+
+  1443	  // Dump XML if requested by user
+  1444	  const char* dumpXmlFile;
+  1445	  dumpXmlFile = ncclGetEnv("NCCL_TOPO_DUMP_FILE");
+  1446	  if (dumpXmlFile) {
+  1447	    NCCLCHECKGOTO(ncclTopoGetSystem(comm, NULL, dumpXmlFile), ret, fail);
+  1448	  }
+  1449	
+  1450	  // Topo detection / System graph creation
+  1451	  NCCLCHECKGOTO(ncclTopoGetSystem(comm, &comm->topo), ret, fail);
+  1452	  // Compute paths between GPUs and NICs
+  1453	  NCCLCHECKGOTO(ncclTopoComputePaths(comm->topo, comm), ret, fail);
+  1454	  // Remove inaccessible GPUs and unused NICs
+  1455	  NCCLCHECKGOTO(ncclTopoTrimSystem(comm->topo, comm), ret, fail);
+  1456	  // Recompute paths after trimming
+  1457	  NCCLCHECKGOTO(ncclTopoComputePaths(comm->topo, comm), ret, fail);
+  1458	  // Init search
+  1459	  NCCLCHECKGOTO(ncclTopoSearchInit(comm->topo), ret, fail);
+  1460	  // Decide on comm's CPU architecture.
+  1461	  NCCLCHECKGOTO(ncclTopoComputeCommCPU(comm), ret, fail);
+  1462	  // Print final topology
+  1463	  NCCLCHECKGOTO(ncclTopoPrint(comm->topo), ret, fail);
+  1464	  timers[TIMER_INIT_TOPO] = clockNano() - timers[TIMER_INIT_TOPO];
+  1465	
+  1466	  // Set Affinity to a CPU local the our GPU, so that all memory we allocate
+  1467	  // on the host is local.
+  1468	  NCCLCHECKGOTO(ncclTopoGetCpuAffinity(comm->topo, comm->rank, &comm->cpuAffinity), ret, fail);
+  1469	  if (ncclOsCpuCount(comm->cpuAffinity)) {
+  1470	    NCCLCHECKGOTO(ncclOsGetAffinity(&affinitySave), ret, fail);
+  1471	    NCCLCHECKGOTO(ncclOsSetAffinity(comm->cpuAffinity), ret, fail);
+  1472	  }
+  1473	
+  1474	  // Determine local CollNet support
+  1475	  if (!collNetSupport(comm)) {
+  1476	    comm->config.collnetEnable = 0;
+  1477	  }
+  1478	
+  1479	  NCCLCHECK(ncclNvlsInit(comm));
+  1480	
+  1481	  timers[TIMER_INIT_GRAPHS] = clockNano();
+  1482	  // Get rings and trees
+  1483	  memset(ringGraph, 0, sizeof(struct ncclTopoGraph));
+  1484	  ringGraph->id = 0;
+  1485	  ringGraph->pattern = NCCL_TOPO_PATTERN_RING;
+  1486	  ringGraph->minChannels = 1;
+  1487	  ringGraph->maxChannels = MAXCHANNELS / 2;
+  1488	  NCCLCHECKGOTO(ncclTopoCompute(comm->topo, ringGraph), ret, fail);
+  1489	  NCCLCHECKGOTO(ncclTopoPrintGraph(comm->topo, ringGraph), ret, fail);
+  1490	
+  1491	  memset(treeGraph, 0, sizeof(struct ncclTopoGraph));
+  1492	  treeGraph->id = 1;
+  1493	  treeGraph->pattern = NCCL_TOPO_PATTERN_BALANCED_TREE;
+  1494	  treeGraph->minChannels = ringGraph->nChannels;
+  1495	  treeGraph->maxChannels = ringGraph->nChannels;
+  1496	  NCCLCHECKGOTO(ncclTopoCompute(comm->topo, treeGraph), ret, fail);
+  1497	  NCCLCHECKGOTO(ncclTopoPrintGraph(comm->topo, treeGraph), ret, fail);
+  1498	
+  1499	  memset(collNetChainGraph, 0, sizeof(struct ncclTopoGraph));
+  1500	  collNetChainGraph->id = 2;
+  1501	  collNetChainGraph->pattern = NCCL_TOPO_PATTERN_TREE;
+  1502	  collNetChainGraph->collNet = 1;
+  1503	  collNetChainGraph->minChannels = ringGraph->nChannels;
+  1504	  collNetChainGraph->maxChannels = ringGraph->nChannels;
+  1505	
+  1506	  memset(collNetDirectGraph, 0, sizeof(struct ncclTopoGraph));
+  1507	  collNetDirectGraph->id = 4;
+  1508	  collNetDirectGraph->pattern = NCCL_TOPO_PATTERN_COLLNET_DIRECT;
+  1509	  collNetDirectGraph->collNet = 1;
+  1510	  collNetDirectGraph->minChannels = 1;
+  1511	  collNetDirectGraph->maxChannels = MAXCHANNELS;
+  1512	  if (comm->config.collnetEnable) {
+  1513	    NCCLCHECKGOTO(ncclTopoCompute(comm->topo, collNetChainGraph), ret, fail);
+  1514	    NCCLCHECKGOTO(ncclTopoPrintGraph(comm->topo, collNetChainGraph), ret, fail);
+  1515	    NCCLCHECKGOTO(ncclTopoCompute(comm->topo, collNetDirectGraph), ret, fail);
+  1516	    NCCLCHECKGOTO(ncclTopoPrintGraph(comm->topo, collNetDirectGraph), ret, fail);
+  1517	  }
+  1518	
+  1519	  memset(nvlsGraph, 0, sizeof(struct ncclTopoGraph));
+  1520	  nvlsGraph->id = 3;
+  1521	  nvlsGraph->pattern = NCCL_TOPO_PATTERN_NVLS;
+  1522	  nvlsGraph->minChannels = 1;
+  1523	  nvlsGraph->maxChannels = MAXCHANNELS;
+  1524	  if (comm->nvlsSupport) {
+  1525	    NCCLCHECKGOTO(ncclTopoCompute(comm->topo, nvlsGraph), ret, fail);
+  1526	    NCCLCHECKGOTO(ncclTopoPrintGraph(comm->topo, nvlsGraph), ret, fail);
+  1527	  }
+  1528	  timers[TIMER_INIT_GRAPHS] = clockNano() - timers[TIMER_INIT_GRAPHS];

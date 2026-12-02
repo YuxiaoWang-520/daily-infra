@@ -1,0 +1,214 @@
+### src/transport/net_ib/connect.cc L13-L112
+   13: DEFINE_NCCL_PARAM(
+   14:   ncclParamIbGidIndex, int32_t, NCCL_IB_GID_INDEX, NCCL_PARAM_VAL_AUTO,
+   15:   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED,
+   16:   ncclParamCombo(ncclParamBounded(0),
+   17:                  makeOptions(makeOption("AUTO", NCCL_PARAM_VAL_AUTO, "NCCL will automatically determine the GID"),
+   18:                              makeOption("-1", NCCL_PARAM_VAL_AUTO, "Legacy value of AUTO"))),
+   19:   "Global ID index used in RoCE mode. If set to AUTO, NCCL will automatically "
+   20:   "determine the GID.");
+   21: DEFINE_NCCL_PARAM(ncclParamIbRoutableFlidIbGidIndex, int32_t, NCCL_IB_ROUTABLE_FLID_GID_INDEX, 1,
+   22:                   NCCL_PARAM_FLAG_CACHED, NCCL_PARAM_DEFAULT, "GID index for routable FLID");
+   23: DEFINE_NCCL_PARAM(ncclParamIbRoceVersionNum, int32_t, NCCL_IB_ROCE_VERSION_NUM, 2,
+   24:                   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED, NCCL_PARAM_DEFAULT,
+   25:                   "RoCE version for GID dynamically selected by NCCL when IB_GID_INDEX is unset.");
+   26: DEFINE_NCCL_PARAM(ncclParamIbTimeout, uint8_t, NCCL_IB_TIMEOUT, 20, NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED,
+   27:                   ncclParamBounded<uint8_t>(0),
+   28:                   "InfiniBand Verbs timeout. Computed as 4.096us * 2^timeout. Values 0-31. "
+   29:                   "Value of 0 or >=32 results in infinite timeout value. "
+   30:                   "For example, the default NCCL_IB_TIMEOUT=20 will set the IB verbs timeout as "
+   31:                   "4.096 * 2^20 = 4,294,967.296us (or ~4.3s).");
+   32: DEFINE_NCCL_PARAM(ncclParamIbRetryCnt, uint8_t, NCCL_IB_RETRY_CNT, 7,
+   33:                   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED, ncclParamBounded<uint8_t>(0, 7),
+   34:                   "InfiniBand retry count. Valid values 0-7.");
+   35: DEFINE_NCCL_PARAM(ncclParamIbPkey, uint16_t, NCCL_IB_PKEY, 0, NCCL_PARAM_FLAG_CACHED, NCCL_PARAM_DEFAULT,
+   36:                   "InfiniBand partition key");
+   37: NCCL_PARAM(IbPkeyValue, "IB_PKEY_VALUE", -1);
+   38: DEFINE_NCCL_PARAM(ncclParamIbUseInline, bool, NCCL_IB_USE_INLINE, false, NCCL_PARAM_FLAG_CACHED, NCCL_PARAM_DEFAULT,
+   39:                   "Use inline data for IB sends");
+   40: // per IB spec, SL value can be 0-15
+   41: DEFINE_NCCL_PARAM(
+   42:   ncclParamIbSl, int32_t, NCCL_IB_SL, NCCL_PARAM_VAL_AUTO, NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED,
+   43:   ncclParamCombo(ncclParamBounded(0, 15), makeOptions(makeOption("AUTO", NCCL_PARAM_VAL_AUTO,
+   44:                                                                  "Use comm's Traffic Class or 0 as the Service Level"),
+   45:                                                       makeOption("-1", NCCL_PARAM_VAL_AUTO, "Legacy value of AUTO"))),
+   46:   "InfiniBand Service Level. "
+   47:   "If set to AUTO, NCCL will use comm's Traffic Class or 0 as the Service Level.");
+   48: // per IB spec, TC value can be 0-0xFF
+   49: DEFINE_NCCL_PARAM(ncclParamIbTc, int32_t, NCCL_IB_TC, NCCL_PARAM_VAL_AUTO,
+   50:                   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED,
+   51:                   ncclParamCombo(ncclParamBounded(0, 0xFF),
+   52:                                  makeOptions(makeOption("AUTO", NCCL_PARAM_VAL_AUTO, "Use comm's Traffic Class or 0"),
+   53:                                              makeOption("-1", NCCL_PARAM_VAL_AUTO, "Legacy value of AUTO"))),
+   54:                   "InfiniBand Traffic Class. "
+   55:                   "If set to AUTO, NCCL will use comm's Traffic Class or 0.");
+   56: // per IB spec, TC value can be 0-0xFF
+   57: DEFINE_NCCL_PARAM(ncclParamIbFifoTc, int32_t, NCCL_IB_FIFO_TC, NCCL_PARAM_VAL_AUTO,
+   58:                   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED,
+   59:                   ncclParamCombo(ncclParamBounded(0, 0xFF),
+   60:                                  makeOptions(makeOption("AUTO", NCCL_PARAM_VAL_AUTO, "Use sender side's NCCL_IB_TC"),
+   61:                                              makeOption("-1", NCCL_PARAM_VAL_AUTO, "Legacy value of AUTO"))),
+   62:                   "InfiniBand Traffic Class for control messages. "
+   63:                   "If set to AUTO, NCCL will use sender side's Traffic Class which is controlled by "
+   64:                   "NCCL_IB_TC.");
+   65: DEFINE_NCCL_PARAM(ncclParamIbEceEnable, bool, NCCL_IB_ECE_ENABLE, true,
+   66:                   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED, NCCL_PARAM_DEFAULT,
+   67:                   "Enable querying Enhanced Connection Establishment (ECE) capabilities on IB/RoCE, "
+   68:                   "and initialize ECE metadata to send to the remote.");
+   69: 
+   70: extern int64_t ncclParamIbOooRq();
+   71: 
+   72: struct ncclIbDevExtraProps {
+   73:   bool oooRq;
+   74: };
+   75: 
+   76: enum ncclIbCommState {
+   77:   ncclIbCommStateStart = 0,
+   78:   ncclIbCommStateConnect = 1,
+   79:   ncclIbCommStateAccept = 3,
+   80:   ncclIbCommStateSend = 4,
+   81:   ncclIbCommStateRecv = 5,
+   82:   ncclIbCommStateConnecting = 6,
+   83:   ncclIbCommStateConnected = 7,
+   84:   ncclIbCommStatePendingReady = 8,
+   85:   ncclIbCommStateSendDevList = 9,
+   86:   ncclIbCommStateRecvDevList = 10,
+   87: };
+   88: 
+   89: struct ncclIbCommStage {
+   90:   enum ncclIbCommState state;
+   91:   int offset;
+   92:   void* buffer;
+   93:   void* comm;
+   94: };
+   95: 
+   96: struct ncclIbHandle {
+   97:   union ncclSocketAddress connectAddr; // Filled by the target
+   98:   uint64_t magic; // random number to help debugging
+   99:   struct ncclIbCommStage stage; // Used by the other side when connecting
+  100:   // GIDs of the listener's device PFs, used by the connector to find a local
+  101:   // NIC on the same subnet (for multi-subnet RoCE direct-connect topologies).
+  102:   // Zero-valued slots are ignored (validGid() returns false).
+  103:   union ibv_gid listenGids[2];
+  104: };
+  105: 
+  106: DEFINE_NCCL_PARAM(ncclParamIbQpsPerConn, int32_t, NCCL_IB_QPS_PER_CONNECTION, 1,
+  107:                   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED, ncclParamBounded(1, 128),
+  108:                   "Number of IB queue pairs per connection. Useful on multi-level fabrics for "
+  109:                   "routing entropy.");
+  110: NCCL_PARAM(IbSubnetAwareRouting, "IB_SUBNET_AWARE_ROUTING", 0);
+  111: NCCL_PARAM(IbSubnetPrefixLen, "IB_SUBNET_PREFIX_LEN", 24);
+  112: 
+### src/transport/net_ib/connect.cc L276-L387
+  276: static ncclResult_t ncclIbRoceGetVersionNum(const char* deviceName, int portNum, int gidIndex, int* version) {
+  277:   char gidRoceVerStr[16] = {0};
+  278:   char roceTypePath[PATH_MAX] = {0};
+  279:   snprintf(roceTypePath, sizeof(roceTypePath), "/sys/class/infiniband/%s/ports/%d/gid_attrs/types/%d", deviceName,
+  280:            portNum, gidIndex);
+  281: 
+  282:   int fd = open(roceTypePath, O_RDONLY);
+  283:   if (fd == -1) {
+  284:     WARN("NET/IB: open failed in ncclIbRoceGetVersionNum: %s", strerror(errno));
+  285:     return ncclSystemError;
+  286:   }
+  287:   int ret = read(fd, gidRoceVerStr, 15);
+  288:   close(fd);
+  289: 
+  290:   if (ret == -1) {
+  291:     // In containerized environments, read could return EINVAL if the GID index is not mapped to the
+  292:     // container sysfs. In this case return ncclSuccess and let the caller move to next GID index.
+  293:     if (errno == EINVAL) return ncclSuccess;
+  294:     WARN("NET/IB: read failed in ncclIbRoceGetVersionNum: %s", strerror(errno));
+  295:     return ncclSystemError;
+  296:   }
+  297: 
+  298:   if (strlen(gidRoceVerStr)) {
+  299:     if (strncmp(gidRoceVerStr, "IB/RoCE v1", strlen("IB/RoCE v1")) == 0 ||
+  300:         strncmp(gidRoceVerStr, "RoCE v1", strlen("RoCE v1")) == 0) {
+  301:       *version = 1;
+  302:     } else if (strncmp(gidRoceVerStr, "RoCE v2", strlen("RoCE v2")) == 0) {
+  303:       *version = 2;
+  304:     }
+  305:   }
+  306: 
+  307:   return ncclSuccess;
+  308: }
+  309: 
+  310: static ncclResult_t ncclUpdateGidIndex(struct ibv_context* context, uint8_t portNum, sa_family_t af, void* prefix,
+  311:                                        int prefixlen, int roceVer, int gidIndexCandidate, int* gidIndex) {
+  312:   union ibv_gid gid, gidCandidate;
+  313:   NCCLCHECK(wrap_ibv_query_gid(context, portNum, *gidIndex, &gid));
+  314:   NCCLCHECK(wrap_ibv_query_gid(context, portNum, gidIndexCandidate, &gidCandidate));
+  315: 
+  316:   sa_family_t usrFam = af;
+  317:   sa_family_t gidFam = getGidAddrFamily(&gid);
+  318:   sa_family_t gidCandidateFam = getGidAddrFamily(&gidCandidate);
+  319:   bool gidCandidateMatchSubnet = matchGidAddrPrefix(usrFam, prefix, prefixlen, &gidCandidate);
+  320: 
+  321:   if (gidCandidateFam != gidFam && gidCandidateFam == usrFam && gidCandidateMatchSubnet) {
+  322:     *gidIndex = gidIndexCandidate;
+  323:   } else {
+  324:     if (gidCandidateFam != usrFam || !validGid(&gidCandidate) || !gidCandidateMatchSubnet) {
+  325:       return ncclSuccess;
+  326:     }
+  327:     int usrRoceVer = roceVer;
+  328:     int gidRoceVerNum, gidRoceVerNumCandidate = -1;
+  329:     const char* deviceName = wrap_ibv_get_device_name(context->device);
+  330:     NCCLCHECK(ncclIbRoceGetVersionNum(deviceName, portNum, *gidIndex, &gidRoceVerNum));
+  331:     NCCLCHECK(ncclIbRoceGetVersionNum(deviceName, portNum, gidIndexCandidate, &gidRoceVerNumCandidate));
+  332:     if ((gidRoceVerNum != gidRoceVerNumCandidate || !validGid(&gid)) && gidRoceVerNumCandidate == usrRoceVer) {
+  333:       *gidIndex = gidIndexCandidate;
+  334:     }
+  335:   }
+  336: 
+  337:   return ncclSuccess;
+  338: }
+  339: 
+  340: ncclResult_t ncclIbGetGidIndex(struct ibv_context* context, uint8_t portNum, struct ibv_port_attr* portAttr,
+  341:                                int* gidIndex) {
+  342:   int gidTblLen = portAttr->gid_tbl_len;
+  343: 
+  344:   // for IB, choose GID Index that will have routable FLID if present
+  345:   if (portAttr->link_layer == IBV_LINK_LAYER_INFINIBAND) {
+  346:     union ibv_gid gid;
+  347:     int routableGidIndex = ncclParamIbRoutableFlidIbGidIndex();
+  348:     if (routableGidIndex < gidTblLen) {
+  349:       NCCLCHECK(wrap_ibv_query_gid(context, portNum, routableGidIndex, &gid));
+  350:       if (ncclIbExtractFlid(&gid) != 0) {
+  351:         *gidIndex = routableGidIndex;
+  352:         return ncclSuccess;
+  353:       }
+  354:     }
+  355:     *gidIndex = 0;
+  356:     return ncclSuccess;
+  357:   }
+  358: 
+  359:   // for ROCE
+  360:   *gidIndex = ncclParamIbGidIndex();
+  361:   if (*gidIndex > NCCL_PARAM_VAL_AUTO) {
+  362:     return ncclSuccess;
+  363:   }
+  364: 
+  365:   sa_family_t userAddrFamily = envIbAddrFamily();
+  366:   int userRoceVersion = ncclParamIbRoceVersionNum();
+  367:   int prefixlen;
+  368:   void* prefix = envIbAddrRange(userAddrFamily, &prefixlen);
+  369: 
+  370:   *gidIndex = 0;
+  371:   for (int gidIndexNext = 1; gidIndexNext < gidTblLen; ++gidIndexNext) {
+  372:     NCCLCHECK(ncclUpdateGidIndex(context, portNum, userAddrFamily, prefix, prefixlen, userRoceVersion, gidIndexNext,
+  373:                                  gidIndex));
+  374:   }
+  375: 
+  376:   return ncclSuccess;
+  377: }
+  378: 
+  379: ncclResult_t ncclIbGidInfoQuery(struct ibv_context* context, uint8_t portNum, struct ibv_port_attr* portAttr,
+  380:                                 struct ncclIbGidInfo* gidInfo) {
+  381:   if (context == NULL || portAttr == NULL || gidInfo == NULL) return ncclInternalError;
+  382:   gidInfo->link_layer = portAttr->link_layer;
+  383:   NCCLCHECK(ncclIbGetGidIndex(context, portNum, portAttr, &gidInfo->localGidIndex));
+  384:   if (gidInfo->localGidIndex < 0) return ncclInternalError;
+  385:   NCCLCHECK(wrap_ibv_query_gid(context, portNum, gidInfo->localGidIndex, &gidInfo->localGid));
+  386:   return ncclSuccess;
+  387: }

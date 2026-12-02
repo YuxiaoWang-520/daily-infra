@@ -1,0 +1,36 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/common.h#L279-L310
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  279: struct ncclIbSendFifo {
+  280:   uint64_t addr;
+  281:   uint64_t size;
+  282:   uint32_t rkeys[NCCL_IB_MAX_DEVS_PER_NIC];
+  283:   uint32_t nreqs;
+  284:   uint32_t tag;
+  285:   uint64_t idx;
+  286: };
+  287: 
+  288: struct ncclIbQpInitAttr {
+  289:   ibv_qp_state state;
+  290:   int pkeyIndex;
+  291:   uint8_t portNum;
+  292:   int qpAccessFlags;
+  293: };
+  294: 
+  295: struct ncclIbQpRtrAttr {
+  296:   enum ibv_mtu mtu;
+  297:   uint8_t linkLayer;
+  298:   uint8_t tc;
+  299:   int sl;
+  300: 
+  301:   uint32_t remoteQpNum;
+  302:   uint32_t remoteLid;
+  303:   union ibv_gid remoteGid;
+  304: 
+  305:   uint8_t localIbPort;
+  306:   uint8_t localPortFlags;
+  307:   union ibv_gid localGid;
+  308:   int32_t localGidIndex;
+  309: };
+  310: 

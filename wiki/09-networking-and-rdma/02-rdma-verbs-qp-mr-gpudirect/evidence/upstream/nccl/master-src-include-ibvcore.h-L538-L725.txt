@@ -1,0 +1,192 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/include/ibvcore.h#L538-L725
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  538: enum ibv_qp_type {
+  539: 	IBV_QPT_RC = 2,
+  540: 	IBV_QPT_UC,
+  541: 	IBV_QPT_UD,
+  542: 	/* XRC compatible code */
+  543: 	IBV_QPT_XRC,
+  544: 	IBV_QPT_RAW_PACKET = 8,
+  545: 	IBV_QPT_RAW_ETH = 8,
+  546: 	IBV_QPT_XRC_SEND = 9,
+  547: 	IBV_QPT_XRC_RECV,
+  548: 
+  549: 	/* Leave a gap for future qp types before starting with
+  550: 	 * experimental qp types.
+  551: 	 */
+  552: 	IBV_EXP_QP_TYPE_START	= 32,
+  553: 	IBV_EXP_QPT_DC_INI	= IBV_EXP_QP_TYPE_START
+  554: };
+  555: 
+  556: struct ibv_qp_cap {
+  557: 	uint32_t		max_send_wr;
+  558: 	uint32_t		max_recv_wr;
+  559: 	uint32_t		max_send_sge;
+  560: 	uint32_t		max_recv_sge;
+  561: 	uint32_t		max_inline_data;
+  562: };
+  563: 
+  564: struct ibv_qp_init_attr {
+  565: 	void		       *qp_context;
+  566: 	struct ibv_cq	       *send_cq;
+  567: 	struct ibv_cq	       *recv_cq;
+  568: 	struct ibv_srq	       *srq;
+  569: 	struct ibv_qp_cap	cap;
+  570: 	enum ibv_qp_type	qp_type;
+  571: 	int			sq_sig_all;
+  572: 	/* Below is needed for backwards compatabile */
+  573: 	struct ibv_xrc_domain  *xrc_domain;
+  574: };
+  575: 
+  576: enum ibv_qp_init_attr_mask {
+  577: 	IBV_QP_INIT_ATTR_PD		= 1 << 0,
+  578: 	IBV_QP_INIT_ATTR_XRCD		= 1 << 1,
+  579: 	IBV_QP_INIT_ATTR_RESERVED	= 1 << 2
+  580: };
+  581: 
+  582: struct ibv_qp_init_attr_ex {
+  583: 	void		       *qp_context;
+  584: 	struct ibv_cq	       *send_cq;
+  585: 	struct ibv_cq	       *recv_cq;
+  586: 	struct ibv_srq	       *srq;
+  587: 	struct ibv_qp_cap	cap;
+  588: 	enum ibv_qp_type	qp_type;
+  589: 	int			sq_sig_all;
+  590: 
+  591: 	uint32_t		comp_mask;
+  592: 	struct ibv_pd	       *pd;
+  593: 	struct ibv_xrcd	       *xrcd;
+  594: };
+  595: 
+  596: enum ibv_qp_open_attr_mask {
+  597: 	IBV_QP_OPEN_ATTR_NUM		= 1 << 0,
+  598: 	IBV_QP_OPEN_ATTR_XRCD		= 1 << 1,
+  599: 	IBV_QP_OPEN_ATTR_CONTEXT	= 1 << 2,
+  600: 	IBV_QP_OPEN_ATTR_TYPE		= 1 << 3,
+  601: 	IBV_QP_OPEN_ATTR_RESERVED	= 1 << 4
+  602: };
+  603: 
+  604: struct ibv_qp_open_attr {
+  605: 	uint32_t		comp_mask;
+  606: 	uint32_t		qp_num;
+  607: 	struct ibv_xrcd        *xrcd;
+  608: 	void		       *qp_context;
+  609: 	enum ibv_qp_type	qp_type;
+  610: };
+  611: 
+  612: enum ibv_qp_attr_mask {
+  613: 	IBV_QP_STATE			= 1 << 	0,
+  614: 	IBV_QP_CUR_STATE		= 1 << 	1,
+  615: 	IBV_QP_EN_SQD_ASYNC_NOTIFY	= 1 << 	2,
+  616: 	IBV_QP_ACCESS_FLAGS		= 1 << 	3,
+  617: 	IBV_QP_PKEY_INDEX		= 1 << 	4,
+  618: 	IBV_QP_PORT			= 1 << 	5,
+  619: 	IBV_QP_QKEY			= 1 << 	6,
+  620: 	IBV_QP_AV			= 1 << 	7,
+  621: 	IBV_QP_PATH_MTU			= 1 << 	8,
+  622: 	IBV_QP_TIMEOUT			= 1 << 	9,
+  623: 	IBV_QP_RETRY_CNT		= 1 << 10,
+  624: 	IBV_QP_RNR_RETRY		= 1 << 11,
+  625: 	IBV_QP_RQ_PSN			= 1 << 12,
+  626: 	IBV_QP_MAX_QP_RD_ATOMIC		= 1 << 13,
+  627: 	IBV_QP_ALT_PATH			= 1 << 14,
+  628: 	IBV_QP_MIN_RNR_TIMER		= 1 << 15,
+  629: 	IBV_QP_SQ_PSN			= 1 << 16,
+  630: 	IBV_QP_MAX_DEST_RD_ATOMIC	= 1 << 17,
+  631: 	IBV_QP_PATH_MIG_STATE		= 1 << 18,
+  632: 	IBV_QP_CAP			= 1 << 19,
+  633: 	IBV_QP_DEST_QPN			= 1 << 20
+  634: };
+  635: 
+  636: enum ibv_qp_state {
+  637: 	IBV_QPS_RESET,
+  638: 	IBV_QPS_INIT,
+  639: 	IBV_QPS_RTR,
+  640: 	IBV_QPS_RTS,
+  641: 	IBV_QPS_SQD,
+  642: 	IBV_QPS_SQE,
+  643: 	IBV_QPS_ERR,
+  644: 	IBV_QPS_UNKNOWN
+  645: };
+  646: 
+  647: enum ibv_mig_state {
+  648: 	IBV_MIG_MIGRATED,
+  649: 	IBV_MIG_REARM,
+  650: 	IBV_MIG_ARMED
+  651: };
+  652: 
+  653: struct ibv_qp_attr {
+  654: 	enum ibv_qp_state	qp_state;
+  655: 	enum ibv_qp_state	cur_qp_state;
+  656: 	enum ibv_mtu		path_mtu;
+  657: 	enum ibv_mig_state	path_mig_state;
+  658: 	uint32_t		qkey;
+  659: 	uint32_t		rq_psn;
+  660: 	uint32_t		sq_psn;
+  661: 	uint32_t		dest_qp_num;
+  662: 	int			qp_access_flags;
+  663: 	struct ibv_qp_cap	cap;
+  664: 	struct ibv_ah_attr	ah_attr;
+  665: 	struct ibv_ah_attr	alt_ah_attr;
+  666: 	uint16_t		pkey_index;
+  667: 	uint16_t		alt_pkey_index;
+  668: 	uint8_t			en_sqd_async_notify;
+  669: 	uint8_t			sq_draining;
+  670: 	uint8_t			max_rd_atomic;
+  671: 	uint8_t			max_dest_rd_atomic;
+  672: 	uint8_t			min_rnr_timer;
+  673: 	uint8_t			port_num;
+  674: 	uint8_t			timeout;
+  675: 	uint8_t			retry_cnt;
+  676: 	uint8_t			rnr_retry;
+  677: 	uint8_t			alt_port_num;
+  678: 	uint8_t			alt_timeout;
+  679: };
+  680: 
+  681: enum ibv_wr_opcode {
+  682: 	IBV_WR_RDMA_WRITE,
+  683: 	IBV_WR_RDMA_WRITE_WITH_IMM,
+  684: 	IBV_WR_SEND,
+  685: 	IBV_WR_SEND_WITH_IMM,
+  686: 	IBV_WR_RDMA_READ,
+  687: 	IBV_WR_ATOMIC_CMP_AND_SWP,
+  688: 	IBV_WR_ATOMIC_FETCH_AND_ADD
+  689: };
+  690: 
+  691: enum ibv_send_flags {
+  692: 	IBV_SEND_FENCE		= 1 << 0,
+  693: 	IBV_SEND_SIGNALED	= 1 << 1,
+  694: 	IBV_SEND_SOLICITED	= 1 << 2,
+  695: 	IBV_SEND_INLINE		= 1 << 3
+  696: };
+  697: 
+  698: struct ibv_sge {
+  699: 	uint64_t		addr;
+  700: 	uint32_t		length;
+  701: 	uint32_t		lkey;
+  702: };
+  703: 
+  704: struct ibv_send_wr {
+  705: 	uint64_t		wr_id;
+  706: 	struct ibv_send_wr     *next;
+  707: 	struct ibv_sge	       *sg_list;
+  708: 	int			num_sge;
+  709: 	enum ibv_wr_opcode	opcode;
+  710: 	int			send_flags;
+  711: 	uint32_t		imm_data;	/* in network byte order */
+  712: 	union {
+  713: 		struct {
+  714: 			uint64_t	remote_addr;
+  715: 			uint32_t	rkey;
+  716: 		} rdma;
+  717: 		struct {
+  718: 			uint64_t	remote_addr;
+  719: 			uint64_t	compare_add;
+  720: 			uint64_t	swap;
+  721: 			uint32_t	rkey;
+  722: 		} atomic;
+  723: 		struct {
+  724: 			struct ibv_ah  *ah;
+  725: 			uint32_t	remote_qpn;

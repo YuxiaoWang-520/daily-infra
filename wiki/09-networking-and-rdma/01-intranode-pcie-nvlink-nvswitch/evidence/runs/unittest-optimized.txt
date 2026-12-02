@@ -1,0 +1,21 @@
+test_bidirectional_ring_and_starter_stubs (test_answers.TestExercise1TopologyAndP2P.test_bidirectional_ring_and_starter_stubs) ... ok
+test_dual_socket_phb_classification (test_answers.TestExercise1TopologyAndP2P.test_dual_socket_phb_classification) ... ok
+test_dual_socket_pxb_classification (test_answers.TestExercise1TopologyAndP2P.test_dual_socket_pxb_classification) ... ok
+test_gdr_pxn_priority_cap_and_matrix_render (test_answers.TestExercise1TopologyAndP2P.test_gdr_pxn_priority_cap_and_matrix_render) ... ok
+test_nccl_path_type_enum_matches_graph_h_and_gdr_level_phb (test_answers.TestExercise1TopologyAndP2P.test_nccl_path_type_enum_matches_graph_h_and_gdr_level_phb) ... ok
+test_nvswitch_and_nvb_and_disconnected (test_answers.TestExercise1TopologyAndP2P.test_nvswitch_and_nvb_and_disconnected) ... ok
+test_p2p_level_disable_acs_nvl_shm_and_fallback (test_answers.TestExercise1TopologyAndP2P.test_p2p_level_disable_acs_nvl_shm_and_fallback) ... ok
+test_tie_breaking_bw_then_hops_and_nic_non_transit (test_answers.TestExercise1TopologyAndP2P.test_tie_breaking_bw_then_hops_and_nic_non_transit) ... ok
+test_acs_and_p2p_disable_degrade_pcie_contiguous (test_answers.TestExercise2PlacementAndContention.test_acs_and_p2p_disable_degrade_pcie_contiguous) ... ok
+test_contiguous_vs_strided_tp4_on_pcie_pxb (test_answers.TestExercise2PlacementAndContention.test_contiguous_vs_strided_tp4_on_pcie_pxb) ... ok
+test_input_validation_and_immutability_without_assert (test_answers.TestExercise2PlacementAndContention.test_input_validation_and_immutability_without_assert) ... ok
+test_nvswitch_is_placement_invariant_for_tp4 (test_answers.TestExercise2PlacementAndContention.test_nvswitch_is_placement_invariant_for_tp4) ... ok
+test_p2p_only_no_cpu_and_parallel_nvl_pci_shm (test_answers.TestExercise2PlacementAndContention.test_p2p_only_no_cpu_and_parallel_nvl_pci_shm) ... ok
+test_rail_aligned_vs_misaligned_gpu_nic_affinity (test_answers.TestExercise2PlacementAndContention.test_rail_aligned_vs_misaligned_gpu_nic_affinity) ... ok
+test_cli_writes_json_and_refuses_overwrite_file_and_symlinks (test_answers.TestRunAnswersCLI.test_cli_writes_json_and_refuses_overwrite_file_and_symlinks) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.047s
+
+OK
+Saved /var/folders/p8/mmqst5cd44b1_qqggms3w5th0000gn/T/tmp3gtjwijq/run1/results.json from actual CPU verification.

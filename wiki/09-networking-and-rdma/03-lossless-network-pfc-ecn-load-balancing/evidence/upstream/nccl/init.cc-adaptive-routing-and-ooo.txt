@@ -1,0 +1,82 @@
+### src/transport/net_ib/init.cc L11-L34
+   11: NCCL_PARAM(IbPciRelaxedOrdering, "IB_PCI_RELAXED_ORDERING", 2);
+   12: NCCL_PARAM(IbAdaptiveRouting, "IB_ADAPTIVE_ROUTING", -2);
+   13: NCCL_PARAM(IbDataDirect, "IB_DATA_DIRECT", 1);
+   14: 
+   15: // default to 0 to disable ooo rq, if set to 1, ooo rq will be enabled or failed
+   16: NCCL_PARAM(IbOooRq, "IB_OOO_RQ", 0)
+   17: 
+   18: static std::mutex ncclIbMutex;
+   19: 
+   20: // With ncclNet_v11_t the NCCL core initializes the network plugin per-communicator
+   21: // rather than once for all communicators. However, the internal plugin implementation
+   22: // still assumes the plugin is initialized only once across all communicators. The ref
+   23: // counter makes sure the plugin internally initializes only once. When per communicator
+   24: // context support is added to the plugin the ref counter can be removed.
+   25: static int netRefCount;
+   26: 
+   27: NCCL_PARAM(IbDisable, "IB_DISABLE", 0);
+   28: NCCL_PARAM(IbMergeVfs, "IB_MERGE_VFS", 1);
+   29: NCCL_PARAM(IbMergeNics, "IB_MERGE_NICS", 1);
+   30: NCCL_PARAM(IbDevicePciOrder, "IB_DEVICE_PCI_ORDER", 1);
+   31: NCCL_PARAM(IbSortMergeNics, "IB_SORT_MERGE_NICS", 1);
+   32: 
+   33: extern int64_t ncclParamIbArThreshold();
+   34: 
+### src/transport/net_ib/init.cc L584-L639
+  584:             ncclIbDevs[ncclNIbDevs].maxQp = devAttr.max_qp;
+  585:             ncclIbDevs[ncclNIbDevs].oooRqSize = oooRqSize;
+  586:             ncclIbDevs[ncclNIbDevs].mrCache.capacity = 0;
+  587:             ncclIbDevs[ncclNIbDevs].mrCache.population = 0;
+  588:             ncclIbDevs[ncclNIbDevs].mrCache.slots = NULL;
+  589:             NCCLCHECKGOTO(ncclIbStatsInit(&ncclIbDevs[ncclNIbDevs].stats), ret, fail);
+  590: 
+  591:             ncclIbDevs[ncclNIbDevs].railId = (userIfId >= 0) ? userIfs[userIfId].rail : -1;
+  592:             ncclIbDevs[ncclNIbDevs].planeId = (userIfId >= 0) ? userIfs[userIfId].plane : -1;
+  593: 
+  594:             // Enable ADAPTIVE_ROUTING by default on IB networks
+  595:             // But allow it to be overloaded by an env parameter
+  596:             ncclIbDevs[ncclNIbDevs].ar = (portAttr.link_layer == IBV_LINK_LAYER_INFINIBAND) ? 1 : 0;
+  597:             if (ncclParamIbAdaptiveRouting() != -2) ncclIbDevs[ncclNIbDevs].ar = ncclParamIbAdaptiveRouting();
+  598: 
+  599:             NCCLCHECKGOTO(ncclIbGidInfoQuery(context, port_num, &portAttr, &ncclIbDevs[ncclNIbDevs].gidInfo), ret,
+  600:                           fail);
+  601: 
+  602:             INFO(NCCL_NET, "NET/IB: [%d] %s:%s:%d/%s provider=%s speed=%d context=%p pciPath=%s ar=%d oooRqSize=%d", d,
+  603:                  devices[d]->name, devices[d]->dev_name, ncclIbDevs[ncclNIbDevs].portNum,
+  604:                  NCCL_IB_LLSTR(portAttr.link_layer), ibProviderName[ncclIbDevs[ncclNIbDevs].ibProvider],
+  605:                  ncclIbDevs[ncclNIbDevs].speed, context, ncclIbDevs[ncclNIbDevs].pciPath, ncclIbDevs[ncclNIbDevs].ar,
+  606:                  ncclIbDevs[ncclNIbDevs].oooRqSize);
+  607: 
+  608:             ncclNIbDevs++;
+  609:             nPorts++;
+  610:           }
+  611:         }
+  612:         if (nPorts == 0 && ncclSuccess != wrap_ibv_close_device(context)) {
+  613:           ret = ncclInternalError;
+  614:           goto fail;
+  615:         }
+  616:       }
+  617: 
+  618:       if (devices) {
+  619:         // wrap_ibv_free_device_list never fails; clear devices so the fail path cannot free it twice
+  620:         wrap_ibv_free_device_list(devices);
+  621:         devices = NULL;
+  622:       }
+  623:     }
+  624:     if (ncclNIbDevs == 0) {
+  625:       INFO(NCCL_INIT | NCCL_NET, "NET/IB : No device found.");
+  626:     }
+  627:     // Determine whether RELAXED_ORDERING is enabled and possible
+  628:     ncclIbRelaxedOrderingEnabled = ncclIbRelaxedOrderingCapable();
+  629: 
+  630:     // Default value for ncclIbArThreshold is 8192
+  631:     if (ncclParamIbArThreshold() != -2) {
+  632:       if (ncclParamIbOooRq()) {
+  633:         INFO(NCCL_NET, "NET/IB: OOO RQ is enabled, AR threshold will be ignored.");
+  634:       } else {
+  635:         ncclIbArThreshold = ncclParamIbArThreshold(); // set explicitly by user
+  636:       }
+  637:     }
+  638:     // sort devices to ensure a consistent order across nodes
+  639:     if (ncclParamIbDevicePciOrder()) qsort(ncclIbDevs, ncclNIbDevs, sizeof(struct ncclIbDev), ncclIbCompareDevs);

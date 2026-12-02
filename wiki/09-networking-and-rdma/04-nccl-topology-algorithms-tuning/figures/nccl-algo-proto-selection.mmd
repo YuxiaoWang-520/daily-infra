@@ -1,0 +1,30 @@
+flowchart TD
+    A["1. 硬件拓扑探测 (ncclTopoGetSystem / XML)"] --> B["2. 计算设备路径与 GDR 检查 (ncclTopoComputePaths / ncclTopoCheckGdr)"]
+    B --> C["路径分级: NVL / NVB / PIX / PXB / P2C / PXN / PHB / SYS"]
+    C --> D["3. 通道图搜索 (ncclTopoCompute)"]
+    D --> D1["Ring 图: nChannels 与跨机 NIC 绑定"]
+    D --> D2["Balanced Tree 图: 机内链 + 机间双二叉树 (ncclGetDtree)"]
+    D --> D3["NVLS 图: Hopper+ 且含 NVSwitch 时开启"]
+
+    D1 --> E["4. 代价模型建表 (ncclTuningInit)"]
+    D2 --> E
+    D3 --> E
+    E --> F["5. Launch 时选型 (fillCollTuningInput -> ncclTuningCompute)"]
+
+    F --> G{"枚举合法 (Algorithm, Protocol) 预测 T = lat + nBytes / (1000 * algbw)"}
+    G --> H1["极小消息: Tree / Ring + LL (50% 载荷且受 llMaxBws 封顶, 无独立 fence)"]
+    G --> H2["中等消息: Tree / Ring + LL128 (93.75% 载荷, 需 NVLink 128B 原子写)"]
+    G --> H3["大消息 (多机含 NVSwitch): NVLS_Tree + Simple (机内单跳多播 + 100% 载荷)"]
+    G --> H4["大消息 (无 NVSwitch): Tree / Ring + Simple (100% 载荷, 显式 fence + tail)"]
+
+    H3 --> T0["6. 跨机 busbw 排障 (AllReduce 对照整机聚合 NIC, AllToAll 对照单卡 NIC)"]
+    H4 --> T0
+    T0 --> T1{"Using network IB?"}
+    T1 -- "否: NET/Socket" --> R1["SOCKET_FALLBACK: 查 NCCL_IB_DISABLE / HCA / 容器挂载"]
+    T1 -- "是" --> T2{"typeInter 为 PIX/局部轨?"}
+    T2 -- "否: SYS/PHB/PXB" --> R2["PXB_SYS_MISMATCH: 查 nvidia-smi topo -m / topo.xml / PXN"]
+    T2 -- "是" --> T3{"所有通道日志含 /GDRDMA?"}
+    T3 -- "否" --> R3["GDR_DISABLED: 查 nvidia-peermem / ACS / NCCL_NET_GDR_LEVEL"]
+    T3 -- "是" --> T4{"大消息协议为 Simple 且通道充足?"}
+    T4 -- "否" --> R4["PROTO_OVERRIDE / UNDER_CHANNELLED: 清理 NCCL_PROTO / MAX_NCHANNELS"]
+    T4 -- "是" --> R5["NCCL 侧正常 -> 查底层 RoCEv2/IB 拥塞 (PFC / ECN / ECMP, 见 09.03)"]

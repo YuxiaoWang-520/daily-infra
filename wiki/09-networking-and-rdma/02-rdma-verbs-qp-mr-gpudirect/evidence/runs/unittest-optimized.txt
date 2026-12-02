@@ -1,0 +1,20 @@
+$ PYTHONDONTWRITEBYTECODE=1 python3 -O -m unittest discover -s code -p "test_*.py" -v
+test_failure_modes_rkey_pd_bounds_rnr_and_unsignaled_sq (test_answers.TestExercise1VerbsSimulator.test_failure_modes_rkey_pd_bounds_rnr_and_unsignaled_sq) ... ok
+test_mr_cache_hit_refcount_and_pd_isolation (test_answers.TestExercise1VerbsSimulator.test_mr_cache_hit_refcount_and_pd_isolation) ... ok
+test_nccl_rdma_write_with_imm_zero_byte_recv_and_gpu_p2p (test_answers.TestExercise1VerbsSimulator.test_nccl_rdma_write_with_imm_zero_byte_recv_and_gpu_p2p) ... ok
+test_one_sided_rdma_write_is_silent_on_receiver (test_answers.TestExercise1VerbsSimulator.test_one_sided_rdma_write_is_silent_on_receiver) ... ok
+test_qp_state_machine_psn_and_peer_symmetry (test_answers.TestExercise1VerbsSimulator.test_qp_state_machine_psn_and_peer_symmetry) ... ok
+test_rdma_read_success_local_write_and_remote_errors (test_answers.TestExercise1VerbsSimulator.test_rdma_read_success_local_write_and_remote_errors) ... ok
+test_sge_and_mr_flag_validation (test_answers.TestExercise1VerbsSimulator.test_sge_and_mr_flag_validation) ... ok
+test_two_sided_send_recv_length_rnr_and_rx_prot_errors (test_answers.TestExercise1VerbsSimulator.test_two_sided_send_recv_length_rnr_and_rx_prot_errors) ... ok
+test_datapath_ordering_and_copy_accounting (test_answers.TestExercise2LedgerFramingAndMultiQp.test_datapath_ordering_and_copy_accounting) ... ok
+test_input_validation_nan_inf_and_starter_skeletons (test_answers.TestExercise2LedgerFramingAndMultiQp.test_input_validation_nan_inf_and_starter_skeletons) ... ok
+test_multi_qp_sweet_spot_split_penalty_and_divmod_non_divisible (test_answers.TestExercise2LedgerFramingAndMultiQp.test_multi_qp_sweet_spot_split_penalty_and_divmod_non_divisible) ... ok
+test_rocev2_and_ib_exact_framing_bytes (test_answers.TestExercise2LedgerFramingAndMultiQp.test_rocev2_and_ib_exact_framing_bytes) ... ok
+test_atomic_write_refuses_overwrite_traversal_and_symlinks (test_answers.TestRunAnswersCliSafety.test_atomic_write_refuses_overwrite_traversal_and_symlinks) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.023s
+
+OK
+exit_code=0

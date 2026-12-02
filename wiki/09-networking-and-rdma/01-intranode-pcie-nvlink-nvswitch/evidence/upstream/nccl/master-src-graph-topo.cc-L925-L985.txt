@@ -1,0 +1,61 @@
+ncclResult_t ncclTopoAddNvLinks(struct ncclXmlNode* node, struct ncclTopoSystem* system, const char* parentBusId,
+                                int systemId) {
+  if (strcmp(node->name, "nvlink") == 0) {
+    bool isPrimary;
+    NCCLCHECK(ncclTopoXmlIsPrimaryGpuForDev(node->parent, &isPrimary));
+    if (!isPrimary) return ncclSuccess;
+    struct ncclTopoNode* devNode = NULL;
+    NCCLCHECK(ncclTopoGetGpuDevNode(node->parent, parentBusId, systemId, system, &devNode));
+    if (devNode == NULL) {
+      WARN("Add NVLink error : could not find DEV for GPU %s", parentBusId);
+      return ncclInternalError;
+    }
+    int localDevsCount = 0;
+    NCCLCHECK(ncclTopoGetDevNodes(system, devNode->id, NULL, &localDevsCount));
+    int count, targetType;
+    const char* targetClass;
+    NCCLCHECK(xmlGetAttrInt(node, "count", &count));
+    NCCLCHECK(xmlGetAttrStr(node, "tclass", &targetClass));
+    NCCLCHECK(kvConvertToInt(targetClass, &targetType, kvDictPciClass));
+    float nvlBw = ncclTopoNVLinkBw(devNode->dev.cudaCompCap);
+
+    if (targetType == GPU) {
+      const char* target;
+      NCCLCHECK(xmlGetAttrStr(node, "target", &target));
+      int64_t busId;
+      NCCLCHECK(busIdToInt64(target, &busId));
+      int remDevsCount = 0;
+      struct ncclTopoNode* remDevs[NCCL_TOPO_MLOPART_DEV_MAX];
+      NCCLCHECK(ncclTopoGetDevNodes(system, NCCL_TOPO_ID(systemId, busId), remDevs, &remDevsCount));
+      // Bandwidth is split between the different devices both at source and destination.
+      for (int j = 0; j < remDevsCount; j++) {
+        NCCLCHECK(ncclTopoConnectNodes(devNode, remDevs[j], LINK_NVL, count * nvlBw / remDevsCount / localDevsCount));
+      }
+    } else {
+      struct ncclTopoNode* remote = NULL;
+      if (targetType == CPU) {
+        NCCLCHECK(findLocalCpu(devNode, &remote, NULL));
+      } else {
+        if (system->nodes[NVS].count == 0) {
+          NCCLCHECK(ncclTopoCreateNode(system, &remote, NVS, 0));
+        } else {
+          remote = system->nodes[NVS].nodes;
+        }
+      }
+      if (remote) {
+        NCCLCHECK(ncclTopoConnectNodes(devNode, remote, LINK_NVL, count * nvlBw / localDevsCount));
+        NCCLCHECK(ncclTopoConnectNodes(remote, devNode, LINK_NVL, count * nvlBw / localDevsCount));
+      }
+    }
+  } else {
+    if (strcmp(node->name, "cpu") == 0) {
+      NCCLCHECK(ncclGetSystemId(system, node, &systemId));
+    }
+    const char* busId;
+    NCCLCHECK(xmlGetAttr(node, "busid", &busId));
+    for (int s = 0; s < node->nSubs; s++) {
+      NCCLCHECK(ncclTopoAddNvLinks(node->subs[s], system, busId ? busId : parentBusId, systemId));
+    }
+  }
+  return ncclSuccess;
+}

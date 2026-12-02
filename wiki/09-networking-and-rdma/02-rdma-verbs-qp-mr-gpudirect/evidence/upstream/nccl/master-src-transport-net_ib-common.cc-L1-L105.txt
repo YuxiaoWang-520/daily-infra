@@ -1,0 +1,109 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/common.cc#L1-L105
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+    1: /*************************************************************************
+    2:  * SPDX-FileCopyrightText: Copyright (c) 2016-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+    3:  * SPDX-License-Identifier: Apache-2.0
+    4:  *
+    5:  * See LICENSE.txt for more license information
+    6:  *************************************************************************/
+    7: 
+    8: #include "common.h"
+    9: #include "p2p_resiliency.h"
+   10: 
+   11: char ncclIbIfName[MAX_IF_NAME_SIZE + 1];
+   12: union ncclSocketAddress ncclIbIfAddr;
+   13: 
+   14: int ncclNMergedIbDevs = -1;
+   15: int ncclNIbDevs = -1;
+   16: struct ncclIbMergedDev ncclIbMergedDevs[MAX_IB_VDEVS];
+   17: struct ncclIbDev ncclIbDevs[MAX_IB_DEVS];
+   18: int ncclIbRelaxedOrderingEnabled = 0;
+   19: uint64_t ncclIbSpeedChangeCounter = 0;
+   20: 
+   21: ncclProfilerCallback_t ncclProfilerFunction;
+   22: 
+   23: NCCL_PARAM(IbSplitDataOnQps, "IB_SPLIT_DATA_ON_QPS", 0);
+   24: NCCL_PARAM(IbPrepostReceiveWorkRequests, "IB_PREPOST_RECEIVE_WORK_REQUESTS", -2);
+   25: NCCL_PARAM(IbAsyncEvents, "IB_RETURN_ASYNC_EVENTS", 1);
+   26: NCCL_PARAM(IbEventBasedLb, "IB_EVENT_BASED_LB", 0);
+   27: NCCL_PARAM(IbEventBasedLbRemote, "IB_EVENT_BASED_LB_REMOTE", 1);
+   28: 
+   29: extern int ncclParamIbReceiverSideMatchingScheme();
+   30: extern int ncclParamIbOooRq();
+   31: extern int ncclParamIbResiliencyPortFailover();
+   32: 
+   33: ncclResult_t ncclIbStatsCheckFatalCount(struct ncclIbStats* stat, const char* funcName) {
+   34:   if (ncclParamIbAsyncEvents() && COMPILER_ATOMIC_LOAD(&stat->fatalErrorCount, std::memory_order_relaxed)) {
+   35:     WARN("communicator encountered a fatal error (detected in %s)", funcName);
+   36:     return ncclSystemError;
+   37:   }
+   38:   return ncclSuccess;
+   39: }
+   40: 
+   41: struct ncclIbNetCommDevBase* ncclIbGetNetCommDevBase(ncclIbNetCommBase* base, int devIndex) {
+   42:   if (base->isSend) {
+   43:     struct ncclIbSendComm* sComm = (struct ncclIbSendComm*)base;
+   44:     return &sComm->devs[devIndex].base;
+   45:   } else {
+   46:     struct ncclIbRecvComm* rComm = (struct ncclIbRecvComm*)base;
+   47:     return &rComm->devs[devIndex].base;
+   48:   }
+   49: }
+   50: 
+   51: ncclResult_t ncclIbBaseCommInit(struct ncclIbNetCommBase* baseComm, bool isSend) {
+   52:   for (int i = 0; i < NCCL_IB_MAX_QPS; i++) {
+   53:     baseComm->qps[i].devIndex = -1;
+   54:     baseComm->qps[i].remDevIdx = -1;
+   55:     baseComm->activeQps[i] = &baseComm->qps[i];
+   56:     baseComm->qps[i].eceSupported = 0;
+   57:     baseComm->qps[i].ece = {0};
+   58:     memset(&baseComm->qps[i].initAttr, 0, sizeof(baseComm->qps[i].initAttr));
+   59:     memset(&baseComm->qps[i].rtrAttr, 0, sizeof(baseComm->qps[i].rtrAttr));
+   60:     memset(&baseComm->qps[i].rtsAttr, 0, sizeof(baseComm->qps[i].rtsAttr));
+   61:   }
+   62:   baseComm->nqps = -1;
+   63:   baseComm->splitDataOnQps = ncclParamIbSplitDataOnQps();
+   64:   baseComm->nDataQps = -1;
+   65:   baseComm->isSend = isSend;
+   66:   baseComm->ready = 0;
+   67:   baseComm->speedChangeCounter = 0;
+   68:   baseComm->totalSpeed = 0;
+   69:   memset(baseComm->weights, 0, sizeof(baseComm->weights));
+   70:   memset(baseComm->devSpeeds, 0, sizeof(baseComm->devSpeeds));
+   71: 
+   72:   NCCLCHECK(ncclIbResiliencyInit(baseComm, &baseComm->resiliency));
+   73:   baseComm->recvMatchingScheme =
+   74:     ncclParamIbReceiverSideMatchingScheme() == -2 ? BY_INDEX : ncclParamIbReceiverSideMatchingScheme();
+   75: 
+   76:   if (ncclParamIbOooRq() || (ncclParamIbResiliencyPortFailover() == 1)) {
+   77:     baseComm->recvMatchingScheme = BY_ID;
+   78:     if (ncclParamIbReceiverSideMatchingScheme() == BY_INDEX) {
+   79:       INFO(NCCL_NET, "NET/IB: %s: Overriding matching scheme to ID-based (%d)", __func__, BY_ID);
+   80:     }
+   81:   }
+   82: 
+   83:   return ncclSuccess;
+   84: }
+   85: 
+   86: ncclResult_t ncclIbRecvCommInit(struct ncclIbRecvComm* recvComm) {
+   87:   NCCLCHECK(ncclIbBaseCommInit(&recvComm->base, false));
+   88:   recvComm->ibRecvWorkRequest = {.wr_id = NCCL_IB_RECV_WR_ID_DUMMY, .next = NULL, .sg_list = NULL, .num_sge = 0};
+   89: 
+   90:   recvComm->prepostReceiveWorkRequests =
+   91:     (ncclParamIbPrepostReceiveWorkRequests() == -2) ? false : ncclParamIbPrepostReceiveWorkRequests();
+   92: 
+   93:   if (recvComm->base.resiliency) {
+   94:     if (ncclParamIbPrepostReceiveWorkRequests() == 0) {
+   95:       INFO(NCCL_NET, "NET/IB: %s: Overriding pre-posting to true (1).", __func__);
+   96:     }
+   97:     recvComm->prepostReceiveWorkRequests = true;
+   98:   }
+   99:   if (ncclParamIbOooRq()) {
+  100:     if (ncclParamIbPrepostReceiveWorkRequests() == 0) {
+  101:       INFO(NCCL_NET, "NET/IB: %s: OOO RQ is enabled, Overriding pre-posting to true (1).", __func__);
+  102:     }
+  103:     recvComm->prepostReceiveWorkRequests = true;
+  104:   }
+  105: 

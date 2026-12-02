@@ -1,0 +1,199 @@
+static const int levelsOldToNew[] = {PATH_LOC, PATH_PIX, PATH_PXB, PATH_PHB, PATH_SYS, PATH_SYS};
+ncclResult_t ncclGetLevel(int* level, const char* disableEnv, const char* levelEnv) {
+  if (*level == -1) {
+    int l = -1;
+    if (disableEnv) {
+      const char* str = ncclGetEnv(disableEnv);
+      if (str) {
+        int disable = strtol(str, NULL, 0);
+        if (disable == 1) l = PATH_LOC;
+        if (l >= 0) INFO(NCCL_ALL, "%s set by environment to %d", disableEnv, disable);
+      }
+    }
+    if (l == -1) {
+      const char* str = ncclGetEnv(levelEnv);
+      if (str) {
+        for (int i = 0; i <= PATH_SYS; i++) {
+          if (strcmp(str, topoPathTypeStr[i]) == 0) {
+            l = i;
+            break;
+          }
+        }
+        // Old style numbering
+        // levelsOldToNew to is an array with each index corresponding to the
+        // "old level" int, and each value mapping to the correct value defined in topo.h
+        // maxOldLevel is a quick check to handle out of bounds (based on the length of levelsOldToNew)
+        if (l == -1 && str[0] >= '0' && str[0] <= '9') {
+          int oldLevel = strtol(str, NULL, 0);
+          const int maxOldLevel = sizeof(levelsOldToNew) / sizeof(int) - 1;
+          if (oldLevel > maxOldLevel) oldLevel = maxOldLevel;
+          l = levelsOldToNew[oldLevel];
+        }
+        if (l >= 0) INFO(NCCL_ALL, "%s set by environment to %s", levelEnv, topoPathTypeStr[l]);
+      }
+    }
+    *level = l >= 0 ? l : -2;
+  }
+  return ncclSuccess;
+}
+
+NCCL_PARAM(IgnoreDisabledP2p, "IGNORE_DISABLED_P2P", 0);
+
+static int ncclTopoUserP2pLevel = -1; // Initially "uninitialized".  When initialized but unset, changes to -2.
+
+// Gets the user-provided value of NCCL_P2P_LEVEL/NCCL_P2P_DISABLE.  If the user did not provide any, the value
+// of the "level" argument is left unchanged.
+ncclResult_t ncclGetUserP2pLevel(int* level) {
+  if (ncclTopoUserP2pLevel == -1) NCCLCHECK(ncclGetLevel(&ncclTopoUserP2pLevel, "NCCL_P2P_DISABLE", "NCCL_P2P_LEVEL"));
+  if (ncclTopoUserP2pLevel != -2) *level = ncclTopoUserP2pLevel;
+  return ncclSuccess;
+}
+
+// Tests two ranks for CUDA P2P connectivity.
+// *cudaP2p returns 1 if CUDA P2P between the ranks is supported.
+// *p2p returns 1 only if the distance between the ranks is no greater than NCCL_P2P_LEVEL.
+// *isCrossClique returns 1 when P2P is classified using MNNVL fabric metadata.
+// The connection may go through an intermediate rank.
+ncclResult_t ncclTopoCheckP2p(struct ncclComm* comm, struct ncclTopoSystem* system, int rank1, int rank2, int* p2p,
+                              int* read, int* intermediateRank, int* cudaP2p, int* isCrossClique) {
+  int mnnvl = 0;
+  struct ncclPeerInfo* info1 = NULL;
+  struct ncclPeerInfo* info2 = NULL;
+  *p2p = 0;
+  if (read) *read = 0;
+  if (intermediateRank) *intermediateRank = -1;
+  if (cudaP2p) *cudaP2p = 0;
+  if (isCrossClique) *isCrossClique = 0;
+
+  // Rule out different nodes / isolated containers
+  if (comm) {
+    info1 = comm->peerInfo + rank1;
+    info2 = comm->peerInfo + rank2;
+    if (info1->hostHash != info2->hostHash) {
+      if (comm->MNNVL) {
+        NCCLCHECK(ncclTopoCheckMNNVL(comm, info1, info2, &mnnvl));
+        if (mnnvl < 0) {
+          // Cross-clique connectivity comes from communicator-wide fabric metadata because the peer is absent from
+          // this rank's topology.
+          int p2pLevel = PATH_NVL;
+          NCCLCHECK(ncclGetUserP2pLevel(&p2pLevel));
+          *p2p = p2pLevel >= PATH_NVL;
+          if (cudaP2p) *cudaP2p = 1;
+          if (isCrossClique) *isCrossClique = 1;
+          return ncclSuccess;
+        }
+        if (!mnnvl) return ncclSuccess;
+      } else {
+        return ncclSuccess;
+      }
+    } else if (info1->shmDev != info2->shmDev) {
+      return ncclSuccess;
+    }
+  }
+
+  // Get GPUs from topology
+  int g1, g2;
+  NCCLCHECK(ncclTopoRankToIndex(system, rank1, &g1, /*showWarn=*/true));
+  struct ncclTopoNode* gpu1 = system->nodes[GPU].nodes + g1;
+  if (ncclTopoRankToIndex(system, rank2, &g2, /*showWarn=*/false) == ncclInternalError) {
+    // GPU not found, we can't use p2p.
+    return ncclSuccess;
+  }
+
+  int intermediateIndex = -1;
+  // Set intermediate GPU rank, if routing through an intermediate GPU.
+  struct ncclTopoLinkList* path = gpu1->paths[GPU] + g2;
+  if (path->count == 4) {
+    // Intermediate goes through DEV, not GPU.
+    // path is GPU1 - DEV1 - DEV2 - DEV3 - GPU2, so the intermediate DEV is located at path->list[1]->remNode
+    struct ncclTopoNode* intermediateNode = path->list[1]->remNode;
+    if (intermediateNode->type == DEV) {
+      int interRank;
+      NCCLCHECK(ncclTopoDevToRank(system, NCCL_TOPO_ID_SYSTEM_ID(intermediateNode->id), intermediateNode->dev.dev,
+                                  /*warn=*/true, &interRank));
+      NCCLCHECK(ncclTopoRankToIndex(system, interRank, &intermediateIndex, true));
+      if (intermediateRank) *intermediateRank = interRank;
+    }
+  }
+
+  // By default don't use P2P across CPU Host Bridges and further apart
+  int p2pLevel = PATH_PXB;
+
+  int arch, vendor, model;
+  NCCLCHECK(ncclTopoCpuType(system, &arch, &vendor, &model));
+  // Allow P2P between pairs of GPU devices on AMD systems
+  if ((arch == NCCL_TOPO_CPU_ARCH_X86 && vendor == NCCL_TOPO_CPU_VENDOR_AMD) && system->nodes[DEV].count <= 2)
+    p2pLevel = PATH_SYS;
+
+  // User override
+  NCCLCHECK(ncclGetUserP2pLevel(&p2pLevel));
+
+  // Compute the PCI distance and compare with the p2pLevel.
+  if (path->type <= p2pLevel) *p2p = 1;
+
+  // Use parent pointer comparison to handle multi-rank-per-GPU case:
+  // Different topology indices (g1 != g2) may point to the same physical GPU
+  // when multiple ranks share one device. Skip NVML P2P validation for same device.
+  bool checkNvml =
+    (ncclParamIgnoreDisabledP2p() != 2 &&
+     system->nodes[GPU].nodes[g1].gpu.parent != system->nodes[GPU].nodes[g2].gpu.parent &&
+     (comm == NULL || (info1->hostHash == comm->peerInfo[comm->rank].hostHash && info1->hostHash == info2->hostHash)));
+  if (*p2p == 1) {
+    if (checkNvml) {
+      int indexes[3] = {-1, -1, -1};
+      int verticeN = 0;
+      NCCLCHECK(ncclNvmlEnsureInitialized());
+
+      indexes[verticeN++] = system->nodes[GPU].nodes[g1].gpu.dev;
+      if (intermediateIndex != -1) indexes[verticeN++] = system->nodes[GPU].nodes[intermediateIndex].gpu.dev;
+      indexes[verticeN++] = system->nodes[GPU].nodes[g2].gpu.dev;
+
+      for (int i = 1; i < verticeN; i++) {
+        nvmlGpuP2PStatus_t status;
+        status = ncclNvmlDevicePairs[indexes[i - 1]][indexes[i - 0]].p2pStatusRead;
+        bool good = status == NVML_P2P_STATUS_OK;
+        status = ncclNvmlDevicePairs[indexes[i - 1]][indexes[i - 0]].p2pStatusWrite;
+        good &= status == NVML_P2P_STATUS_OK;
+        if (!good) {
+          if (!ncclParamIgnoreDisabledP2p()) {
+            if (path->type <= PATH_NVB) {
+              WARN("P2P is disabled between NVLINK connected GPUs %d and %d. This should not be the case given their "
+                   "connectivity, and is probably due to a hardware issue. If you still want to proceed, you can set "
+                   "NCCL_IGNORE_DISABLED_P2P=1.",
+                   indexes[i - 1], indexes[i - 0]);
+              return ncclUnhandledCudaError;
+            } else if (path->type < PATH_SYS) {
+              INFO(NCCL_INIT,
+                   "P2P is disabled between connected GPUs %d and %d. You can repress this message with "
+                   "NCCL_IGNORE_DISABLED_P2P=1.",
+                   indexes[i - 1], indexes[i - 0]);
+            }
+          }
+          *p2p = 0;
+        }
+      }
+    }
+  }
+
+  if (path->type == PATH_NVL) {
+    struct ncclTopoNode* gpu2 = system->nodes[GPU].nodes + g2;
+    // Enable P2P Read for Ampere/NVLink only
+    if (read && (gpu1->gpu.cudaCompCap == gpu2->gpu.cudaCompCap) && (gpu1->gpu.cudaCompCap == 80)) *read = 1;
+  }
+
+  if (cudaP2p) {
+    if (checkNvml) {
+      int n1, n2;
+      n1 = system->nodes[GPU].nodes[g1].gpu.dev;
+      n2 = system->nodes[GPU].nodes[g2].gpu.dev;
+      *cudaP2p = (ncclNvmlDevicePairs[n1][n2].p2pStatusRead == NVML_P2P_STATUS_OK &&
+                  ncclNvmlDevicePairs[n1][n2].p2pStatusWrite == NVML_P2P_STATUS_OK);
+    } else {
+      // We assume P2P connectivity in case the ranks are connected using MNNVL or are on the same host.
+      *cudaP2p = (mnnvl || comm == NULL || info1->hostHash == info2->hostHash);
+    }
+  }
+
+  return ncclSuccess;
+}
+

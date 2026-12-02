@@ -1,0 +1,40 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/connect.cc#L106-L141
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  106: DEFINE_NCCL_PARAM(ncclParamIbQpsPerConn, int32_t, NCCL_IB_QPS_PER_CONNECTION, 1,
+  107:                   NCCL_PARAM_FLAG_CACHED | NCCL_PARAM_FLAG_PUBLISHED, ncclParamBounded(1, 128),
+  108:                   "Number of IB queue pairs per connection. Useful on multi-level fabrics for "
+  109:                   "routing entropy.");
+  110: NCCL_PARAM(IbSubnetAwareRouting, "IB_SUBNET_AWARE_ROUTING", 0);
+  111: NCCL_PARAM(IbSubnetPrefixLen, "IB_SUBNET_PREFIX_LEN", 24);
+  112: 
+  113: ncclResult_t ncclIbInitCommDevBase(int ibDevN, struct ncclIbNetCommDevBase* base, void* cq_context, int cqSize) {
+  114:   base->ibDevN = ibDevN;
+  115:   ncclIbDev* ibDev = ncclIbDevs + ibDevN;
+  116:   {
+  117:     std::lock_guard<std::mutex> lock(ibDev->mutex);
+  118:     if (0 == ibDev->pdRefs++) {
+  119:       NCCLCHECK(wrap_ibv_alloc_pd(&ibDev->pd, ibDev->context));
+  120:     }
+  121:     base->pd = ibDev->pd;
+  122:   }
+  123: 
+  124:   ncclIbGidInfoSnapshot(base, ibDev);
+  125: 
+  126:   NCCLCHECK(wrap_ibv_create_cq(&base->cq, ibDev->context, cqSize, cq_context, NULL, 0));
+  127: 
+  128:   NCCLCHECK(ncclIbGetPkeyIndex(ibDev->context, ibDev->portNum, &ibDev->portAttr, &base->pkeyIndex));
+  129: 
+  130:   return ncclSuccess;
+  131: }
+  132: 
+  133: ncclResult_t ncclIbDestroyBase(struct ncclIbNetCommDevBase* base) {
+  134:   NCCLCHECK(wrap_ibv_destroy_cq(base->cq));
+  135: 
+  136:   std::lock_guard<std::mutex> lock(ncclIbDevs[base->ibDevN].mutex);
+  137:   if (0 == --ncclIbDevs[base->ibDevN].pdRefs) {
+  138:     NCCLCHECK(wrap_ibv_dealloc_pd(ncclIbDevs[base->ibDevN].pd));
+  139:   }
+  140:   return ncclSuccess;
+  141: }

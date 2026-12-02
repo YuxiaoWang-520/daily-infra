@@ -1,0 +1,23 @@
+test_algbw_busbw_dimensional_accuracy (test_answers.TestExercise1BandwidthAndCostModel.test_algbw_busbw_dimensional_accuracy) ... ok
+test_broadcast_ring_has_no_phantom_intra_hop_when_one_gpu_per_node (test_answers.TestExercise1BandwidthAndCostModel.test_broadcast_ring_has_no_phantom_intra_hop_when_one_gpu_per_node) ... ok
+test_correction_factors_match_nccl_tests_spec (test_answers.TestExercise1BandwidthAndCostModel.test_correction_factors_match_nccl_tests_spec) ... ok
+test_exact_crossovers_verify_against_pointwise_selection (test_answers.TestExercise1BandwidthAndCostModel.test_exact_crossovers_verify_against_pointwise_selection) ... ok
+test_near_equal_slope_dedup_keeps_strictly_dominating_candidate (test_answers.TestExercise1BandwidthAndCostModel.test_near_equal_slope_dedup_keeps_strictly_dominating_candidate) ... ok
+test_protocol_payload_efficiency_and_legality_guards (test_answers.TestExercise1BandwidthAndCostModel.test_protocol_payload_efficiency_and_legality_guards) ... ok
+test_ring_vs_tree_hop_latency_scaling_across_8_64_512 (test_answers.TestExercise1BandwidthAndCostModel.test_ring_vs_tree_hop_latency_scaling_across_8_64_512) ... ok
+test_runtime_validation_rejects_invalid_enums_and_ranges (test_answers.TestExercise1BandwidthAndCostModel.test_runtime_validation_rejects_invalid_enums_and_ranges) ... ok
+test_all_eight_scenarios_and_allreduce_vs_alltoall_ceilings (test_answers.TestExercise2LogTriageClassifier.test_all_eight_scenarios_and_allreduce_vs_alltoall_ceilings) ... ok
+test_invalid_triage_inputs_raise_value_error (test_answers.TestExercise2LogTriageClassifier.test_invalid_triage_inputs_raise_value_error) ... ok
+test_multi_graph_pattern_aggregation_skips_zero_and_recovers_none (test_answers.TestExercise2LogTriageClassifier.test_multi_graph_pattern_aggregation_skips_zero_and_recovers_none) ... ok
+test_parse_pxn_pci_spaces_and_trailing_period (test_answers.TestExercise2LogTriageClassifier.test_parse_pxn_pci_spaces_and_trailing_period) ... ok
+test_partial_gdr_failure_is_flagged (test_answers.TestExercise2LogTriageClassifier.test_partial_gdr_failure_is_flagged) ... ok
+test_proto_override_parselist_semantics (test_answers.TestExercise2LogTriageClassifier.test_proto_override_parselist_semantics) ... ok
+test_single_node_socket_log_is_healthy_and_degraded_is_nvlink_issue (test_answers.TestExercise2LogTriageClassifier.test_single_node_socket_log_is_healthy_and_degraded_is_nvlink_issue) ... ok
+test_cli_exports_json_and_enforces_safety_guards (test_answers.TestStubsAndRunAnswersCliSafety.test_cli_exports_json_and_enforces_safety_guards) ... ok
+test_exercise1_suite_structure (test_answers.TestStubsAndRunAnswersCliSafety.test_exercise1_suite_structure) ... ok
+test_starter_stubs_raise_not_implemented (test_answers.TestStubsAndRunAnswersCliSafety.test_starter_stubs_raise_not_implemented) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.547s
+
+OK

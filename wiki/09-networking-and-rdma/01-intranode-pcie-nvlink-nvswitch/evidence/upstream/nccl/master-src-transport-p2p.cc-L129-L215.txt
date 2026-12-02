@@ -1,0 +1,87 @@
+/* Determine if two peers can communicate through p2p */
+ncclResult_t p2pCanConnect(int* ret, struct ncclComm* comm, struct ncclTopoGraph* graph, struct ncclPeerInfo* info1,
+                           struct ncclPeerInfo* info2) {
+  initCeOperation();
+
+  // Check topology / p2p level.
+  int intermediateRank;
+  int isCrossClique;
+  NCCLCHECK(ncclTopoCheckP2p(comm, comm->topo, info1->rank, info2->rank, ret, NULL, &intermediateRank, NULL,
+                             &isCrossClique));
+  if (*ret == 0) return ncclSuccess;
+  if (intermediateRank != -1) {
+    if (useMemcpy) *ret = 0;
+    return ncclSuccess;
+  }
+
+  // Cross-clique MNNVL is preferred because its peer is absent from this rank's topology.
+  if (!isCrossClique) {
+    int useNet = 0;
+    NCCLCHECK(ncclTopoCheckNet(comm->topo, info1->rank, info2->rank, &useNet));
+    if (useNet) {
+      *ret = 0;
+      return ncclSuccess;
+    }
+  }
+
+  if (info1->hostHash != comm->peerInfo[comm->rank].hostHash || info1->hostHash != info2->hostHash) {
+    // If either peer is non-local then we are done.
+    return ncclSuccess;
+  }
+
+  // Convert the peer's busId into a local cudaDev index (cf. CUDA_VISIBLE_DEVICES)
+  int cudaDev1 = busIdToCudaDev(info1->busId);
+  int cudaDev2 = busIdToCudaDev(info2->busId);
+  if (cudaDev1 == -1 || cudaDev2 == -1) {
+#if CUDART_VERSION >= 10010
+    // CUDA 10.1 and later can use P2P with invisible devices.
+    return ncclSuccess;
+#else
+    // Peer's CUDA device is not visible in this process : we can't communicate with it.
+    *ret = 0;
+    return ncclSuccess;
+#endif
+  }
+
+  // Check that CUDA can do P2P
+  int p2p;
+  if (cudaDev1 == cudaDev2) {
+    // This is useful for multi-rank GPUs. cudaDeviceCanAccessPeer would indicate that it is not allowed.
+    p2p = 1;
+  } else if (!CUDASUCCESS(cudaDeviceCanAccessPeer(&p2p, cudaDev1, cudaDev2))) {
+    INFO(NCCL_INIT | NCCL_P2P, "peer query failed between dev %d(=%lx) and dev %d(=%lx)", cudaDev1, info1->busId,
+         cudaDev2, info2->busId);
+    *ret = 0;
+    return ncclSuccess;
+  }
+
+  // This will always fail when using NCCL_CUMEM_ENABLE=1
+  if (p2p != 0 && !ncclCuMemEnable()) {
+    // Cached result of the legacyIPC detection
+    static int legacyIPC = -1;
+    if (legacyIPC >= 0) {
+      *ret = legacyIPC;
+      return ncclSuccess;
+    }
+    // Check that legacy IPC support is available (WSL WAR)
+    char* dummy;
+    cudaIpcMemHandle_t ipc;
+    NCCLCHECK(ncclCudaMalloc(&dummy, CUDA_IPC_MIN, comm->memManager, ncclMemOffload));
+    if (!CUDASUCCESS(cudaIpcGetMemHandle(&ipc, dummy))) {
+      INFO(NCCL_INIT | NCCL_P2P, "Legacy IPC not supported");
+      *ret = 0;
+    }
+    NCCLCHECK(ncclCudaFree(dummy, comm->memManager));
+    legacyIPC = *ret;
+    return ncclSuccess;
+  }
+
+  if (p2p == 0) {
+    INFO(NCCL_INIT | NCCL_P2P, "Could not enable P2P between dev %d(=%lx) and dev %d(=%lx)", cudaDev1, info1->busId,
+         cudaDev2, info2->busId);
+    *ret = 0;
+    return ncclSuccess;
+  }
+  return ncclSuccess;
+}
+

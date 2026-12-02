@@ -1,0 +1,13 @@
+$ PYTHONDONTWRITEBYTECODE=1 python3 code/run_answers.py --output-dir evidence/runs/cpu
+Wrote Section 09.02 verification report to: evidence/runs/cpu/results.json
+[Ex1 Verbs GDR] payload_ok=True, imm=3862, gpu_dma=(3862,3862)B, host_dma=0B
+[Ex1 MR Cache] hits=99, misses=1, cost=64.80us vs 4500.00us (69.44x)
+[Ex1 Failures] wrong_rkey=IBV_WC_REM_ACCESS_ERR (untouched=True, qp=ERR), oob=IBV_WC_REM_ACCESS_ERR, rnr=IBV_WC_RNR_RETRY_EXC_ERR, sq_full_caught=True
+[Ex2 400G 4KiB tcp_ip_socket] lat=43.38us, goodput=0.76Gbps (0.09GB/s), host_dram=32768B
+[Ex2 400G 4KiB host_bounce_rdma] lat=8.84us, goodput=3.71Gbps (0.46GB/s), host_dram=16384B
+[Ex2 400G 4KiB gpudirect_rdma] lat=3.28us, goodput=9.98Gbps (1.25GB/s), host_dram=0B
+[Ex2 400G 16384KiB tcp_ip_socket] lat=8143.22us, goodput=16.48Gbps (2.06GB/s), host_dram=134217728B
+[Ex2 400G 16384KiB host_bounce_rdma] lat=996.14us, goodput=134.74Gbps (16.84GB/s), host_dram=67108864B
+[Ex2 400G 16384KiB gpudirect_rdma] lat=345.46us, goodput=388.52Gbps (48.56GB/s), host_dram=0B
+[Ex2 Multi-QP 4MiB no-split] best qps=4 (334.71Gbps, miss=0.00) vs qps=64 (237.33Gbps, miss=0.94)
+exit_code=0

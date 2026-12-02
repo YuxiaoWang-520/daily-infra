@@ -1,0 +1,97 @@
+static ncclResult_t ncclTopoSetPaths(struct ncclTopoNode* baseNode, struct ncclTopoSystem* system) {
+  if (baseNode->paths[baseNode->type] == NULL) {
+    NCCLCHECK(ncclCalloc(baseNode->paths + baseNode->type, system->nodes[baseNode->type].count));
+    for (int i = 0; i < system->nodes[baseNode->type].count; i++) baseNode->paths[baseNode->type][i].type = PATH_DIS;
+  }
+
+  // breadth-first search to set all paths to that node in the system
+  struct ncclTopoNodeList nodeList;
+  struct ncclTopoNodeList nextNodeList = {{0}, 0};
+  nodeList.count = 1;
+  nodeList.list[0] = baseNode;
+  struct ncclTopoLinkList* basePath;
+  NCCLCHECK(getPath(system, baseNode, baseNode->type, baseNode->id, &basePath));
+  basePath->count = 0;
+  basePath->bw = LOC_BW;
+  basePath->type = PATH_LOC;
+
+  while (nodeList.count) {
+    nextNodeList.count = 0;
+    for (int n = 0; n < nodeList.count; n++) {
+      struct ncclTopoNode* node = nodeList.list[n];
+      struct ncclTopoLinkList* path;
+      NCCLCHECK(getPath(system, node, baseNode->type, baseNode->id, &path));
+      for (int l = 0; l < node->nlinks; l++) {
+        struct ncclTopoLink* link = node->links + l;
+        struct ncclTopoNode* remNode = link->remNode;
+        if (remNode->paths[baseNode->type] == NULL) {
+          NCCLCHECK(ncclCalloc(remNode->paths + baseNode->type, system->nodes[baseNode->type].count));
+          for (int i = 0; i < system->nodes[baseNode->type].count; i++)
+            remNode->paths[baseNode->type][i].type = PATH_DIS;
+        }
+        struct ncclTopoLinkList* remPath;
+        NCCLCHECK(getPath(system, remNode, baseNode->type, baseNode->id, &remPath));
+        float bw = std::min(path->bw, link->bw);
+
+        // Only allow path to go through a DEV if either
+        // - the remNode is a GPU and the link type is PATH_LOC, or
+        // - NVB is enabled and remNode is a DEV and link type is NVLink and the path isn't too long for NVB;
+        // else, discard the path.
+        int pathMaxLength = (baseNode->type == GPU) ? 2 : 1;
+        ncclTopoNode* baseDevNode = (baseNode->type == GPU) ? baseNode->gpu.parent : baseNode;
+        if (node != baseDevNode && node->type == DEV && (link->type != LINK_LOC || remNode->type != GPU) &&
+            (ncclParamNvbDisable() || link->type != LINK_NVL || remNode->type != DEV || path->count > pathMaxLength)) {
+          continue;
+        }
+
+        // Start with path type = link type. PATH and LINK types are supposed to match.
+        // Don't consider LINK_NET as we only care about the NIC->GPU path.
+        int newType = link->type == LINK_NET ? LINK_LOC : link->type;
+        // Differentiate between one and multiple PCI switches
+        if (node->type == PCI && remNode->type == PCI) newType = PATH_PXB;
+        // Consider a path going through the CPU as PATH_PHB
+        if (link->type == LINK_PCI && (node->type == CPU || link->remNode->type == CPU)) newType = PATH_PHB;
+        // Set 1 hop NVLink as NVB.
+        if (node->type == DEV && path->type == PATH_NVL && newType == PATH_NVL && path->count == pathMaxLength)
+          newType = PATH_NVB;
+        newType = std::max(path->type, newType);
+
+        // Update if better path type, OR same type with higher bw, OR same type/bw with strickly fewer hops.
+        // Note: path->count +1 to account for the existing path + current candidate, see remPath->count update.
+        if (newType < remPath->type || (newType == remPath->type && remPath->bw < bw) ||
+            (newType == remPath->type && remPath->bw == bw && remPath->count > (path->count + 1))) {
+          // Find reverse link
+          struct ncclTopoLink* reverseLink = nullptr;
+          for (int l = 0; l < remNode->nlinks; l++) {
+            if (remNode->links[l].remNode == node && remNode->links[l].type == link->type) {
+              reverseLink = remNode->links + l;
+              break;
+            }
+          }
+          if (reverseLink == nullptr) {
+            WARN("Failed to find reverse path from remNode %d/%lx nlinks %d to node %d/%lx", remNode->type, remNode->id,
+                 remNode->nlinks, node->type, node->id);
+            return ncclInternalError;
+          }
+          NCCLCHECK(ncclTopoPathReserve(remPath, path->count + 1));
+          remPath->list[0] = reverseLink;
+          // Copy the rest of the path
+          for (int i = 0; i < path->count; i++) remPath->list[i + 1] = path->list[i];
+          remPath->count = path->count + 1;
+          remPath->bw = bw;
+          remPath->type = newType;
+
+          // Add to the list for the next iteration if not already in the list
+          int i;
+          for (i = 0; i < nextNodeList.count; i++) {
+            if (nextNodeList.list[i] == remNode) break;
+          }
+          if (i == nextNodeList.count) nextNodeList.list[nextNodeList.count++] = remNode;
+        }
+      }
+    }
+    memcpy(&nodeList, &nextNodeList, sizeof(nodeList));
+  }
+  return ncclSuccess;
+}
+

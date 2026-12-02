@@ -1,0 +1,106 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net.cc#L934-L1035
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  934:   if (resources->shared == 0) {
+  935:     // Only allocate dedicated buffers for ring/tree, not for p2p
+  936:     for (int p = 0; p < NCCL_NUM_PROTOCOLS; p++) {
+  937:       NCCL_NET_MAP_ADD_POINTER(map, 0, p != NCCL_PROTO_LL && resources->useGdr ? 1 : 0, proxyState->buffSizes[p],
+  938:                                buffs[p]);
+  939:       resources->buffSizes[p] = proxyState->buffSizes[p];
+  940:     }
+  941:   } else {
+  942:     // Get shared buffers
+  943:     int bank = resources->useGdr ? NCCL_NET_MAP_SHARED_DEVMEM : NCCL_NET_MAP_SHARED_HOSTMEM;
+  944:     struct connectMapMem* mapMem = map->mems + bank;
+  945:     NCCLCHECK(sharedNetBuffersInit(proxyState, resources->useGdr, resources->tpLocalRank, 0, map->sameProcess,
+  946:                                    proxyState->p2pnChannels, &mapMem->gpuPtr, &mapMem->cpuPtr, &mapMem->size,
+  947:                                    &mapMem->ipcDesc));
+  948:     resources->buffSizes[NCCL_PROTO_SIMPLE] = mapMem->size;
+  949: 
+  950:     if (proxyState->allocP2pNetLLBuffers) {
+  951:       NCCL_NET_MAP_ADD_POINTER(map, 0, 0 /*p == NCCL_PROTO_LL*/, proxyState->buffSizes[NCCL_PROTO_LL],
+  952:                                buffs[NCCL_PROTO_LL]);
+  953:       resources->buffSizes[NCCL_PROTO_LL] = proxyState->buffSizes[NCCL_PROTO_LL];
+  954:     }
+  955: 
+  956:     NCCL_NET_MAP_ADD_POINTER(map, 1, resources->useGdr ? 1 : 0, mapMem->size, buffs[NCCL_PROTO_SIMPLE]);
+  957:   }
+  958: 
+  959:   NCCL_NET_MAP_ADD_POINTER(map, 0, 0, sizeof(struct ncclSendMem), sendMem);
+  960:   NCCL_NET_MAP_ADD_POINTER(map, 0, 0, sizeof(struct ncclRecvMem), recvMem);
+  961: 
+  962:   if (map->mems[NCCL_NET_MAP_DEVMEM].size) {
+  963:     if (resources->shared == 0) {
+  964:       if (!map->sameProcess || ncclCuMemEnable()) {
+  965:         ALIGN_SIZE(map->mems[NCCL_NET_MAP_DEVMEM].size, CUDA_IPC_MIN);
+  966:         NCCLCHECK(ncclP2pAllocateShareableBuffer(map->mems[NCCL_NET_MAP_DEVMEM].size, 0,
+  967:                                                  &map->mems[NCCL_NET_MAP_DEVMEM].ipcDesc,
+  968:                                                  (void**)&map->mems[NCCL_NET_MAP_DEVMEM].gpuPtr));
+  969:       } else {
+  970:         NCCLCHECK(ncclCudaCalloc(&map->mems[NCCL_NET_MAP_DEVMEM].gpuPtr, map->mems[NCCL_NET_MAP_DEVMEM].size,
+  971:                                  proxyState->memManager));
+  972:       }
+  973:       map->mems[NCCL_NET_MAP_DEVMEM].cpuPtr = map->mems[NCCL_NET_MAP_DEVMEM].gpuPtr;
+  974:     }
+  975:   }
+  976:   if (map->sameProcess) {
+  977:     NCCLCHECK(ncclCudaHostCalloc(&map->mems[NCCL_NET_MAP_HOSTMEM].cpuPtr, map->mems[NCCL_NET_MAP_HOSTMEM].size));
+  978:     map->mems[NCCL_NET_MAP_HOSTMEM].gpuPtr = map->mems[NCCL_NET_MAP_HOSTMEM].cpuPtr;
+  979:   } else {
+  980:     NCCLCHECK(netCreateShm(proxyState, map->mems + NCCL_NET_MAP_HOSTMEM));
+  981:     void* sendMem = (void*)NCCL_NET_MAP_GET_POINTER(map, cpu, sendMem);
+  982:     void* recvMem = (void*)NCCL_NET_MAP_GET_POINTER(map, cpu, recvMem);
+  983:     memset(sendMem, 0, sizeof(struct ncclSendMem));
+  984:     memset(recvMem, 0, sizeof(struct ncclRecvMem));
+  985:   }
+  986:   if (ncclGdrCopy && map->sameProcess && ncclParamGdrCopySyncEnable() && resources->sameDevice) {
+  987:     uint64_t *cpuPtr, *gpuPtr;
+  988:     NCCLCHECK(ncclGdrCudaCalloc(&cpuPtr, &gpuPtr, 1, &resources->gdrDesc, proxyState->memManager));
+  989: 
+  990:     resources->gdcSync = cpuPtr;
+  991:     struct connectMapMem* gdcMem = map->mems + NCCL_NET_MAP_GDCMEM;
+  992:     gdcMem->cpuPtr = (char*)cpuPtr;
+  993:     gdcMem->gpuPtr = (char*)gpuPtr;
+  994:     gdcMem->size = sizeof(uint64_t); // sendMem->head
+  995:   }
+  996: 
+  997:   resources->sendMem = (struct ncclSendMem*)NCCL_NET_MAP_GET_POINTER(map, cpu, sendMem);
+  998:   resources->recvMem = (struct ncclRecvMem*)NCCL_NET_MAP_GET_POINTER(map, cpu, recvMem);
+  999: 
+ 1000:   // Don't give credits yet in shared mode.
+ 1001:   (resources->gdcSync ? *resources->gdcSync : resources->sendMem->head) = (map->shared ? -NCCL_STEPS : 0);
+ 1002:   if (resources->gdcSync) wc_store_fence(); // Flush out WC write
+ 1003:   for (int i = 0; i < NCCL_STEPS; i++) resources->recvMem->connFifo[i].size = -1;
+ 1004: 
+ 1005:   for (int p = 0; p < NCCL_NUM_PROTOCOLS; p++) {
+ 1006:     resources->buffers[p] = NCCL_NET_MAP_GET_POINTER(map, cpu, buffs[p]);
+ 1007:     if (resources->buffers[p]) {
+ 1008: #if CUDA_VERSION >= 11070
+ 1009:       /* DMA-BUF support */
+ 1010:       int type = NCCL_NET_MAP_DEV_MEM(map, buffs[p]) ? NCCL_PTR_CUDA : NCCL_PTR_HOST;
+ 1011:       if (type == NCCL_PTR_CUDA && resources->useDmaBuf) {
+ 1012:         int dmabuf_fd;
+ 1013:         size_t dmaBufSize = resources->buffSizes[p];
+ 1014:         ALIGN_SIZE(dmaBufSize, ncclOsGetPageSize());
+ 1015:         CUCHECK(cuMemGetHandleForAddressRange((void*)&dmabuf_fd, (CUdeviceptr)resources->buffers[p], dmaBufSize,
+ 1016:                                               CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD,
+ 1017:                                               getHandleForAddressRangeFlags(resources->useGdr)));
+ 1018:         ncclResult_t dmaBufRegRes =
+ 1019:           proxyState->ncclNet->regMrDmaBuf(resources->netSendComm, resources->buffers[p], resources->buffSizes[p], type,
+ 1020:                                            0ULL, dmabuf_fd, &resources->mhandles[p]);
+ 1021:         (void)close(dmabuf_fd);
+ 1022:         NCCLCHECK(dmaBufRegRes);
+ 1023:       } else // FALL-THROUGH to nv_peermem GDR path
+ 1024: #endif
+ 1025:       {
+ 1026:         NCCLCHECK(proxyState->ncclNet->regMr(resources->netSendComm, resources->buffers[p], resources->buffSizes[p],
+ 1027:                                              NCCL_NET_MAP_DEV_MEM(map, buffs[p]) ? NCCL_PTR_CUDA : NCCL_PTR_HOST,
+ 1028:                                              &resources->mhandles[p]));
+ 1029:       }
+ 1030: 
+ 1031:       // Copy the mhandle dptr, if implemented
+ 1032:       if (resources->netDeviceHandle && proxyState->ncclNet->getDeviceMr) {
+ 1033:         NCCLCHECK(proxyState->ncclNet->getDeviceMr(resources->netSendComm, resources->mhandles[p],
+ 1034:                                                    &connection->mhandles[p]));
+ 1035:       }

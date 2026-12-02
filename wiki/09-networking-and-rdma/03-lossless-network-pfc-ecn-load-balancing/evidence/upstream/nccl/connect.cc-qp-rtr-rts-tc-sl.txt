@@ -1,0 +1,191 @@
+### src/transport/net_ib/connect.cc L480-L560
+  480:   struct ncclIbQpRtrAttr* rtrAttr = &qp->rtrAttr;
+  481:   struct ibv_qp_attr qpAttr;
+  482:   int attrMask = IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN;
+  483:   memset(&qpAttr, 0, sizeof(struct ibv_qp_attr));
+  484:   qpAttr.qp_state = IBV_QPS_RTR;
+  485:   qpAttr.path_mtu = rtrAttr->mtu;
+  486:   qpAttr.dest_qp_num = rtrAttr->remoteQpNum;
+  487:   qpAttr.rq_psn = 0;
+  488:   if (qp->qp->qp_type != IBV_QPT_UC) {
+  489:     qpAttr.max_dest_rd_atomic = 1;
+  490:     qpAttr.min_rnr_timer = 12;
+  491:     attrMask |= IBV_QP_MAX_DEST_RD_ATOMIC | IBV_QP_MIN_RNR_TIMER;
+  492:   }
+  493:   if (rtrAttr->linkLayer == IBV_LINK_LAYER_ETHERNET) {
+  494:     qpAttr.ah_attr.is_global = 1;
+  495:     qpAttr.ah_attr.grh.dgid.global.subnet_prefix = rtrAttr->remoteGid.global.subnet_prefix;
+  496:     qpAttr.ah_attr.grh.dgid.global.interface_id = rtrAttr->remoteGid.global.interface_id;
+  497:     qpAttr.ah_attr.grh.flow_label = 0;
+  498:     qpAttr.ah_attr.grh.sgid_index = rtrAttr->localGidIndex;
+  499:     qpAttr.ah_attr.grh.hop_limit = 255;
+  500:     qpAttr.ah_attr.grh.traffic_class = rtrAttr->tc;
+  501:   } else {
+  502:     // Path-local if same subnet and GRH not required; else global addressing. FLID only when subnets differ.
+  503:     bool sameSubnet = (ncclIbExtractLocalSubnetPrefix(rtrAttr->localGid.global.subnet_prefix) ==
+  504:                        ncclIbExtractLocalSubnetPrefix(rtrAttr->remoteGid.global.subnet_prefix));
+  505:     bool needGlobal = !sameSubnet || (rtrAttr->localPortFlags & IBV_QPF_GRH_REQUIRED);
+  506:     qpAttr.ah_attr.is_global = 0;
+  507:     qpAttr.ah_attr.dlid = rtrAttr->remoteLid;
+  508:     if (needGlobal) {
+  509:       if (!sameSubnet) {
+  510:         uint16_t flid = ncclIbExtractFlid(&rtrAttr->remoteGid);
+  511:         if (flid == 0) {
+  512:           WARN("Warning: remote FLID configured as zero even when endpoints are on different subnets, using dlid as "
+  513:                "fallback");
+  514:           qpAttr.ah_attr.dlid = rtrAttr->remoteLid;
+  515:         } else {
+  516:           qpAttr.ah_attr.dlid = flid;
+  517:         }
+  518:       }
+  519:       qpAttr.ah_attr.is_global = 1;
+  520:       qpAttr.ah_attr.grh.dgid.global.subnet_prefix = rtrAttr->remoteGid.global.subnet_prefix;
+  521:       qpAttr.ah_attr.grh.dgid.global.interface_id = rtrAttr->remoteGid.global.interface_id;
+  522:       qpAttr.ah_attr.grh.sgid_index = rtrAttr->localGidIndex;
+  523:       qpAttr.ah_attr.grh.hop_limit = 255;
+  524:     }
+  525:   }
+  526:   qpAttr.ah_attr.sl = rtrAttr->sl;
+  527:   qpAttr.ah_attr.src_path_bits = 0;
+  528:   qpAttr.ah_attr.port_num = rtrAttr->localIbPort;
+  529:   TRACE(NCCL_NET, "NET/IB: %s: qpn=%u mtu=%d dst=%u ll=%u port=%u sl: %d tc: %d", __func__, qp->qp->qp_num,
+  530:         qpAttr.path_mtu, qpAttr.dest_qp_num, rtrAttr->linkLayer, qpAttr.ah_attr.port_num, qpAttr.ah_attr.sl,
+  531:         qpAttr.ah_attr.grh.traffic_class);
+  532:   NCCLCHECK(wrap_ibv_modify_qp(qp->qp, &qpAttr, attrMask));
+  533:   return ncclSuccess;
+  534: }
+  535: 
+  536: ncclResult_t ncclIbQpRts(struct ncclIbQp* qp) {
+  537:   struct ncclIbQpRtsAttr* rtsAttr = &qp->rtsAttr;
+  538:   struct ibv_qp_attr qpAttr;
+  539:   int attrMask = IBV_QP_STATE | IBV_QP_SQ_PSN;
+  540:   memset(&qpAttr, 0, sizeof(struct ibv_qp_attr));
+  541:   qpAttr.qp_state = IBV_QPS_RTS;
+  542:   if (qp->qp->qp_type != IBV_QPT_UC) {
+  543:     qpAttr.timeout = rtsAttr->timeout;
+  544:     qpAttr.retry_cnt = rtsAttr->retryCnt;
+  545:     qpAttr.rnr_retry = 7;
+  546:     qpAttr.max_rd_atomic = 1;
+  547:     attrMask |= IBV_QP_TIMEOUT | IBV_QP_RETRY_CNT | IBV_QP_RNR_RETRY | IBV_QP_MAX_QP_RD_ATOMIC;
+  548:   }
+  549:   qpAttr.sq_psn = 0;
+  550:   NCCLCHECK(wrap_ibv_modify_qp(qp->qp, &qpAttr, attrMask));
+  551:   return ncclSuccess;
+  552: }
+  553: 
+  554: ncclResult_t ncclIbQpReset(struct ncclIbQp* qp) {
+  555:   struct ibv_qp_attr attr;
+  556:   memset(&attr, 0, sizeof(attr));
+  557:   attr.qp_state = IBV_QPS_RESET;
+  558:   NCCLCHECK(wrap_ibv_modify_qp(qp->qp, &attr, IBV_QP_STATE));
+  559:   return ncclSuccess;
+  560: }
+### src/transport/net_ib/connect.cc L840-L864
+  840:     struct ncclIbQpRtrAttr* rtrAttr = &localQp->rtrAttr;
+  841:     rtrAttr->mtu = std::min(remDevInfo->mtu, ibDev->portAttr.active_mtu);
+  842:     rtrAttr->linkLayer = remDevInfo->link_layer;
+  843:     rtrAttr->tc = remDevInfo->link_layer == IBV_LINK_LAYER_ETHERNET ? remMeta->tc : -1;
+  844:     rtrAttr->sl = remMeta->sl;
+  845:     rtrAttr->remoteQpNum = remQpInfo->qpn;
+  846:     rtrAttr->remoteLid = remDevInfo->lid;
+  847:     rtrAttr->remoteGid = remDevInfo->gid;
+  848:     rtrAttr->localIbPort = remDevInfo->ib_port;
+  849:     rtrAttr->localPortFlags = ibDev->portAttr.flags;
+  850:     rtrAttr->localGid = commDev->base.gidInfo.localGid;
+  851:     rtrAttr->localGidIndex = commDev->base.gidInfo.localGidIndex;
+  852:     NCCLCHECK(ncclIbQpRtr(localQp));
+  853:     struct ncclIbQpRtsAttr* rtsAttr = &localQp->rtsAttr;
+  854:     rtsAttr->timeout = ncclParamIbTimeout();
+  855:     rtsAttr->retryCnt = ncclParamIbRetryCnt();
+  856:     NCCLCHECK(ncclIbQpRts(localQp));
+  857:   }
+  858: 
+  859:   if (comm->base.resiliency) {
+  860:     NCCLCHECK(ncclIbResiliencySenderQpsToRts(comm->base.resiliency, remMeta));
+  861:   }
+  862: 
+  863:   return ncclSuccess;
+  864: }
+### src/transport/net_ib/connect.cc L964-L995
+  964:   mergedDev = ncclIbMergedDevs + dev;
+  965:   comm->base.vProps = mergedDev->vProps;
+  966:   int localNqps, remoteNqps;
+  967:   localNqps = nQpsPerDev * comm->base.vProps.ndevs; // We must have at least 1 qp per-device
+  968:   remoteNqps = nQpsPerDev * remoteVProps.ndevs;
+  969:   comm->base.nqps = remoteNqps > localNqps ? remoteNqps : localNqps; // Select max nqps (local or remote)
+  970: 
+  971:   comm->base.nDataQps = std::max(comm->base.vProps.ndevs, remoteVProps.ndevs);
+  972: 
+  973:   if (comm->base.resiliency) {
+  974:     NCCLCHECK(ncclIbResiliencyDeviceNumSet(comm->base.resiliency, comm->base.vProps.ndevs, remoteVProps.ndevs));
+  975:   }
+  976: 
+  977:   // Init PD, Ctx for each IB device
+  978:   comm->ar = 1; // Set to 1 for logic
+  979:   // Sender's CQ size needs to accomodate the upper bound of number of send
+  980:   // requests multiplied by the number of QPs used per request.
+  981:   int cqSize;
+  982:   cqSize = NET_IB_MAX_REQUESTS * nQpsPerDev;
+  983:   for (int i = 0; i < comm->base.vProps.ndevs; i++) {
+  984:     int ibDevN = comm->base.vProps.devs[i];
+  985:     if (comm->base.resiliency) {
+  986:       NCCLCHECKGOTO(ncclIbResiliencyDataCqSizeGet(comm->base.resiliency, i, &cqSize), ret, fail);
+  987:     }
+  988:     NCCLCHECKGOTO(ncclIbInitCommDevBase(ibDevN, &comm->devs[i].base, &comm->base.stats, cqSize), ret, fail);
+  989:     comm->ar = comm->ar && ncclIbDevs[ibDevN].ar; // ADAPTIVE_ROUTING - if all merged devs have it enabled
+  990:     if (comm->base.resiliency) {
+  991:       NCCLCHECKGOTO(ncclIbResiliencyDevInit(comm->base.resiliency, i, &ncclIbDevs[ibDevN]), ret, fail);
+  992:     }
+  993:   }
+  994: 
+  995:   memset(&meta, 0, sizeof(meta));
+### src/transport/net_ib/connect.cc L1076-L1088
+ 1076:   trafficClass = ncclIbGetTrafficClass(ctx);
+ 1077:   meta.addr = (uint64_t)comm->ctsFifo;
+ 1078:   meta.sl = (ncclParamIbSl() != NCCL_PARAM_VAL_AUTO)       ? ncclParamIbSl() :
+ 1079:             (trafficClass != NCCL_NET_TRAFFIC_CLASS_UNDEF) ? trafficClass :
+ 1080:                                                              NCCL_IB_SL_DEFAULT;
+ 1081:   meta.tc = (envTrafficClass != NCCL_PARAM_VAL_AUTO)       ? envTrafficClass :
+ 1082:             (trafficClass != NCCL_NET_TRAFFIC_CLASS_UNDEF) ? trafficClass :
+ 1083:                                                              NCCL_IB_TC_DEFAULT;
+ 1084:   meta.remSpeedBufAddr = comm->remoteSpeedMr ? (uint64_t)&comm->remoteSpeedBuf : 0;
+ 1085:   meta.remSpeedBufRkey = comm->remoteSpeedMr ? comm->remoteSpeedMr->rkey : 0;
+ 1086:   strncpy(meta.devName, mergedDev->devName, MAX_MERGED_DEV_NAME);
+ 1087: 
+ 1088:   stage->state = ncclIbCommStateSend;
+### src/transport/net_ib/connect.cc L1330-L1364
+ 1330:     ibDev->portAttr.active_mtu = std::min(ibDev->portAttr.active_mtu, remDevInfo->mtu);
+ 1331: 
+ 1332:     struct ncclIbQpRtrAttr* rtrAttr = &localQp->rtrAttr;
+ 1333:     rtrAttr->mtu = ibDev->portAttr.active_mtu;
+ 1334:     rtrAttr->linkLayer = remDevInfo->link_layer;
+ 1335:     rtrAttr->tc = (remDevInfo->link_layer == IBV_LINK_LAYER_ETHERNET && ncclParamIbFifoTc() != NCCL_PARAM_VAL_AUTO) ?
+ 1336:                     ncclParamIbFifoTc() :
+ 1337:                     remMeta->tc;
+ 1338:     rtrAttr->sl = remMeta->sl;
+ 1339:     rtrAttr->remoteQpNum = remQpInfo->qpn;
+ 1340:     rtrAttr->remoteLid = remDevInfo->lid;
+ 1341:     rtrAttr->remoteGid = remDevInfo->gid;
+ 1342:     rtrAttr->localIbPort = remDevInfo->ib_port;
+ 1343:     rtrAttr->localPortFlags = ibDev->portAttr.flags;
+ 1344:     rtrAttr->localGid = rCommDev->base.gidInfo.localGid;
+ 1345:     rtrAttr->localGidIndex = rCommDev->base.gidInfo.localGidIndex;
+ 1346:     NCCLCHECK(ncclIbQpRtr(localQp));
+ 1347:     struct ncclIbQpRtsAttr* rtsAttr = &localQp->rtsAttr;
+ 1348:     rtsAttr->timeout = ncclParamIbTimeout();
+ 1349:     rtsAttr->retryCnt = ncclParamIbRetryCnt();
+ 1350:     NCCLCHECK(ncclIbQpRts(localQp));
+ 1351: 
+ 1352:     // Query the reduced ECE by the device and storing it in the local QP info
+ 1353:     // to return it to the requestor (sender).
+ 1354:     if (remQpInfo->ece_supported && localQpInfo->ece_supported) {
+ 1355:       NCCLCHECK(wrap_ibv_query_ece(localQp->qp, &localQpInfo->ece, &localQpInfo->ece_supported));
+ 1356:       // Store the reduced ECE locally as well
+ 1357:       localQp->ece = localQpInfo->ece;
+ 1358:       localQp->eceSupported = localQpInfo->ece_supported;
+ 1359:     } else {
+ 1360:       localQp->ece = {0};
+ 1361:       localQp->eceSupported = 0;
+ 1362:     }
+ 1363:   }
+ 1364: 

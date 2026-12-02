@@ -2,8 +2,8 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**47 篇**（覆盖第 1—8 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
-- 当前活跃推进方向：第 9 章（集群互联与 RDMA）及第 10—12 章专题建设（见 [选题路线](../ROADMAP.md)）。
+- 已发布小节：**51 篇**（覆盖第 1—9 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 当前活跃推进方向：第 10 章（后训练与 RL 系统）及第 11—12 章专题建设（见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
 
@@ -23,13 +23,15 @@ flowchart TB
   C1 -. "数值与误差基础" .-> C8["第 8 章：模型量化原理、算法与工程落地<br/>08.01—08.06（6 节）"]
   C2 -. "Roofline 与 Tensor Core" .-> C8
   C4 -. "推理带宽与 KV 容量" .-> C8
+  C5 -. "物理拓扑与 RDMA 调优" .-> C9["第 9 章：集群互联、RDMA 网络与集合通信调优<br/>09.01—09.04（4 节）"]
+  C4 -. "PD 分离 KV 传输" .-> C9
 ```
 
 ## 推荐学习路线
 
-- **全栈通读（从零到一）**：按第 1 章 → 第 2 章 → 第 3 章 → 第 4 章 → 第 5 章 → 第 6 章 → 第 7 章 → 第 8 章顺序推进。
-- **推理引擎与低比特部署路线**：第 1 章 → 第 2 章（重点 `02.01`、`02.04`、`02.05`、`02.07`）→ 第 3 章（`03.01`、`03.03`）→ 第 4 章 → 第 8 章。
-- **大规模分布式训练路线**：第 1 章 → 第 2 章 → 第 3 章 → 第 5 章 → 第 6 章 → 第 7 章。
+- **全栈通读（从零到一）**：按第 1 章 → 第 2 章 → 第 3 章 → 第 4 章 → 第 5 章 → 第 6 章 → 第 7 章 → 第 8 章 → 第 9 章顺序推进。
+- **推理引擎与低比特部署路线**：第 1 章 → 第 2 章（重点 `02.01`、`02.04`、`02.05`、`02.07`）→ 第 3 章（`03.01`、`03.03`）→ 第 4 章 → 第 8 章 → 第 9 章（`09.02`—`09.04`）。
+- **大规模分布式训练与集群网络路线**：第 1 章 → 第 2 章 → 第 3 章 → 第 5 章 → 第 6 章 → 第 7 章 → 第 9 章。
 - **单卡算子与底层性能路线**：第 1 章 → 第 2 章 → 第 3 章（含[一段训练代码怎样落到芯片](../knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)）→ 第 8 章（`08.04`、`08.05`）。
 
 ## 章节总览
@@ -44,10 +46,11 @@ flowchart TB
 | 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 5／5 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](07-training-data-and-optimization/README.md) | 已成形 | 7／7 | DataLoader、分片 Shuffle、Sequence Packing、AMP 跳步、AdamW、全局梯度裁剪、LR 时钟 |
 | 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | 已成形 | 6／6 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化 |
+| 第 9 章 | [集群互联、RDMA 网络与集合通信调优](09-networking-and-rdma/README.md) | 已成形 | 4／4 | 机内 PCIe／NVLink／NVSwitch、RDMA Verbs 与 GPUDirect、RoCEv2 无损拥塞控制、NCCL 算法与掉速排障 |
 
 ---
 
-## 全书已发布小节清单（共 47 篇）
+## 全书已发布小节清单（共 51 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -135,6 +138,15 @@ flowchart TB
 | `08.04` | 2026-12-02 | [FP8（E4M3／E5M2）与 INT8 有何区别，延迟缩放、动态缩放与块级缩放怎样影响硬件执行？](08-quantization/04-fp8-quantization-and-scaling/README.md) | FP8 位编码、Delayed／Dynamic／Blockwise 缩放、TransformerEngine、vLLM 与 WGMMA 累加 | `01.03`、`02.05`、`08.01` |
 | `08.05` | 2026-12-02 | [为什么朴素的“先反量化再矩阵乘”反而更慢，量化 GEMM 的打包布局与融合算子如何设计？](08-quantization/05-quantized-gemm-kernels-and-layout/README.md) | 量化 GEMM、Marlin／Machete／AWQ 打包重排、`0x6400`／`lop3` 寄存器反量化与 batch 拐点 | `02.04`—`02.06`、`08.03`—`08.04` |
 | `08.06` | 2026-12-02 | [KV Cache 量化怎样与分页块表和 Attention 结合，上线前应如何设计精度与吞吐验收？](08-quantization/06-kv-cache-quantization-and-serving/README.md) | FP8／INT4 分页 KV、K／V 离群不对称、Pre-RoPE、Attention Sink 与 Prefix Cache 隔离 | `04.02`—`04.03`、`08.01`、`08.04` |
+
+### [第 9 章：集群互联、RDMA 网络与集合通信调优](09-networking-and-rdma/README.md)
+
+| 节号 | 发布日期 | 核心问题与正文 | 关键领域 | 前置阅读 |
+| --- | --- | --- | --- | --- |
+| `09.01` | 2026-12-02 | [机内互联拓扑：PCIe、NVLink、NVSwitch 与 GPUDirect P2P 如何决定同机带宽与亲和放置？](09-networking-and-rdma/01-intranode-pcie-nvlink-nvswitch/README.md) | `PIX`／`PXB`／`PHB`／`SYS`／`NV#`、PCIe ACS、SHM 回退、TP 亲和与 PXN | `02.01`、`05.02`、`05.04` |
+| `09.02` | 2026-12-02 | [跨机通信为什么需要 RDMA（RoCE／IB），QP、MR 与 GPUDirect RDMA 怎样省去内核和 CPU 拷贝？](09-networking-and-rdma/02-rdma-verbs-qp-mr-gpudirect/README.md) | Kernel Bypass、Verbs QP／MR／CQ、`RDMA_WRITE_WITH_IMM`、GDRDMA 与多 QP | `05.02`、`09.01` |
+| `09.03` | 2026-12-02 | [RoCEv2 无损网络里 PFC、ECN／DCQCN 与多路径负载均衡怎样避免丢包、拥塞与死锁？](09-networking-and-rdma/03-lossless-network-pfc-ecn-load-balancing/README.md) | PFC 头空间与死锁、ECN／DCQCN、ECMP 碰撞、多 QP 拆流与 Rail-Optimized | `05.02`、`09.02` |
+| `09.04` | 2026-12-02 | [NCCL 怎样探测拓扑并选择 Ring／Tree／NVLS 与 LL／Simple 协议，跨机带宽掉速时怎么定位调优？](09-networking-and-rdma/04-nccl-topology-algorithms-tuning/README.md) | `algbw`／`busbw`、Ring／Tree／NVLS 拐点、`LL`／`LL128`／`Simple` 与 `NCCL_DEBUG` 分诊 | `05.02`、`09.01`—`09.03` |
 
 ---
 

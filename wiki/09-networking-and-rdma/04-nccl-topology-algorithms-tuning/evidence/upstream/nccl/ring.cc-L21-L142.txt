@@ -1,0 +1,125 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/tuning/ring.cc#L21-L142
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/tuning/ring.cc (lines 21-142)
+
+    21	ncclResult_t ncclTuningRingModelInit(struct ncclComm* comm, int id, int* /*enabled[NCCL_NUM_FUNCTIONS]*/,
+    22	                                     struct ncclTuningModelState* /*internal*/) {
+    23	  ncclResult_t ret = ncclSuccess;
+    24	  int algo, proto;
+    25	  NCCLCHECK(ncclTuningExpandId(id, &algo, &proto, nullptr, nullptr));
+    26	
+    27	  int compCapIndex = ncclTuningGetCompCapIndex(comm);
+    28	  int index1, index2;
+    29	  ncclTuningGetConstantsIndexes(comm, &index1, &index2);
+    30	  double llMaxBw = comm->tuningContext.tuningConstants.llMaxBws[index1][index2];
+    31	  double perChMaxRingLL128Bw = comm->tuningContext.tuningConstants.perChMaxRingLL128Bws[compCapIndex][index2];
+    32	  for (int c = 0; c < NCCL_NUM_FUNCTIONS; c++) {
+    33	    comm->tuningContext.generalLatencies[c][algo][proto] = -1.0;
+    34	    comm->tuningContext.generalBandwidths[c][algo][proto] = -1.0;
+    35	    int nSteps = ncclTuningGetNsteps(c, comm->nRanks);
+    36	    float bw = (comm->nNodes == 1 || (comm->nNodes <= 2 && comm->minCompCap < 100)) ? comm->graphs[algo].bwIntra :
+    37	                                                                                      comm->graphs[algo].bwInter;
+    38	    float busBw = bw * comm->graphs[algo].nChannels;
+    39	    if (proto == NCCL_PROTO_LL) {
+    40	      busBw = std::min(llMaxBw, busBw * .5);
+    41	    }
+    42	    if (proto == NCCL_PROTO_LL128)
+    43	      busBw = std::min(busBw * (0.92 /*120.0/128.0*/), comm->graphs[algo].nChannels * perChMaxRingLL128Bw);
+    44	
+    45	    comm->tuningContext.generalLatencies[c][algo][proto] =
+    46	      comm->tuningContext.tuningConstants.baseLatencies[algo][proto];
+    47	    comm->tuningContext.generalBandwidths[c][algo][proto] = busBw * comm->nRanks / nSteps;
+    48	
+    49	    int intraHw, interHw;
+    50	    ncclTuningGetHwIndexes(comm, algo, &intraHw, &interHw);
+    51	    int hwLevel = comm->nNodes == 1 ? intraHw : interHw;
+    52	
+    53	    float intraLat = comm->tuningContext.tuningConstants.hwLatencies[intraHw][algo][proto];
+    54	    // Preserve the pre-refactor model: with one rank per node, Ring inter-node steps use the exposed Tree NET latency.
+    55	    float interLat;
+    56	    if (comm->nNodes == 1) {
+    57	      interLat = intraLat;
+    58	    } else if (comm->maxLocalRanks == 1) {
+    59	      interLat = comm->tuningContext.tuningConstants.hwLatencies[NCCL_HW_NET][NCCL_ALGO_TREE][proto];
+    60	    } else {
+    61	      interLat = comm->tuningContext.tuningConstants.hwLatencies[interHw][algo][proto];
+    62	    }
+    63	    interLat += comm->graphs[algo].latencyInter;
+    64	    if (proto == NCCL_PROTO_SIMPLE) interLat += comm->graphs[algo].latencyInter;
+    65	
+    66	    if ((c == ncclFuncReduce || c == ncclFuncBroadcast)) {
+    67	      float lat = comm->tuningContext.tuningConstants.hwLatencies[hwLevel][algo][proto];
+    68	      if (comm->graphs[algo].sameChannels) {
+    69	        comm->tuningContext.generalLatencies[c][algo][proto] += lat;
+    70	      } else {
+    71	        if (proto == NCCL_PROTO_SIMPLE)
+    72	          lat =
+    73	            comm->tuningContext.tuningConstants
+    74	              .hwLatencies[hwLevel][NCCL_ALGO_TREE][proto]; // Add some chunk latency, waiting for proper chunk modeling
+    75	        comm->tuningContext.generalLatencies[c][algo][proto] += nSteps * lat;
+    76	      }
+    77	    } else {
+    78	      // Inter-node rings still have to launch nsteps * net overhead.
+    79	      float netOverhead = 0.0;
+    80	      if (comm->nNodes > 1) {
+    81	        netOverhead = getNetOverhead(comm);
+    82	        if (proto == NCCL_PROTO_SIMPLE) netOverhead *= 3;
+    83	      }
+    84	      intraLat = std::max(intraLat, netOverhead);
+    85	      int nInterSteps = comm->nNodes == 1 ? 0 : c == ncclFuncAllReduce ? 2 * (comm->nNodes - 1) : comm->nNodes - 1;
+    86	      comm->tuningContext.generalLatencies[c][algo][proto] +=
+    87	        (nSteps - nInterSteps) * intraLat + nInterSteps * interLat;
+    88	    }
+    89	  }
+    90	  return ret;
+    91	}
+    92	
+    93	ncclResult_t ncclTuningRingModelSim(struct ncclTuningInput_t* const inputs, struct ncclTuningResult_t* const tuning,
+    94	                                    struct ncclTuningModelState* /*internal*/) {
+    95	  ncclResult_t ret = ncclSuccess;
+    96	  if (inputs->comm->tuningContext.generalBandwidths[inputs->func][tuning->algo][tuning->proto] == -1.0f) {
+    97	    tuning->valid = 0;
+    98	    return ncclSuccess;
+    99	  }
+   100	  float lat = inputs->comm->tuningContext.generalLatencies[inputs->func][tuning->algo][tuning->proto];
+   101	  float bw = inputs->comm->tuningContext.generalBandwidths[inputs->func][tuning->algo][tuning->proto];
+   102	  if (bw == -1.0f) {
+   103	    tuning->valid = 0;
+   104	    tuning->timeUs = -1.0;
+   105	    return ret;
+   106	  }
+   107	  // Update Ring/Simple latency for multi-node AllReduce and
+   108	  // single NVL Domain AllReduce/AllGather/ReduceScatter for Blackwell
+   109	  bool isBlackwellNvLink =
+   110	    inputs->comm->minCompCap >= 100 && inputs->comm->graphs[NCCL_ALGO_RING].typeIntra == PATH_NVL;
+   111	  bool ringSimplePlateau =
+   112	    (inputs->comm->nNodes > 1 && inputs->func == ncclFuncAllReduce) ||
+   113	    (inputs->comm->nNodes == 1 && isBlackwellNvLink &&
+   114	     (inputs->func == ncclFuncAllReduce || inputs->func == ncclFuncAllGather || inputs->func == ncclFuncReduceScatter));
+   115	  size_t bytesPerRankPerChannel = inputs->nBytes / (inputs->comm->nChannels * inputs->comm->nRanks);
+   116	
+   117	  if (tuning->algo == NCCL_ALGO_RING && tuning->proto == NCCL_PROTO_SIMPLE && ringSimplePlateau &&
+   118	      bytesPerRankPerChannel >= 64) {
+   119	    float plateauFactor = inputs->comm->minCompCap < 80 ? 1.9 : 1.4;
+   120	
+   121	    // Adjust the plateau factor based on per-rank/channel bytes and intra-node Ring steps.
+   122	    if (inputs->comm->nNodes == 1 && isBlackwellNvLink) {
+   123	      constexpr float plateauDelta = 0.1f;
+   124	      float maxPlateauDelta = plateauFactor - 1.0f;
+   125	      int nSteps = ncclTuningGetNsteps(inputs->func, inputs->comm->nRanks);
+   126	      // A one-step Ring has zero step scale. Each additional step retains plateauDelta / maxPlateauDelta
+   127	      // of the remaining distance to full scale.
+   128	      float stepScale = 1.0f - powf(plateauDelta / maxPlateauDelta, std::max(0, nSteps - 1));
+   129	      float effectivePlateauDelta = maxPlateauDelta;
+   130	
+   131	      if (bytesPerRankPerChannel > 256 * 1024) {
+   132	        // Normalize 256-512 KiB per rank/channel to [0, 1], reducing the effective delta by up to plateauDelta.
+   133	        float bytesPerRankPerChannelScale = std::min(1.0f, (bytesPerRankPerChannel - 256 * 1024) / (256.0f * 1024));
+   134	        effectivePlateauDelta -= plateauDelta * bytesPerRankPerChannelScale;
+   135	      }
+   136	      plateauFactor = 1.0f + stepScale * effectivePlateauDelta;
+   137	    }
+   138	    lat *= plateauFactor; // Plateau effect of ring
+   139	  }
+   140	  tuning->timeUs = ncclTuningGetTime(inputs, tuning->algo, lat, bw);
+   141	  return ret;
+   142	}

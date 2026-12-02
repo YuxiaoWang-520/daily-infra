@@ -1,0 +1,1116 @@
+{
+  "at": "2026-12-02T17:11:48.863501+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit"
+  },
+  "exercise1": {
+    "nccl_bw_constants_gbps": {
+      "pcie_gen5_x16_effective_uni": 48.0,
+      "intel_srp_upi_effective_uni": 22.0,
+      "h100_sxm5_nvlink_18x_effective_uni": 370.8,
+      "shm_bounce_efficiency_model": 0.75
+    },
+    "pair_decisions": {
+      "pcie_phb_default_PXB": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "PIX",
+          "effective_path_type": "PIX",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "GPU1"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 48.0,
+          "reason": "P2P enabled (PIX <= PXB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "PHB",
+          "effective_path_type": "PHB",
+          "hops": 4,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "CPU0",
+            "SW1",
+            "GPU2"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 36.0,
+          "reason": "P2P blocked (PHB > NCCL_P2P_LEVEL(PXB)); fallback to SHM host-memory bounce"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "SYS",
+          "effective_path_type": "SYS",
+          "hops": 5,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "CPU0",
+            "CPU1",
+            "SW2",
+            "GPU4"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 16.5,
+          "reason": "P2P blocked (SYS > NCCL_P2P_LEVEL(PXB)); fallback to SHM host-memory bounce"
+        }
+      ],
+      "pcie_phb_level_PHB": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "PIX",
+          "effective_path_type": "PIX",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "GPU1"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 48.0,
+          "reason": "P2P enabled (PIX <= PHB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "PHB",
+          "effective_path_type": "PHB",
+          "hops": 4,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "CPU0",
+            "SW1",
+            "GPU2"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 40.0,
+          "reason": "P2P enabled (PHB <= PHB; Intel RC 64B TLP overhead (x5/6))"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "SYS",
+          "effective_path_type": "SYS",
+          "hops": 5,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "CPU0",
+            "CPU1",
+            "SW2",
+            "GPU4"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 16.5,
+          "reason": "P2P blocked (SYS > NCCL_P2P_LEVEL(PHB)); fallback to SHM host-memory bounce"
+        }
+      ],
+      "pcie_phb_level_SYS": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "PIX",
+          "effective_path_type": "PIX",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "GPU1"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 48.0,
+          "reason": "P2P enabled (PIX <= SYS)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "PHB",
+          "effective_path_type": "PHB",
+          "hops": 4,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "CPU0",
+            "SW1",
+            "GPU2"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 40.0,
+          "reason": "P2P enabled (PHB <= SYS; Intel RC 64B TLP overhead (x5/6))"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "SYS",
+          "effective_path_type": "SYS",
+          "hops": 5,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "CPU0",
+            "CPU1",
+            "SW2",
+            "GPU4"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 22.0,
+          "reason": "P2P enabled (SYS <= SYS)"
+        }
+      ],
+      "pcie_pxb_default_PXB": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "PIX",
+          "effective_path_type": "PIX",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "GPU1"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 48.0,
+          "reason": "P2P enabled (PIX <= PXB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "PXB",
+          "effective_path_type": "PXB",
+          "hops": 4,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "SW_S0",
+            "SW1",
+            "GPU2"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 48.0,
+          "reason": "P2P enabled (PXB <= PXB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "SYS",
+          "effective_path_type": "SYS",
+          "hops": 7,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "SW_S0",
+            "CPU0",
+            "CPU1",
+            "SW_S1",
+            "SW2",
+            "GPU4"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 16.5,
+          "reason": "P2P blocked (SYS > NCCL_P2P_LEVEL(PXB)); fallback to SHM host-memory bounce"
+        }
+      ],
+      "pcie_pxb_acs_enabled": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "PIX",
+          "effective_path_type": "PHB",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "GPU1"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 36.0,
+          "reason": "PCIe ACS redirected PIX/PXB traffic through Host Bridge (PHB); P2P blocked (PHB > NCCL_P2P_LEVEL(PXB)); fallback to SHM host-memory bounce"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "PXB",
+          "effective_path_type": "PHB",
+          "hops": 4,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "SW_S0",
+            "SW1",
+            "GPU2"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 36.0,
+          "reason": "PCIe ACS redirected PIX/PXB traffic through Host Bridge (PHB); P2P blocked (PHB > NCCL_P2P_LEVEL(PXB)); fallback to SHM host-memory bounce"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "SYS",
+          "effective_path_type": "SYS",
+          "hops": 7,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "SW_S0",
+            "CPU0",
+            "CPU1",
+            "SW_S1",
+            "SW2",
+            "GPU4"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 16.5,
+          "reason": "P2P blocked (SYS > NCCL_P2P_LEVEL(PXB)); fallback to SHM host-memory bounce"
+        }
+      ],
+      "pcie_pxb_p2p_disabled": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "PIX",
+          "effective_path_type": "PIX",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "GPU1"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 36.0,
+          "reason": "P2P blocked (NCCL_P2P_DISABLE=1); fallback to SHM host-memory bounce"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "PXB",
+          "effective_path_type": "PXB",
+          "hops": 4,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "SW_S0",
+            "SW1",
+            "GPU2"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 36.0,
+          "reason": "P2P blocked (NCCL_P2P_DISABLE=1); fallback to SHM host-memory bounce"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "SYS",
+          "effective_path_type": "SYS",
+          "hops": 7,
+          "path_nodes": [
+            "GPU0",
+            "SW0",
+            "SW_S0",
+            "CPU0",
+            "CPU1",
+            "SW_S1",
+            "SW2",
+            "GPU4"
+          ],
+          "transport": "SHM",
+          "effective_bw_gbps": 16.5,
+          "reason": "P2P blocked (NCCL_P2P_DISABLE=1); fallback to SHM host-memory bounce"
+        }
+      ],
+      "hgx_h100_default_PXB": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "NVL",
+          "effective_path_type": "NVL",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "NVS0",
+            "GPU1"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 370.8,
+          "reason": "P2P enabled (NVL <= PXB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "NVL",
+          "effective_path_type": "NVL",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "NVS0",
+            "GPU2"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 370.8,
+          "reason": "P2P enabled (NVL <= PXB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "NVL",
+          "effective_path_type": "NVL",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "NVS0",
+            "GPU4"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 370.8,
+          "reason": "P2P enabled (NVL <= PXB)"
+        }
+      ],
+      "hgx_h100_acs_enabled": [
+        {
+          "src": "GPU0",
+          "dst": "GPU0",
+          "raw_path_type": "LOC",
+          "effective_path_type": "LOC",
+          "hops": 0,
+          "path_nodes": [
+            "GPU0"
+          ],
+          "transport": "LOC",
+          "effective_bw_gbps": 5000.0,
+          "reason": "same device (PATH_LOC)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU1",
+          "raw_path_type": "NVL",
+          "effective_path_type": "NVL",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "NVS0",
+            "GPU1"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 370.8,
+          "reason": "P2P enabled (NVL <= PXB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU2",
+          "raw_path_type": "NVL",
+          "effective_path_type": "NVL",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "NVS0",
+            "GPU2"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 370.8,
+          "reason": "P2P enabled (NVL <= PXB)"
+        },
+        {
+          "src": "GPU0",
+          "dst": "GPU4",
+          "raw_path_type": "NVL",
+          "effective_path_type": "NVL",
+          "hops": 2,
+          "path_nodes": [
+            "GPU0",
+            "NVS0",
+            "GPU4"
+          ],
+          "transport": "P2P",
+          "effective_bw_gbps": 370.8,
+          "reason": "P2P enabled (NVL <= PXB)"
+        }
+      ]
+    },
+    "gpu0_gdr_checks": [
+      {
+        "topology": "pcie_gen5_phb_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC0",
+        "direct_path_type": "PIX",
+        "effective_path_type": "PIX",
+        "gdr_enabled": true,
+        "via_pxn_gpu": null,
+        "effective_bw_gbps": 48.0,
+        "reason": "Direct GPUDirect RDMA enabled (PIX <= PXB)"
+      },
+      {
+        "topology": "pcie_gen5_phb_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC2",
+        "direct_path_type": "PHB",
+        "effective_path_type": "PHB",
+        "gdr_enabled": false,
+        "via_pxn_gpu": null,
+        "effective_bw_gbps": 36.0,
+        "reason": "GPUDirect RDMA disabled (PHB > PXB); fallback to CPU host-memory staging"
+      },
+      {
+        "topology": "pcie_gen5_phb_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC4",
+        "direct_path_type": "SYS",
+        "effective_path_type": "SYS",
+        "gdr_enabled": false,
+        "via_pxn_gpu": null,
+        "effective_bw_gbps": 16.5,
+        "reason": "GPUDirect RDMA disabled (SYS > PXB); fallback to CPU host-memory staging"
+      },
+      {
+        "topology": "pcie_gen5_pxb_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC0",
+        "direct_path_type": "PIX",
+        "effective_path_type": "PIX",
+        "gdr_enabled": true,
+        "via_pxn_gpu": null,
+        "effective_bw_gbps": 48.0,
+        "reason": "Direct GPUDirect RDMA enabled (PIX <= PXB)"
+      },
+      {
+        "topology": "pcie_gen5_pxb_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC2",
+        "direct_path_type": "PXB",
+        "effective_path_type": "PXB",
+        "gdr_enabled": true,
+        "via_pxn_gpu": null,
+        "effective_bw_gbps": 48.0,
+        "reason": "Direct GPUDirect RDMA enabled (PXB <= PXB)"
+      },
+      {
+        "topology": "pcie_gen5_pxb_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC4",
+        "direct_path_type": "SYS",
+        "effective_path_type": "SYS",
+        "gdr_enabled": false,
+        "via_pxn_gpu": null,
+        "effective_bw_gbps": 16.5,
+        "reason": "GPUDirect RDMA disabled (SYS > PXB); fallback to CPU host-memory staging"
+      },
+      {
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC0",
+        "direct_path_type": "PIX",
+        "effective_path_type": "PIX",
+        "gdr_enabled": true,
+        "via_pxn_gpu": null,
+        "effective_bw_gbps": 48.0,
+        "reason": "Direct GPUDirect RDMA enabled (PIX <= PXB)"
+      },
+      {
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC2",
+        "direct_path_type": "PHB",
+        "effective_path_type": "PXN",
+        "gdr_enabled": true,
+        "via_pxn_gpu": "GPU2",
+        "effective_bw_gbps": 48.0,
+        "reason": "Direct PHB avoided via PXN; relays through NVLink peer GPU2 using local GDR"
+      },
+      {
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "gpu_id": "GPU0",
+        "nic_id": "NIC4",
+        "direct_path_type": "SYS",
+        "effective_path_type": "PXN",
+        "gdr_enabled": true,
+        "via_pxn_gpu": "GPU4",
+        "effective_bw_gbps": 48.0,
+        "reason": "Direct SYS avoided via PXN; relays through NVLink peer GPU4 using local GDR"
+      }
+    ],
+    "matrices": {
+      "pcie_gen5_phb_8gpu": "      GPU0 GPU1 GPU2 GPU3 GPU4 GPU5 GPU6 GPU7 NIC0 NIC4\nGPU0     X  PIX  PHB  PHB  SYS  SYS  SYS  SYS  PIX  SYS\nGPU1   PIX    X  PHB  PHB  SYS  SYS  SYS  SYS  PIX  SYS\nGPU2   PHB  PHB    X  PIX  SYS  SYS  SYS  SYS  PHB  SYS\nGPU3   PHB  PHB  PIX    X  SYS  SYS  SYS  SYS  PHB  SYS\nGPU4   SYS  SYS  SYS  SYS    X  PIX  PHB  PHB  SYS  PIX\nGPU5   SYS  SYS  SYS  SYS  PIX    X  PHB  PHB  SYS  PIX\nGPU6   SYS  SYS  SYS  SYS  PHB  PHB    X  PIX  SYS  PHB\nGPU7   SYS  SYS  SYS  SYS  PHB  PHB  PIX    X  SYS  PHB\nNIC0   PIX  PIX  PHB  PHB  SYS  SYS  SYS  SYS    X  SYS\nNIC4   SYS  SYS  SYS  SYS  PIX  PIX  PHB  PHB  SYS    X",
+      "pcie_gen5_pxb_8gpu": "      GPU0 GPU1 GPU2 GPU3 GPU4 GPU5 GPU6 GPU7 NIC0 NIC4\nGPU0     X  PIX  PXB  PXB  SYS  SYS  SYS  SYS  PIX  SYS\nGPU1   PIX    X  PXB  PXB  SYS  SYS  SYS  SYS  PIX  SYS\nGPU2   PXB  PXB    X  PIX  SYS  SYS  SYS  SYS  PXB  SYS\nGPU3   PXB  PXB  PIX    X  SYS  SYS  SYS  SYS  PXB  SYS\nGPU4   SYS  SYS  SYS  SYS    X  PIX  PXB  PXB  SYS  PIX\nGPU5   SYS  SYS  SYS  SYS  PIX    X  PXB  PXB  SYS  PIX\nGPU6   SYS  SYS  SYS  SYS  PXB  PXB    X  PIX  SYS  PXB\nGPU7   SYS  SYS  SYS  SYS  PXB  PXB  PIX    X  SYS  PXB\nNIC0   PIX  PIX  PXB  PXB  SYS  SYS  SYS  SYS    X  SYS\nNIC4   SYS  SYS  SYS  SYS  PIX  PIX  PXB  PXB  SYS    X",
+      "hgx_h100_nvswitch_8gpu": "      GPU0 GPU1 GPU2 GPU3 GPU4 GPU5 GPU6 GPU7 NIC0 NIC4\nGPU0     X NV18 NV18 NV18 NV18 NV18 NV18 NV18  PIX  SYS\nGPU1  NV18    X NV18 NV18 NV18 NV18 NV18 NV18  PIX  SYS\nGPU2  NV18 NV18    X NV18 NV18 NV18 NV18 NV18  PHB  SYS\nGPU3  NV18 NV18 NV18    X NV18 NV18 NV18 NV18  PHB  SYS\nGPU4  NV18 NV18 NV18 NV18    X NV18 NV18 NV18  SYS  PIX\nGPU5  NV18 NV18 NV18 NV18 NV18    X NV18 NV18  SYS  PIX\nGPU6  NV18 NV18 NV18 NV18 NV18 NV18    X NV18  SYS  PHB\nGPU7  NV18 NV18 NV18 NV18 NV18 NV18 NV18    X  SYS  PHB\nNIC0   PIX  PIX  PHB  PHB  SYS  SYS  SYS  SYS    X  SYS\nNIC4   SYS  SYS  SYS  SYS  PIX  PIX  PHB  PHB  SYS    X"
+    }
+  },
+  "exercise2": {
+    "model_note": "Analytical link-contention model built on NCCL v2.32.7-1 effective unidirectional link constants (PCIe Gen5 x16 = 48.0 GB/s, Intel SRP UPI = 22.0 GB/s, H100 SXM5 18x NVLink = 370.8 GB/s) plus an explicit 0.75 SHM/host bounce-buffer efficiency factor; not live GPU benchmarks.",
+    "tp4_ring_allreduce_128mib": [
+      {
+        "case": "pcie_pxb_single_contiguous",
+        "topology": "pcie_gen5_pxb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU1",
+            "GPU2",
+            "GPU3"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "P2P": 4
+        },
+        "hop_path_types": {
+          "PIX": 2,
+          "PXB": 2
+        },
+        "bottleneck_edge": [
+          "SW_S0",
+          "SW1"
+        ],
+        "bottleneck_flows": 1,
+        "bottleneck_link_bw_gbps": 48.0,
+        "effective_busbw_gbps": 48.0,
+        "effective_algbw_gbps": 32.0,
+        "allreduce_time_ms": 4.1943,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "pcie_pxb_single_strided",
+        "topology": "pcie_gen5_pxb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU4",
+            "GPU1",
+            "GPU5"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "SHM": 4
+        },
+        "hop_path_types": {
+          "SYS": 4
+        },
+        "bottleneck_edge": [
+          "CPU1",
+          "CPU0"
+        ],
+        "bottleneck_flows": 2,
+        "bottleneck_link_bw_gbps": 22.0,
+        "effective_busbw_gbps": 8.25,
+        "effective_algbw_gbps": 5.5,
+        "allreduce_time_ms": 24.4032,
+        "cross_upi_mib": 768.0
+      },
+      {
+        "case": "pcie_pxb_dual_contiguous",
+        "topology": "pcie_gen5_pxb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU1",
+            "GPU2",
+            "GPU3"
+          ],
+          [
+            "GPU4",
+            "GPU5",
+            "GPU6",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "P2P": 8
+        },
+        "hop_path_types": {
+          "PIX": 4,
+          "PXB": 4
+        },
+        "bottleneck_edge": [
+          "SW_S1",
+          "SW3"
+        ],
+        "bottleneck_flows": 1,
+        "bottleneck_link_bw_gbps": 48.0,
+        "effective_busbw_gbps": 48.0,
+        "effective_algbw_gbps": 32.0,
+        "allreduce_time_ms": 4.1943,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "pcie_pxb_dual_strided",
+        "topology": "pcie_gen5_pxb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU4",
+            "GPU1",
+            "GPU5"
+          ],
+          [
+            "GPU2",
+            "GPU6",
+            "GPU3",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "SHM": 8
+        },
+        "hop_path_types": {
+          "SYS": 8
+        },
+        "bottleneck_edge": [
+          "CPU1",
+          "CPU0"
+        ],
+        "bottleneck_flows": 4,
+        "bottleneck_link_bw_gbps": 22.0,
+        "effective_busbw_gbps": 4.125,
+        "effective_algbw_gbps": 2.75,
+        "allreduce_time_ms": 48.8064,
+        "cross_upi_mib": 1536.0
+      },
+      {
+        "case": "pcie_pxb_dual_contiguous_acs",
+        "topology": "pcie_gen5_pxb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU1",
+            "GPU2",
+            "GPU3"
+          ],
+          [
+            "GPU4",
+            "GPU5",
+            "GPU6",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "SHM": 8
+        },
+        "hop_path_types": {
+          "PHB": 8
+        },
+        "bottleneck_edge": [
+          "SW_S1",
+          "CPU1"
+        ],
+        "bottleneck_flows": 4,
+        "bottleneck_link_bw_gbps": 48.0,
+        "effective_busbw_gbps": 9.0,
+        "effective_algbw_gbps": 6.0,
+        "allreduce_time_ms": 22.3696,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "pcie_phb_dual_contiguous_default",
+        "topology": "pcie_gen5_phb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU1",
+            "GPU2",
+            "GPU3"
+          ],
+          [
+            "GPU4",
+            "GPU5",
+            "GPU6",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "P2P": 4,
+          "SHM": 4
+        },
+        "hop_path_types": {
+          "PIX": 4,
+          "PHB": 4
+        },
+        "bottleneck_edge": [
+          "SW3",
+          "GPU6"
+        ],
+        "bottleneck_flows": 1,
+        "bottleneck_link_bw_gbps": 48.0,
+        "effective_busbw_gbps": 36.0,
+        "effective_algbw_gbps": 24.0,
+        "allreduce_time_ms": 5.5924,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "pcie_phb_dual_contiguous_level_PHB",
+        "topology": "pcie_gen5_phb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU1",
+            "GPU2",
+            "GPU3"
+          ],
+          [
+            "GPU4",
+            "GPU5",
+            "GPU6",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "P2P": 8
+        },
+        "hop_path_types": {
+          "PIX": 4,
+          "PHB": 4
+        },
+        "bottleneck_edge": [
+          "SW3",
+          "GPU6"
+        ],
+        "bottleneck_flows": 1,
+        "bottleneck_link_bw_gbps": 48.0,
+        "effective_busbw_gbps": 40.0,
+        "effective_algbw_gbps": 26.667,
+        "allreduce_time_ms": 5.0332,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "pcie_phb_dual_contiguous_p2p_off",
+        "topology": "pcie_gen5_phb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU1",
+            "GPU2",
+            "GPU3"
+          ],
+          [
+            "GPU4",
+            "GPU5",
+            "GPU6",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "SHM": 8
+        },
+        "hop_path_types": {
+          "PIX": 4,
+          "PHB": 4
+        },
+        "bottleneck_edge": [
+          "SW3",
+          "CPU1"
+        ],
+        "bottleneck_flows": 2,
+        "bottleneck_link_bw_gbps": 48.0,
+        "effective_busbw_gbps": 18.0,
+        "effective_algbw_gbps": 12.0,
+        "allreduce_time_ms": 11.1848,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "pcie_phb_dual_strided_default",
+        "topology": "pcie_gen5_phb_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU4",
+            "GPU1",
+            "GPU5"
+          ],
+          [
+            "GPU2",
+            "GPU6",
+            "GPU3",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "SHM": 8
+        },
+        "hop_path_types": {
+          "SYS": 8
+        },
+        "bottleneck_edge": [
+          "CPU1",
+          "CPU0"
+        ],
+        "bottleneck_flows": 4,
+        "bottleneck_link_bw_gbps": 22.0,
+        "effective_busbw_gbps": 4.125,
+        "effective_algbw_gbps": 2.75,
+        "allreduce_time_ms": 48.8064,
+        "cross_upi_mib": 1536.0
+      },
+      {
+        "case": "hgx_h100_dual_contiguous",
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU1",
+            "GPU2",
+            "GPU3"
+          ],
+          [
+            "GPU4",
+            "GPU5",
+            "GPU6",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "P2P": 8
+        },
+        "hop_path_types": {
+          "NVL": 8
+        },
+        "bottleneck_edge": [
+          "NVS0",
+          "GPU7"
+        ],
+        "bottleneck_flows": 1,
+        "bottleneck_link_bw_gbps": 370.8,
+        "effective_busbw_gbps": 370.8,
+        "effective_algbw_gbps": 247.2,
+        "allreduce_time_ms": 0.543,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "hgx_h100_dual_strided",
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "tp_groups": [
+          [
+            "GPU0",
+            "GPU4",
+            "GPU1",
+            "GPU5"
+          ],
+          [
+            "GPU2",
+            "GPU6",
+            "GPU3",
+            "GPU7"
+          ]
+        ],
+        "message_mib": 128,
+        "per_hop_mib": 192.0,
+        "hop_transports": {
+          "P2P": 8
+        },
+        "hop_path_types": {
+          "NVL": 8
+        },
+        "bottleneck_edge": [
+          "NVS0",
+          "GPU7"
+        ],
+        "bottleneck_flows": 1,
+        "bottleneck_link_bw_gbps": 370.8,
+        "effective_busbw_gbps": 370.8,
+        "effective_algbw_gbps": 247.2,
+        "allreduce_time_ms": 0.543,
+        "cross_upi_mib": 0.0
+      }
+    ],
+    "gpu_nic_egress_128mib_per_gpu": [
+      {
+        "case": "pcie_phb_rail_aligned",
+        "topology": "pcie_gen5_phb_8gpu",
+        "pxn_enabled": true,
+        "gdr_enabled_count": 8,
+        "pxn_relayed_count": 0,
+        "total_pairs": 8,
+        "bottleneck_edge": [
+          "SW3",
+          "NIC7"
+        ],
+        "bottleneck_flows": 1,
+        "per_gpu_min_bw_gbps": 48.0,
+        "aggregate_egress_bw_gbps": 384.0,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "pcie_phb_cross_socket_misaligned",
+        "topology": "pcie_gen5_phb_8gpu",
+        "pxn_enabled": true,
+        "gdr_enabled_count": 0,
+        "pxn_relayed_count": 0,
+        "total_pairs": 8,
+        "bottleneck_edge": [
+          "CPU1",
+          "CPU0"
+        ],
+        "bottleneck_flows": 4,
+        "per_gpu_min_bw_gbps": 4.125,
+        "aggregate_egress_bw_gbps": 33.0,
+        "cross_upi_mib": 1024.0
+      },
+      {
+        "case": "hgx_h100_rail_aligned",
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "pxn_enabled": true,
+        "gdr_enabled_count": 8,
+        "pxn_relayed_count": 0,
+        "total_pairs": 8,
+        "bottleneck_edge": [
+          "SW3",
+          "NIC7"
+        ],
+        "bottleneck_flows": 1,
+        "per_gpu_min_bw_gbps": 48.0,
+        "aggregate_egress_bw_gbps": 384.0,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "hgx_h100_misaligned_pxn_on",
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "pxn_enabled": true,
+        "gdr_enabled_count": 8,
+        "pxn_relayed_count": 8,
+        "total_pairs": 8,
+        "bottleneck_edge": [
+          "SW3",
+          "NIC7"
+        ],
+        "bottleneck_flows": 1,
+        "per_gpu_min_bw_gbps": 48.0,
+        "aggregate_egress_bw_gbps": 384.0,
+        "cross_upi_mib": 0.0
+      },
+      {
+        "case": "hgx_h100_misaligned_pxn_off",
+        "topology": "hgx_h100_nvswitch_8gpu",
+        "pxn_enabled": false,
+        "gdr_enabled_count": 0,
+        "pxn_relayed_count": 0,
+        "total_pairs": 8,
+        "bottleneck_edge": [
+          "CPU1",
+          "CPU0"
+        ],
+        "bottleneck_flows": 4,
+        "per_gpu_min_bw_gbps": 4.125,
+        "aggregate_egress_bw_gbps": 33.0,
+        "cross_upi_mib": 1024.0
+      }
+    ]
+  }
+}

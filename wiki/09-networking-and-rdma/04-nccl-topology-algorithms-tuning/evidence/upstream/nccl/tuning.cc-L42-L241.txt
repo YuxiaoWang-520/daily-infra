@@ -1,0 +1,203 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/tuning/tuning.cc#L42-L241
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/tuning/tuning.cc (lines 42-241)
+
+    42	ncclResult_t ncclTuningInit(struct ncclComm* comm) {
+    43	  ncclResult_t ret = ncclSuccess;
+    44	
+    45	  NCCLCHECKGOTO(ncclTuningCostModelPreInit(comm), ret, fail);
+    46	
+    47	  NCCLCHECKGOTO(ncclTunerPluginLoad(comm), ret, fail);
+    48	  if (comm->tuner) {
+    49	    NCCLCHECKGOTO(comm->tuner->init(&comm->tunerContext, comm->commHash, comm->nRanks, comm->nNodes, ncclDebugLog,
+    50	                                    &comm->nvlDomainInfo, &comm->tuningContext.tuningConstants),
+    51	                  ret, fail);
+    52	  }
+    53	
+    54	  NCCLCHECKGOTO(ncclTuningCostModelInit(comm), ret, fail);
+    55	  ncclTuningSetThreadThresholds(comm);
+    56	
+    57	  if (comm->rank == 0) {
+    58	    constexpr int lineLen = 1024;
+    59	    char line[lineLen];
+    60	    int offset = 0;
+    61	    for (int block = 0; block < DIVUP(NCCL_NUM_ALGORITHMS, 3); block++) {
+    62	      offset = snprintf(line, lineLen, "  Algorithm   |");
+    63	      for (int ba = 0; ba < 3; ba++) {
+    64	        int a = block * 3 + ba;
+    65	        if (a >= NCCL_NUM_ALGORITHMS) continue;
+    66	        offset +=
+    67	          snprintf(line + offset, std::max(0, lineLen - offset), " %14s   %14s   %14s |", "", ncclAlgoStr[a], "");
+    68	      }
+    69	      INFO(NCCL_TUNING, "%s", line);
+    70	      offset = snprintf(line, lineLen, "  Protocol    |");
+    71	      for (int ba = 0; ba < 3; ba++) {
+    72	        for (int p = 0; p < NCCL_NUM_PROTOCOLS; p++) {
+    73	          offset += snprintf(line + offset, std::max(0, lineLen - offset), " %14s |", ncclProtoStr[p]);
+    74	        }
+    75	      }
+    76	      INFO(NCCL_TUNING, "%s", line);
+    77	      offset = snprintf(line, lineLen, " Max NThreads |");
+    78	      for (int ba = 0; ba < 3; ba++) {
+    79	        int a = block * 3 + ba;
+    80	        if (a >= NCCL_NUM_ALGORITHMS) continue;
+    81	        for (int p = 0; p < NCCL_NUM_PROTOCOLS; p++) {
+    82	          offset +=
+    83	            snprintf(line + offset, std::max(0, lineLen - offset), " %14d |", comm->tuningContext.maxThreads[a][p]);
+    84	        }
+    85	      }
+    86	      for (int c = 0; c < NCCL_NUM_FUNCTIONS; c++) {
+    87	        offset = snprintf(line, lineLen, "%13s |", ncclFuncStr[c]);
+    88	        for (int ba = 0; ba < 3; ba++) {
+    89	          int a = block * 3 + ba;
+    90	          if (a >= NCCL_NUM_ALGORITHMS) continue;
+    91	          for (int p = 0; p < NCCL_NUM_PROTOCOLS; p++) {
+    92	            float lat = comm->tuningContext.generalLatencies[c][a][p];
+    93	            float bw = comm->tuningContext.generalBandwidths[c][a][p];
+    94	            offset += snprintf(line + offset, std::max(0, lineLen - offset), "%8.1f/%6.1f |", lat, bw);
+    95	          }
+    96	        }
+    97	        INFO(NCCL_TUNING, "%s", line);
+    98	      }
+    99	    }
+   100	  }
+   101	exit:
+   102	  return ret;
+   103	fail:
+   104	  goto exit;
+   105	}
+   106	
+   107	/*
+   108	  Finalize the tuning subsystem.
+   109	*/
+   110	ncclResult_t ncclTuningFinalize(struct ncclComm* comm) {
+   111	  ncclResult_t ret = ncclSuccess;
+   112	  NCCLCHECKGOTO(ncclTuningCostModelFinalize(comm), ret, fail);
+   113	  if (comm->tuner != NULL) {
+   114	    NCCLCHECKGOTO(comm->tuner->finalize(comm->tunerContext), ret, fail);
+   115	    NCCLCHECKGOTO(ncclTunerPluginUnload(comm), ret, fail);
+   116	  }
+   117	exit:
+   118	  return ret;
+   119	fail:
+   120	  goto exit;
+   121	}
+   122	
+   123	/*
+   124	  Get all valid tunings for the given input.
+   125	*/
+   126	ncclResult_t ncclTuningComputeAllTunings(struct ncclTuningInput_t* const input,
+   127	                                         struct ncclTuningResultList_t* const tunings) {
+   128	  ncclResult_t ret = ncclSuccess;
+   129	
+   130	  for (int i = 0; i < NCCL_TUNING_COUNT; i++) {
+   131	    struct ncclTuningResult_t tuning = NCCL_TUNING_RESULT_INIT;
+   132	    tuning.id = i;
+   133	    tuning.valid = 1;
+   134	
+   135	    if (!(input->tuningMask & (1ULL << i))) {
+   136	      tuning.valid = 0;
+   137	      continue;
+   138	    }
+   139	    NCCLCHECK(ncclTuningExpandId(i, &tuning.algo, &tuning.proto, &tuning.symKernelId, &tuning.ceMethodId));
+   140	    NCCLCHECKGOTO(ncclTuningComputeTuning(i, input, &tuning), ret, fail);
+   141	    if (tuning.valid) NCCLCHECKGOTO(ncclTuningResultListPushFront(tunings, tuning), ret, fail);
+   142	  }
+   143	exit:
+   144	  return ret;
+   145	fail:
+   146	  goto exit;
+   147	}
+   148	
+   149	/*
+   150	  Select the best tuning from the given list of tunings.
+   151	  The tuning with the lowest simulated time/cost is determined to be best.
+   152	*/
+   153	static ncclResult_t ncclTuningSelectBestTuning(
+   154	  struct ncclTuningResultList_t* tunings, struct ncclTuningResult_t* const bestTuning, uint64_t kernelExcludeMask = 0) {
+   155	  bestTuning->timeUs = FLT_MAX;
+   156	  float bestSelectionTimeUs = FLT_MAX;
+   157	  struct ncclTuningResultListNode* node = tunings->head;
+   158	  while (node != nullptr) {
+   159	    const struct ncclTuningResult_t& tuning = node->result;
+   160	    if (((1ull << tuning.symKernelId) & kernelExcludeMask) == 0) {
+   161	      float selectionTimeUs = tuning.selectionTimeUs > 0.0f ? tuning.selectionTimeUs : tuning.timeUs;
+   162	      TRACE(NCCL_TUNING, "A/P/S %s/%s/%s, time: %f, selection time: %f", ncclAlgoToString(tuning.algo),
+   163	            ncclProtoToString(tuning.proto), ncclSymkKernelIdToString(tuning.symKernelId), tuning.timeUs,
+   164	            selectionTimeUs);
+   165	      if (selectionTimeUs < bestSelectionTimeUs) {
+   166	        *bestTuning = tuning;
+   167	        bestSelectionTimeUs = selectionTimeUs;
+   168	      }
+   169	    }
+   170	    node = node->next;
+   171	  }
+   172	  return ncclSuccess;
+   173	}
+   174	
+   175	/*
+   176	  Get the best tuning for the given input.
+   177	  Simulates the all tunings for the given input and engages the tuner plugin if defined.
+   178	  Then selects the best tuning from all the tuning results and returns that to the caller.
+   179	*/
+   180	ncclResult_t ncclTuningCompute(struct ncclTuningInput_t* const input, struct ncclTuningResult_t* const result) {
+   181	  ncclResult_t ret = ncclSuccess;
+   182	  TRACE(NCCL_TUNING,
+   183	        "Input: { .comm = %p, .tuningMask = 0x%lx, .func = %s, .redOp = %d, .devRedop = %d, .dataType = %d, .nBytes = "
+   184	        "%lu, .numPipeOps = %d, .count = %lu, .countMax = %lu, .nWorks = %d, .winRegType = %d, .regBuff = %d }",
+   185	        input->comm, input->tuningMask, ncclFuncToString(input->func), input->redOp, input->devRedOp, input->datatype,
+   186	        input->nBytes, input->numPipeOps, input->count, input->countMax, input->nWorks, input->winRegType,
+   187	        input->regBuff);
+   188	  struct ncclTuningResultList_t tunings;
+   189	  tunings.head = nullptr;
+   190	  struct ncclTuningResult_t bestTuning = NCCL_TUNING_RESULT_INIT;
+   191	  ncclSymkKernelMask symkLLMask = (ncclSymkLLKernelMask() & ~ncclGenkKernelMask());
+   192	  // Set tuning to Ring/Simple for single rank case
+   193	  if (input->comm->nRanks <= 1) {
+   194	    bestTuning.algo = NCCL_ALGO_RING;
+   195	    bestTuning.proto = NCCL_PROTO_SIMPLE;
+   196	    bestTuning.symKernelId = ncclSymkKernelId_Count;
+   197	    bestTuning.ceMethodId = ncclCeMethodId_Count;
+   198	    bestTuning.nChannels = 0;
+   199	    bestTuning.maxChannels = 0;
+   200	    bestTuning.nWarps = 0;
+   201	    bestTuning.forced = 0;
+   202	  } else if (input->func == ncclFuncAlltoAll && !ncclSymkAlltoAllLLForced(input->comm)) {
+   203	    *result = NCCL_TUNING_RESULT_INIT;
+   204	    result->valid = 0;
+   205	    goto exit;
+   206	  } else {
+   207	    NCCLCHECKGOTO(ncclTuningComputeAllTunings(input, &tunings), ret, exit);
+   208	    // The tuner plugin API covers the five standard collectives only.
+   209	    if (input->comm->tuner != NULL && (unsigned)input->func < NCCL_NUM_FUNCTIONS) {
+   210	      float generalTable[NCCL_NUM_ALGORITHMS][NCCL_NUM_PROTOCOLS];
+   211	      for (int i = 0; i < NCCL_NUM_ALGORITHMS; i++) {
+   212	        for (int j = 0; j < NCCL_NUM_PROTOCOLS; j++) {
+   213	          generalTable[i][j] = NCCL_TUNING_IGNORE;
+   214	        }
+   215	      }
+   216	      struct ncclTuningResultListNode* node = tunings.head;
+   217	      while (node != nullptr) {
+   218	        const struct ncclTuningResult_t& tuning = node->result;
+   219	        node = node->next;
+   220	        if (tuning.algo == NCCL_ALGO_UNDEF || tuning.proto == NCCL_PROTO_UNDEF) continue;
+   221	        generalTable[tuning.algo][tuning.proto] = tuning.timeUs;
+   222	      }
+   223	      node = tunings.head;
+   224	      int nMaxChannels = 0;
+   225	      NCCLCHECKGOTO(input->comm->tuner->getCollInfo(input->comm->tunerContext, input->func, input->nBytes,
+   226	                                                    input->numPipeOps, (float**)generalTable, NCCL_NUM_ALGORITHMS,
+   227	                                                    NCCL_NUM_PROTOCOLS, input->regBuff, &nMaxChannels),
+   228	                    ret, exit);
+   229	      while (node != nullptr) {
+   230	        struct ncclTuningResult_t& tuning = node->result;
+   231	        node = node->next;
+   232	        if (tuning.algo == NCCL_ALGO_UNDEF || tuning.proto == NCCL_PROTO_UNDEF) continue;
+   233	        tuning.maxChannels = nMaxChannels;
+   234	        tuning.timeUs = generalTable[tuning.algo][tuning.proto];
+   235	      }
+   236	    }
+   237	    NCCLCHECKGOTO(ncclTuningSelectBestTuning(&tunings, &bestTuning), ret, exit);
+   238	  }
+   239	  if (bestTuning.algo != NCCL_ALGO_UNDEF && bestTuning.proto != NCCL_PROTO_UNDEF) {
+   240	    NCCLCHECKGOTO(ncclTuningGetChannels(input, &bestTuning, /*forceMaxTreeThreads=*/true), ret, exit);
+   241	  }

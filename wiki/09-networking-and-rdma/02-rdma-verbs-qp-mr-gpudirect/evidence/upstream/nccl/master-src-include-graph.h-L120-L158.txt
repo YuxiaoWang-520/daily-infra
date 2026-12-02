@@ -1,0 +1,43 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/include/graph.h#L120-L158
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  120: #define PATH_LOC 0
+  121: 
+  122: // Connection traversing NVLink
+  123: #define PATH_NVL 1
+  124: 
+  125: // Connection through NVLink using an intermediate GPU
+  126: #define PATH_NVB 2
+  127: 
+  128: // Connection through C2C
+  129: #define PATH_C2C 3
+  130: 
+  131: // Connection traversing at most a single PCIe bridge
+  132: #define PATH_PIX 4
+  133: 
+  134: // Connection traversing multiple PCIe bridges (without traversing the PCIe Host Bridge)
+  135: #define PATH_PXB 5
+  136: 
+  137: // Connection between a GPU and a NIC using the C2C connection to the CPU and the PCIe connection to the NIC
+  138: #define PATH_P2C 6
+  139: 
+  140: // Connection between a GPU and a NIC using an intermediate GPU. Used to enable rail-local, aggregated network
+  141: // send/recv operations.
+  142: #define PATH_PXN 7
+  143: 
+  144: // Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)
+  145: #define PATH_PHB 8
+  146: 
+  147: // Connection traversing PCIe as well as the SMP interconnect between NUMA nodes (e.g., QPI/UPI)
+  148: #define PATH_SYS 9
+  149: 
+  150: // Connection through the network
+  151: #define PATH_NET 10
+  152: 
+  153: // New type of path which should precede PATH_PIX
+  154: #define PATH_PORT PATH_NVL
+  155: 
+  156: // Disconnected
+  157: #define PATH_DIS 11
+  158: extern const char* topoPathTypeStr[];

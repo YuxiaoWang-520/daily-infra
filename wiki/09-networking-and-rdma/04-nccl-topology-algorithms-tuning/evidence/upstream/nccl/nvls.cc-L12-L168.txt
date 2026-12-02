@@ -1,0 +1,160 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/tuning/nvls.cc#L12-L168
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/tuning/nvls.cc (lines 12-168)
+
+    12	ncclResult_t ncclTuningNvlsModelInit(struct ncclComm* comm, int id, int enabled[NCCL_NUM_FUNCTIONS],
+    13	                                     struct ncclTuningModelState* /*internal*/) {
+    14	  ncclResult_t ret = ncclSuccess;
+    15	  if (!ncclNvlsTransportEnabled(comm)) {
+    16	    memset(enabled, 0, NCCL_NUM_FUNCTIONS * sizeof(int));
+    17	    return ncclSuccess;
+    18	  }
+    19	  int algo, proto;
+    20	  NCCLCHECK(ncclTuningExpandId(id, &algo, &proto, nullptr, nullptr));
+    21	
+    22	  if ((algo == NCCL_ALGO_NVLS || algo == NCCL_ALGO_NVLS_TREE) && (proto != NCCL_PROTO_SIMPLE)) {
+    23	    memset(enabled, 0, NCCL_NUM_FUNCTIONS * sizeof(int));
+    24	    return ncclSuccess;
+    25	  }
+    26	
+    27	  if (comm->nNodes == 1 && algo == NCCL_ALGO_NVLS_TREE) {
+    28	    memset(enabled, 0, NCCL_NUM_FUNCTIONS * sizeof(int));
+    29	    return ncclSuccess;
+    30	  }
+    31	
+    32	  if (comm->config.collnetEnable == 0 && algo == NCCL_ALGO_NVLS && comm->nNodes > 1) {
+    33	    memset(enabled, 0, NCCL_NUM_FUNCTIONS * sizeof(int));
+    34	    return ncclSuccess;
+    35	  }
+    36	
+    37	  int compCapIndex = ncclTuningGetCompCapIndex(comm);
+    38	  float bw = comm->nNodes <= 2 ? comm->graphs[algo].bwIntra : comm->graphs[algo].bwInter;
+    39	  if (comm->graphs[algo].nChannels < 2) {
+    40	    memset(enabled, 0, NCCL_NUM_FUNCTIONS * sizeof(int));
+    41	    return ncclSuccess;
+    42	  }
+    43	  int index1, index2;
+    44	  ncclTuningGetConstantsIndexes(comm, &index1, &index2);
+    45	  double perChMaxNVLSTreeBw = comm->tuningContext.tuningConstants.perChMaxNVLSTreeBws[compCapIndex][index2];
+    46	  for (int c = 0; c < NCCL_NUM_FUNCTIONS; c++) {
+    47	    comm->tuningContext.generalLatencies[c][algo][proto] = -1.0;
+    48	    comm->tuningContext.generalBandwidths[c][algo][proto] = -1.0;
+    49	    // NVLS is supported for AR, AG, and RS.
+    50	    // NVLSTree is only supported for AR.
+    51	    if (!(c == ncclFuncAllReduce ||
+    52	          ((c == ncclFuncAllGather || c == ncclFuncReduceScatter) && algo == NCCL_ALGO_NVLS))) {
+    53	      enabled[c] = 0; // Hard disable
+    54	      continue;
+    55	    }
+    56	    int nSteps = ncclTuningGetNsteps(c, comm->nRanks);
+    57	    // A single NVL domain has one NVLS head per GPU, but the kernel only launches comm->nvlsChannels CTAs (24 by
+    58	    // default on Blackwell). With more heads than CTAs, AllGather/ReduceScatter bandwidth follows the CTAs.
+    59	    bool singleNvlDomainAgRs = (algo == NCCL_ALGO_NVLS && c != ncclFuncAllReduce && comm->nNodes == 1);
+    60	    bool ctaLimited =
+    61	      singleNvlDomainAgRs && (comm->minCompCap >= 100) && (comm->nvlsChannels < comm->graphs[algo].nChannels);
+    62	    int effChannels = ctaLimited ? comm->nvlsChannels : comm->graphs[algo].nChannels;
+    63	    float intraBw = comm->graphs[algo].bwIntra * nvlsEfficiency[compCapIndex] * (comm->graphs[algo].nChannels - 1) /
+    64	                    comm->graphs[algo].nChannels;
+    65	    if (c == ncclFuncAllReduce) {
+    66	      intraBw *= 2.0f;
+    67	    } else {
+    68	      float ppn = comm->minLocalRanks;
+    69	      intraBw *= (ppn - 1) / ppn;
+    70	    }
+    71	    float interBw = comm->graphs[algo].bwInter * ((comm->nNodes <= 2 && algo == NCCL_ALGO_NVLS_TREE) ? 2 : 1);
+    72	    bw = std::min({intraBw, interBw,
+    73	                   algo == NCCL_ALGO_NVLS_TREE ? (float)perChMaxNVLSTreeBw : std::numeric_limits<float>::max()});
+    74	    bw = bw * effChannels;
+    75	
+    76	    if (comm->nNodes > 1 && algo == NCCL_ALGO_NVLS && (c == ncclFuncAllGather || c == ncclFuncReduceScatter)) {
+    77	      int nHeads = comm->collNetHeadsNum;
+    78	      if (c == ncclFuncAllGather && (!comm->ncclCollNet || !comm->ncclCollNet->iallgather)) {
+    79	        bw = -1.0;
+    80	        enabled[c] = 0; // Hard disable
+    81	      }
+    82	      if (c == ncclFuncReduceScatter && (!comm->ncclCollNet || !comm->ncclCollNet->ireducescatter)) {
+    83	        bw = -1.0;
+    84	        enabled[c] = 0; // Hard disable
+    85	      }
+    86	      if (bw > 0.0f) {
+    87	        for (int r = 0; r < comm->nRanks; r++) {
+    88	          int node = comm->rankToNode[r];
+    89	          if (comm->nodeRanks[node].localRanks > nHeads) {
+    90	            bw = -1.0;
+    91	            enabled[c] = 0; // Hard disable
+    92	            break;
+    93	          }
+    94	        }
+    95	      }
+    96	    }
+    97	
+    98	    comm->tuningContext.generalBandwidths[c][algo][proto] = c == ncclFuncAllReduce ? bw * comm->nRanks / nSteps : bw;
+    99	    comm->tuningContext.generalLatencies[c][algo][proto] =
+   100	      comm->tuningContext.tuningConstants.baseLatencies[algo][proto];
+   101	
+   102	    int intraHw, interHw;
+   103	    ncclTuningGetHwIndexes(comm, algo, &intraHw, &interHw);
+   104	    float intraLat = comm->tuningContext.tuningConstants.hwLatencies[intraHw][algo][proto];
+   105	    // With ppn=1 latencies are fully exposed, use the Tree network latency
+   106	    float interLat =
+   107	      comm->nNodes == 1 ? intraLat : comm->tuningContext.tuningConstants.hwLatencies[interHw][algo][proto];
+   108	    interLat += comm->graphs[algo].latencyInter;
+   109	    // Also add the flush extra latency
+   110	    if (proto == NCCL_PROTO_SIMPLE) interLat += comm->graphs[algo].latencyInter;
+   111	    if (algo == NCCL_ALGO_NVLS) {
+   112	      comm->tuningContext.generalLatencies[c][algo][proto] = intraLat;
+   113	      if (comm->nNodes > 1) comm->tuningContext.generalLatencies[c][algo][proto] += interLat;
+   114	      // CTA-limited ReduceScatter also runs slower than the flat NVLS latency (measured on GB200/GB300, 32 GPUs).
+   115	      if (ctaLimited && c == ncclFuncReduceScatter) comm->tuningContext.generalLatencies[c][algo][proto] += 5.0f;
+   116	    } else if (algo == NCCL_ALGO_NVLS_TREE) {
+   117	      comm->tuningContext.generalLatencies[c][algo][proto] += intraLat + 2 * log2i(comm->nNodes) * interLat;
+   118	    }
+   119	  }
+   120	  return ret;
+   121	}
+   122	
+   123	ncclResult_t ncclTuningNvlsModelSim(struct ncclTuningInput_t* const inputs, struct ncclTuningResult_t* const tuning,
+   124	                                    struct ncclTuningModelState* /*internal*/) {
+   125	  ncclResult_t ret = ncclSuccess;
+   126	  float lat = inputs->comm->tuningContext.generalLatencies[inputs->func][tuning->algo][tuning->proto];
+   127	  float bw = inputs->comm->tuningContext.generalBandwidths[inputs->func][tuning->algo][tuning->proto];
+   128	  if (bw == -1.0f) {
+   129	    tuning->valid = 0;
+   130	    tuning->timeUs = -1.0;
+   131	    return ret;
+   132	  }
+   133	  int nvlsSupport = inputs->nvlsSupport;
+   134	  if (!nvlsSupport) {
+   135	    tuning->valid = 0;
+   136	    tuning->timeUs = -1.0;
+   137	    return ret;
+   138	  }
+   139	  if (inputs->func != ncclFuncAllReduce && inputs->comm->graphs[tuning->algo].nChannels > NCCL_MAX_NVLS_ARITY) {
+   140	    tuning->valid = 0;
+   141	    tuning->timeUs = -1.0;
+   142	    return ret;
+   143	  }
+   144	  if (inputs->func != ncclFuncAllReduce && inputs->comm->localRanks > NCCL_MAX_NVLS_ARITY) {
+   145	    tuning->valid = 0;
+   146	    tuning->timeUs = -1.0;
+   147	    return ret;
+   148	  }
+   149	  if (tuning->algo == NCCL_ALGO_NVLS && !inputs->collNetSupport && inputs->comm->nNodes > 1) {
+   150	    tuning->valid = 0;
+   151	    tuning->timeUs = -1.0;
+   152	    return ret;
+   153	  }
+   154	
+   155	  int logSize = log2i(inputs->nBytes >> 6);
+   156	  bool nvlsTreeCorrection = tuning->algo == NCCL_ALGO_NVLS_TREE && inputs->func == ncclFuncAllReduce && logSize >= 0 &&
+   157	                            logSize < 24 && inputs->comm->minCompCap >= 100;
+   158	  // On two-node ARM systems, apply the correction below 64 MiB, or below 512 MiB for PIX.
+   159	  if (nvlsTreeCorrection &&
+   160	      (inputs->comm->cpuArch == NCCL_TOPO_CPU_ARCH_X86 ||
+   161	       (inputs->comm->cpuArch == NCCL_TOPO_CPU_ARCH_ARM && inputs->comm->minNetBw >= 96.0f &&
+   162	        inputs->comm->minLocalRanks == 4 && inputs->comm->maxLocalRanks == 4 &&
+   163	        (inputs->nBytes < 64 * 1024 * 1024 || inputs->comm->nNodes > 2 ||
+   164	         (inputs->comm->graphs[tuning->algo].typeInter == PATH_PIX && inputs->nBytes < 512 * 1024 * 1024)))))
+   165	    bw *= treeCorrectionFactor[tuning->proto][logSize];
+   166	  tuning->timeUs = ncclTuningGetTime(inputs, tuning->algo, lat, bw);
+   167	  return ret;
+   168	}

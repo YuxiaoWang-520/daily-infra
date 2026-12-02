@@ -1,0 +1,30 @@
+{
+  "repository": "https://github.com/NVIDIA/nccl.git",
+  "branch": "origin/master",
+  "tag": "v2.32.7-1",
+  "commit_sha": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+  "commit_date": "2026-11-23T16:38:49-08:00",
+  "commit_subject": "Merge v2.32.7-1 release into master",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0 (with BSD-3-Clause portions; see LICENSE.txt)",
+  "notes": "In v2.32.7-1, NCCL refactored historical src/graph/tuning.cc (ncclTopoTuneModel / ncclTopoGetAlgoTime, whose forward declarations still appear in src/include/graph.h:219-220) into modular src/tuning/ (tuning.cc, cost_model.cc, ring.cc, tree.cc, nvls.cc, tuning_general.cc, model.h).",
+  "snippets": [
+    "LICENSE.txt",
+    "trees.cc-L1-L112.txt",
+    "cost_model.cc-L123-L275.txt",
+    "ring.cc-L21-L142.txt",
+    "tree.cc-L11-L84.txt",
+    "nvls.cc-L12-L168.txt",
+    "tuning_general.cc-L18-L73.txt",
+    "tuning.cc-L42-L241.txt",
+    "model.h-L30-L42.txt",
+    "search.cc-L1245-L1527.txt",
+    "task_pretuning.cc-L24-L87.txt",
+    "enqueue.cc-L2260-L2295.txt",
+    "graph.h-L119-L222.txt",
+    "paths.cc-L487-L579.txt",
+    "net.cc-L322-L400.txt",
+    "init.cc-L1443-L1528.txt",
+    "protocols-ll-ll128-simple.txt"
+  ]
+}

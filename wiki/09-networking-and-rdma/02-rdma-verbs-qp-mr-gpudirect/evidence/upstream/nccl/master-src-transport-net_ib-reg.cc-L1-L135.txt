@@ -1,0 +1,139 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/reg.cc#L1-L135
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+    1: /*************************************************************************
+    2:  * SPDX-FileCopyrightText: Copyright (c) 2016-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+    3:  * SPDX-License-Identifier: Apache-2.0
+    4:  *
+    5:  * See LICENSE.txt for more license information
+    6:  *************************************************************************/
+    7: 
+    8: #include "common.h"
+    9: 
+   10: ncclResult_t ncclIbRegMrDmaBufInternal2(ncclIbNetCommDevBase* base, void* data, size_t size, int type, uint64_t offset,
+   11:                                         int fd, uint64_t mrFlags, ibv_mr** mhandle) {
+   12:   static thread_local uintptr_t pageSize = 0;
+   13:   if (pageSize == 0) pageSize = sysconf(_SC_PAGESIZE);
+   14:   struct ncclIbMrCache* cache = &ncclIbDevs[base->ibDevN].mrCache;
+   15:   uintptr_t addr = (uintptr_t)data & -pageSize;
+   16:   size_t pages = ((uintptr_t)data + size - addr + pageSize - 1) / pageSize;
+   17:   std::lock_guard<std::mutex> lock(ncclIbDevs[base->ibDevN].mutex);
+   18:   for (int slot = 0; /*true*/; slot++) {
+   19:     if (slot == cache->population || addr < cache->slots[slot].addr) {
+   20:       // didn't find in cache
+   21:       if (cache->population == cache->capacity) {
+   22:         // must grow cache
+   23:         cache->capacity = cache->capacity < 32 ? 32 : 2 * cache->capacity;
+   24:         NCCLCHECK(ncclRealloc(&cache->slots, cache->population, cache->capacity));
+   25:       }
+   26:       // Deregister / register
+   27:       struct ibv_mr* mr;
+   28:       unsigned int flags =
+   29:         IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_REMOTE_ATOMIC;
+   30:       bool relaxedOrdering = ncclIbRelaxedOrderingEnabled && (mrFlags & NCCL_NET_MR_FLAG_FORCE_SO) == 0;
+   31:       if (relaxedOrdering) flags |= IBV_ACCESS_RELAXED_ORDERING;
+   32:       if (fd != -1) {
+   33:         /* DMA-BUF support */
+   34:         if (!ncclIbDevs[base->ibDevN].capsProvider.mlx5.dataDirect) {
+   35:           NCCLCHECK(wrap_ibv_reg_dmabuf_mr(&mr, base->pd, offset, pages * pageSize, addr, fd, flags));
+   36:         } else {
+   37:           NCCLCHECK(wrap_mlx5dv_reg_dmabuf_mr(&mr, base->pd, offset, pages * pageSize, addr, fd, flags,
+   38:                                               MLX5DV_REG_DMABUF_ACCESS_DATA_DIRECT));
+   39:         }
+   40:       } else {
+   41:         if (relaxedOrdering) {
+   42:           // Use IBVERBS_1.8 API - needed for IBV_ACCESS_RELAXED_ORDERING support
+   43:           NCCLCHECK(wrap_ibv_reg_mr_iova2(&mr, base->pd, (void*)addr, pages * pageSize, addr, flags));
+   44:         } else {
+   45:           NCCLCHECK(wrap_ibv_reg_mr(&mr, base->pd, (void*)addr, pages * pageSize, flags));
+   46:         }
+   47:       }
+   48:       TRACE(NCCL_INIT | NCCL_NET, "regAddr=0x%lx size=%lld rkey=0x%x lkey=0x%x fd=%d", (unsigned long)addr,
+   49:             (long long)pages * pageSize, mr->rkey, mr->lkey, fd);
+   50:       if (slot != cache->population) {
+   51:         memmove(cache->slots + slot + 1, cache->slots + slot, (cache->population - slot) * sizeof(struct ncclIbMr));
+   52:       }
+   53:       cache->slots[slot].addr = addr;
+   54:       cache->slots[slot].pages = pages;
+   55:       cache->slots[slot].refs = 1;
+   56:       cache->slots[slot].mr = mr;
+   57:       cache->population += 1;
+   58:       *mhandle = mr;
+   59:       return ncclSuccess;
+   60:     } else if ((addr >= cache->slots[slot].addr) &&
+   61:                ((addr - cache->slots[slot].addr) / pageSize + pages) <= cache->slots[slot].pages) {
+   62:       cache->slots[slot].refs += 1;
+   63:       *mhandle = cache->slots[slot].mr;
+   64:       return ncclSuccess;
+   65:     }
+   66:   }
+   67:   return ncclSuccess;
+   68: }
+   69: 
+   70: /* DMA-BUF support */
+   71: ncclResult_t ncclIbRegMrDmaBufInternal(void* comm, void* data, size_t size, int type, uint64_t offset, int fd,
+   72:                                        uint64_t mrFlags, void** mhandle) {
+   73:   ncclResult_t ret = ncclSuccess;
+   74:   if (size == 0) {
+   75:     WARN("NET/IB: Invalid memory registration size %zu, expected > 0", size);
+   76:     return ncclInternalError;
+   77:   }
+   78:   struct ncclIbNetCommBase* base = (struct ncclIbNetCommBase*)comm;
+   79:   struct ncclIbMrHandle* mhandleWrapper = (struct ncclIbMrHandle*)malloc(sizeof(struct ncclIbMrHandle));
+   80:   for (int i = 0; i < base->vProps.ndevs; i++) {
+   81:     // Each ncclIbNetCommDevBase is at different offset in send and recv netComms
+   82:     struct ncclIbNetCommDevBase* devComm = ncclIbGetNetCommDevBase(base, i);
+   83:     NCCLCHECKGOTO(ncclIbRegMrDmaBufInternal2(devComm, data, size, type, offset, fd, mrFlags, mhandleWrapper->mrs + i),
+   84:                   ret, fail);
+   85:   }
+   86:   *mhandle = (void*)mhandleWrapper;
+   87: exit:
+   88:   return ret;
+   89: fail:
+   90:   free(mhandleWrapper);
+   91:   goto exit;
+   92: }
+   93: 
+   94: ncclResult_t ncclIbRegMrDmaBuf(void* comm, void* data, size_t size, int type, uint64_t offset, int fd, void** mhandle) {
+   95:   return ncclIbRegMrDmaBufInternal(comm, data, size, type, offset, fd, 0ULL, mhandle);
+   96: }
+   97: 
+   98: ncclResult_t ncclIbRegMr(void* comm, void* data, size_t size, int type, void** mhandle) {
+   99:   return ncclIbRegMrDmaBufInternal(comm, data, size, type, 0ULL, -1, 0, mhandle);
+  100: }
+  101: 
+  102: ncclResult_t ncclIbDeregMrInternal(ncclIbNetCommDevBase* base, ibv_mr* mhandle) {
+  103:   struct ncclIbMrCache* cache = &ncclIbDevs[base->ibDevN].mrCache;
+  104:   std::lock_guard<std::mutex> lock(ncclIbDevs[base->ibDevN].mutex);
+  105:   for (int i = 0; i < cache->population; i++) {
+  106:     if (mhandle == cache->slots[i].mr) {
+  107:       if (0 == --cache->slots[i].refs) {
+  108:         memmove(&cache->slots[i], &cache->slots[--cache->population], sizeof(struct ncclIbMr));
+  109:         if (cache->population == 0) {
+  110:           free(cache->slots);
+  111:           cache->slots = NULL;
+  112:           cache->capacity = 0;
+  113:         }
+  114:         NCCLCHECK(wrap_ibv_dereg_mr(mhandle));
+  115:       }
+  116:       return ncclSuccess;
+  117:     }
+  118:   }
+  119:   WARN("NET/IB: could not find mr %p inside cache of %d entries", mhandle, cache->population);
+  120:   return ncclInternalError;
+  121: }
+  122: 
+  123: ncclResult_t ncclIbDeregMr(void* comm, void* mhandle) {
+  124:   if (mhandle == NULL) return ncclSuccess;
+  125: 
+  126:   struct ncclIbMrHandle* mhandleWrapper = (struct ncclIbMrHandle*)mhandle;
+  127:   struct ncclIbNetCommBase* base = (struct ncclIbNetCommBase*)comm;
+  128:   for (int i = 0; i < base->vProps.ndevs; i++) {
+  129:     // Each ncclIbNetCommDevBase is at different offset in send and recv netComms
+  130:     struct ncclIbNetCommDevBase* devComm = ncclIbGetNetCommDevBase(base, i);
+  131:     NCCLCHECK(ncclIbDeregMrInternal(devComm, mhandleWrapper->mrs[i]));
+  132:   }
+  133:   free(mhandleWrapper);
+  134:   return ncclSuccess;
+  135: }

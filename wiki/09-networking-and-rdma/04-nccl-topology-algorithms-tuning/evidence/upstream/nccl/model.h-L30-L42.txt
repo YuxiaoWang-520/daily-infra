@@ -1,0 +1,16 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/tuning/model.h#L30-L42
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/tuning/model.h (lines 30-42)
+
+    30	// NVLS efficiency factor.
+    31	static const float nvlsEfficiency[NCCL_NUM_COMPCAPS] = {
+    32	  0.0f, // Volta
+    33	  0.0f, // Ampere
+    34	  0.85f, // Hopper
+    35	  0.74f, // Blackwell
+    36	  0.87f, // Rubin
+    37	};
+    38	
+    39	inline float ncclTuningProtoBWFactor(int proto) {
+    40	  return (proto == NCCL_PROTO_LL) ? 0.5f : (proto == NCCL_PROTO_LL128) ? 120.0f / 128.0f : 1.0f;
+    41	}
+    42	

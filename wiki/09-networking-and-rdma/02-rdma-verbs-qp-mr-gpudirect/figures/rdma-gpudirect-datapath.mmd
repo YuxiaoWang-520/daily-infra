@@ -1,0 +1,26 @@
+flowchart TB
+    subgraph S1["路径 A：传统 TCP/IP Socket（GPU 通信经历多次拷贝与内核中断）"]
+        direction LR
+        A1["发送端 GPU HBM"] -->|"拷贝 1：PCIe D2H"| A2["用户态锁页 Host DRAM"]
+        A2 -->|"拷贝 2：syscall + CPU memcpy"| A3["内核态 sk_buff（TCP/IP 协议栈）"]
+        A3 -->|"DMA 1：NIC 读取"| A4["物理网线 400 Gbps"]
+        A4 -->|"DMA 2 + 软中断 softirq"| A5["接收端内核 sk_buff"]
+        A5 -->|"拷贝 3：syscall + CPU memcpy"| A6["接收端用户态 Host DRAM"]
+        A6 -->|"拷贝 4：PCIe H2D"| A7["接收端 GPU HBM"]
+    end
+
+    subgraph S2["路径 B：主机中转 RDMA（内核旁路，但仍经 Host DRAM 中转）"]
+        direction LR
+        B1["发送端 GPU HBM"] -->|"拷贝 1：PCIe D2H"| B2["锁页 Host MR（lkey）"]
+        B2 -->|"NIC DMA 零内核拷贝"| B3["物理网线（IB / RoCEv2）"]
+        B3 -->|"NIC DMA 直写（rkey）"| B4["接收端锁页 Host MR"]
+        B4 -->|"拷贝 2：PCIe H2D"| B5["接收端 GPU HBM"]
+    end
+
+    subgraph S3["路径 C：GPUDirect RDMA + NCCL RDMA_WRITE_WITH_IMM（零主机数据拷贝）"]
+        direction LR
+        C1["发送端 GPU HBM（dma-buf / peermem MR, lkey）"] -->|"PCIe Switch P2P DMA（绕过 CPU 与 Host DRAM）"| C2["发送端 RNIC（RC QP SQ）"]
+        C2 -->|"RoCEv2 UDP/4791 或 IB 硬件卸载"| C3["接收端 RNIC（校验 rkey / PD / 越界）"]
+        C3 -->|"PCIe Switch P2P DMA 直写 BAR1"| C4["接收端 GPU HBM（目标 VA）"]
+        C3 -.->|"消耗 0 字节 Recv WR 并写入 32 位 imm_data"| C5["接收端 CQ（用户态 poll_cq 感知完成）"]
+    end

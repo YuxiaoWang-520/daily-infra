@@ -1,0 +1,45 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/common.h#L447-L487
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  447: // Each request is transferred over all devices, and depending on the
+  448: // "splitDataOnQps" configuration parameter, a request may be transferred over
+  449: // a single QP per device or on all QPs of each device.
+  450: static inline ncclResult_t ncclIbCommBaseGetNqpsPerRequest(struct ncclIbNetCommBase* baseComm, int* nQps) {
+  451:   if (nQps == NULL) {
+  452:     WARN("NET/IB: nQps output parameter is NULL");
+  453:     return ncclInternalError;
+  454:   }
+  455:   if (baseComm->nDataQps == -1) {
+  456:     WARN("NET/IB: nDataQps is not initialized");
+  457:     return ncclInternalError;
+  458:   }
+  459:   if (baseComm->nqps == -1) {
+  460:     WARN("NET/IB: nqps is not initialized");
+  461:     return ncclInternalError;
+  462:   }
+  463:   *nQps = (baseComm->splitDataOnQps == 1) ? baseComm->nqps : baseComm->nDataQps;
+  464:   return ncclSuccess;
+  465: }
+  466: 
+  467: // The function selects the QP to be used for the request. The QP selected
+  468: // based on the request ID and also based on the provided QP index. A request
+  469: // can be posted on multiple QPs. For example, if a request is posted on 4
+  470: // QPs, this function should be called 4 times, each time with a different
+  471: // qpIndex, ranging from 0 to 3.
+  472: // The function outputs the selected QP in the outQp argument and populates the
+  473: // outQpIndex argument with the index of the selected QP. Note that the
+  474: // outQpIndex is the index of the QP in the base::qps[] array.
+  475: static inline ncclResult_t ncclIbCommBaseGetQpForRequest(struct ncclIbNetCommBase* baseComm, const uint64_t id,
+  476:                                                          const uint8_t qpIndex, ncclIbQp** outQp, int* outQpIndex) {
+  477:   int nQps = 0;
+  478:   NCCLCHECK(ncclIbCommBaseGetNqpsPerRequest(baseComm, &nQps));
+  479:   *outQpIndex = (id * nQps + qpIndex) % baseComm->nqps;
+  480:   *outQp = baseComm->activeQps[*outQpIndex];
+  481:   if (*outQp == NULL) {
+  482:     WARN("NET/IB: QP is NULL for request id %lu, QP index %d", id, *outQpIndex);
+  483:     return ncclInternalError;
+  484:   }
+  485:   return ncclSuccess;
+  486: }
+  487: 

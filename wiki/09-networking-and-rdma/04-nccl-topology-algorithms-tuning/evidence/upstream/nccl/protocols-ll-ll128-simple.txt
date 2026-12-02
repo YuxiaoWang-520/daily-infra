@@ -1,0 +1,135 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/include/nccl_device/impl/ll__types.h
+
+     1	/*************************************************************************
+     2	 * SPDX-FileCopyrightText: Copyright (c) 2015-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+     3	 * SPDX-License-Identifier: Apache-2.0
+     4	 *
+     5	 * See LICENSE.txt for more license information
+     6	 *************************************************************************/
+     7	
+     8	#ifndef NCCL_DEVICE_LL__TYPES_H_
+     9	#define NCCL_DEVICE_LL__TYPES_H_
+    10	
+    11	#include "core__types.h"
+    12	
+    13	#if __cplusplus
+    14	union ncclLLFifoLine {
+    15	  // Flags follow data so that a partial network receive cannot expose a flag before its data. This assumes
+    16	  // contiguous network writes or eight-byte write atomicity.
+    17	  struct {
+    18	    uint32_t data1;
+    19	    uint32_t flag1;
+    20	    uint32_t data2;
+    21	    uint32_t flag2;
+    22	  };
+    23	  uint64_t v[2];
+    24	  int4 i4;
+    25	};
+    26	static_assert(sizeof(ncclLLFifoLine) == 16, "Unexpected LL FIFO-line size");
+    27	#endif
+    28	
+    29	#define NCCL_LL_LINES_PER_THREAD 8
+    30	#ifdef TEST_LL_CLEANUP
+    31	#define NCCL_LL_CLEAN_MASK 0x078 // Set to 0x100 to disable cleanup.
+    32	#define NCCL_LL_FLAG_MAX 0x100
+    33	#define NCCL_LL_FLAG(a) ((uint32_t)((a) % NCCL_LL_FLAG_MAX))
+    34	#else
+    35	#define NCCL_LL_CLEAN_MASK 0x7ffffff8
+    36	#define NCCL_LL_FLAG(a) ((uint32_t)(a))
+    37	#endif
+    38	
+    39	#endif // NCCL_DEVICE_LL__TYPES_H_
+
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/include/nccl_device/impl/ll128__types.h
+
+     1	/*************************************************************************
+     2	 * SPDX-FileCopyrightText: Copyright (c) 2015-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+     3	 * SPDX-License-Identifier: Apache-2.0
+     4	 *
+     5	 * See LICENSE.txt for more information
+     6	 *************************************************************************/
+     7	
+     8	#ifndef NCCL_DEVICE_LL128__TYPES_H_
+     9	#define NCCL_DEVICE_LL128__TYPES_H_
+    10	
+    11	#include "core__types.h"
+    12	
+    13	#define NCCL_LL128_LINESIZE 128
+    14	#define NCCL_LL128_LINEELEMS (NCCL_LL128_LINESIZE / sizeof(uint64_t))
+    15	#define NCCL_LL128_DATAELEMS (NCCL_LL128_LINEELEMS - 1)
+    16	
+    17	#define NCCL_LL128_MAX_NTHREADS 640
+    18	#define NCCL_LL128_ELEMS_PER_THREAD 120
+    19	
+    20	#define NCCL_LL128_SHMEM_ELEMS_PER_THREAD 8
+    21	#define NCCL_LL128_SHMEM_SIZE (NCCL_LL128_SHMEM_ELEMS_PER_THREAD * NCCL_LL128_MAX_NTHREADS)
+    22	
+    23	#endif // NCCL_DEVICE_LL128__TYPES_H_
+
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/device/prims_ll.h#L102-L153
+
+   102	  __device__ uint64_t readLL(int offset, int i) {
+   103	    union ncclLLFifoLine* src = recvPtr(i) + offset;
+   104	    uint32_t flag = recvFlag(i);
+   105	    uint32_t data1, flag1, data2, flag2;
+   106	    int spins = 0;
+   107	    do {
+   108	      asm volatile("ld.volatile.global.v4.u32 {%0,%1,%2,%3}, [%4];"
+   109	                   : "=r"(data1), "=r"(flag1), "=r"(data2), "=r"(flag2)
+   110	                   : "l"(&src->i4)
+   111	                   : "memory");
+   112	      if (checkAbort(abort, 1, spins)) break;
+   113	    } while ((flag1 != flag) || (flag2 != flag));
+   114	    uint64_t val64 = data1 + (((uint64_t)data2) << 32);
+   115	    return val64;
+   116	  }
+   117	
+   118	  template <int BeginIx>
+   119	  __device__ void readLLBeginAll(int offset, ncclLLFifoLine (&line)[MaxRecv ? MaxRecv : 1]) {
+   120	    NVCC_PRAGMA_UNROLL_AUTO
+   121	    for (int i = BeginIx; i < MaxRecv; i++) {
+   122	      // Yes, for some template arguments this code will be unreachable.  That's fine.
+   123	      // coverity[dead_error_line]
+   124	      if (i < fan.nrecv()) {
+   125	        union ncclLLFifoLine* src = recvPtr(i) + offset;
+   126	        asm volatile("ld.volatile.global.v4.u32 {%0,%1,%2,%3}, [%4];"
+   127	                     : "=r"(line[i].data1), "=r"(line[i].flag1), "=r"(line[i].data2), "=r"(line[i].flag2)
+   128	                     : "l"(&src->i4)
+   129	                     : "memory");
+   130	      }
+   131	    }
+   132	  }
+   133	  __device__ uint64_t readLLFinish(int offset, ncclLLFifoLine (&line)[MaxRecv ? MaxRecv : 1], int i) {
+   134	    union ncclLLFifoLine* src = recvPtr(i) + offset;
+   135	    uint32_t flag = recvFlag(i);
+   136	    int spins = 0;
+   137	    while (line[i].flag1 != flag || line[i].flag2 != flag) {
+   138	      asm volatile("ld.volatile.global.v4.u32 {%0,%1,%2,%3}, [%4];"
+   139	                   : "=r"(line[i].data1), "=r"(line[i].flag1), "=r"(line[i].data2), "=r"(line[i].flag2)
+   140	                   : "l"(&src->i4)
+   141	                   : "memory");
+   142	      if (checkAbort(abort, 1, spins)) break;
+   143	    }
+   144	    uint64_t val64 = line[i].data1 + (((uint64_t)line[i].data2) << 32);
+   145	    return val64;
+   146	  }
+   147	
+   148	  __device__ void storeLL(union ncclLLFifoLine* dst, uint64_t val, uint32_t flag) {
+   149	    asm volatile("st.volatile.global.v4.u32 [%0], {%1,%2,%3,%4};" ::"l"(&dst->i4), "r"((uint32_t)val), "r"(flag),
+   150	                 "r"((uint32_t)(val >> 32)), "r"(flag)
+   151	                 : "memory");
+   152	  }
+   153	
+
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/device/prims_simple.h#L167-L176
+
+   167	  template <int Recv, int Send>
+   168	  inline __device__ void postPeer(bool dataStored) {
+   169	    if (flags & (Recv * RolePostRecv | Send * RolePostSend)) {
+   170	      step += StepPerSlice;
+   171	      if (Send && (flags & RolePostSend) && (dataStored || (flags & ConnFifoEnabled))) {
+   172	        fence_acq_rel_sys();
+   173	      }
+   174	      st_relaxed_sys_global(connStepPtr, step);
+   175	    }
+   176	  }

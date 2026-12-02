@@ -1,0 +1,107 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/include/graph.h#L119-L222
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/include/graph.h (lines 119-222)
+
+   119	// Local (myself)
+   120	#define PATH_LOC 0
+   121	
+   122	// Connection traversing NVLink
+   123	#define PATH_NVL 1
+   124	
+   125	// Connection through NVLink using an intermediate GPU
+   126	#define PATH_NVB 2
+   127	
+   128	// Connection through C2C
+   129	#define PATH_C2C 3
+   130	
+   131	// Connection traversing at most a single PCIe bridge
+   132	#define PATH_PIX 4
+   133	
+   134	// Connection traversing multiple PCIe bridges (without traversing the PCIe Host Bridge)
+   135	#define PATH_PXB 5
+   136	
+   137	// Connection between a GPU and a NIC using the C2C connection to the CPU and the PCIe connection to the NIC
+   138	#define PATH_P2C 6
+   139	
+   140	// Connection between a GPU and a NIC using an intermediate GPU. Used to enable rail-local, aggregated network
+   141	// send/recv operations.
+   142	#define PATH_PXN 7
+   143	
+   144	// Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)
+   145	#define PATH_PHB 8
+   146	
+   147	// Connection traversing PCIe as well as the SMP interconnect between NUMA nodes (e.g., QPI/UPI)
+   148	#define PATH_SYS 9
+   149	
+   150	// Connection through the network
+   151	#define PATH_NET 10
+   152	
+   153	// New type of path which should precede PATH_PIX
+   154	#define PATH_PORT PATH_NVL
+   155	
+   156	// Disconnected
+   157	#define PATH_DIS 11
+   158	extern const char* topoPathTypeStr[];
+   159	
+   160	// Init search. Needs to be done before calling ncclTopoCompute
+   161	ncclResult_t ncclTopoSearchInit(struct ncclTopoSystem* system);
+   162	
+   163	#define NCCL_TOPO_PATTERN_BALANCED_TREE \
+   164	  1   // Spread NIC traffic between two GPUs (Tree parent + one child on first
+   165	                                            // GPU, second child on second GPU)
+   166	#define NCCL_TOPO_PATTERN_SPLIT_TREE \
+   167	  2      // Spread NIC traffic between two GPUs (Tree parent on first GPU, tree
+   168	                                            // children on the second GPU)
+   169	#define NCCL_TOPO_PATTERN_TREE 3            // All NIC traffic going to/from the same GPU
+   170	#define NCCL_TOPO_PATTERN_RING 4            // Ring
+   171	#define NCCL_TOPO_PATTERN_NVLS 5            // NVLS+SHARP and NVLS+Tree
+   172	#define NCCL_TOPO_PATTERN_COLLNET_DIRECT 6  // Collnet Direct
+   173	struct ncclTopoGraph {
+   174	  // Input / output
+   175	  int id; // ring : 0, tree : 1, collnet : 2, nvls : 3, collnetDirect : 4
+   176	  int pattern;
+   177	  int crossNic;
+   178	  int collNet;
+   179	  int minChannels;
+   180	  int maxChannels;
+   181	  // Output
+   182	  int nChannels;
+   183	  int nCtasPerChannel;
+   184	  float bwIntra;
+   185	  float bwInter;
+   186	  float latencyInter;
+   187	  int typeIntra;
+   188	  int typeInter;
+   189	  int sameChannels;
+   190	  int nHops;
+   191	  int intra[MAXCHANNELS * NCCL_TOPO_MAX_NODES];
+   192	  int64_t inter[MAXCHANNELS * 2];
+   193	};
+   194	ncclResult_t ncclTopoCompute(struct ncclTopoSystem* system, struct ncclTopoGraph* graph);
+   195	
+   196	ncclResult_t ncclTopoPrintGraph(struct ncclTopoSystem* system, struct ncclTopoGraph* graph);
+   197	ncclResult_t ncclTopoDumpGraphs(struct ncclTopoSystem* system, int ngraphs, struct ncclTopoGraph** graphs);
+   198	
+   199	struct ncclTopoRanks {
+   200	  int crossNicRing;
+   201	  int ringRecv[MAXCHANNELS];
+   202	  int ringSend[MAXCHANNELS];
+   203	  int ringPrev[MAXCHANNELS];
+   204	  int ringNext[MAXCHANNELS];
+   205	  int treeToParent[MAXCHANNELS];
+   206	  int treeToChild0[MAXCHANNELS];
+   207	  int treeToChild1[MAXCHANNELS];
+   208	  int nvlsHeads[MAXCHANNELS];
+   209	  int nvlsHeadNum;
+   210	};
+   211	
+   212	ncclResult_t ncclTopoPreset(struct ncclComm* comm, struct ncclTopoGraph** graphs, struct ncclTopoRanks* topoRanks);
+   213	
+   214	ncclResult_t ncclTopoPostset(struct ncclComm* comm, int* firstRanks, int* treePatterns,
+   215	                             struct ncclTopoRanks** allTopoRanks, int* rings, struct ncclTopoGraph** graphs,
+   216	                             struct ncclComm* parent);
+   217	
+   218	ncclResult_t ncclTopoInitTunerConstants(struct ncclComm* comm);
+   219	ncclResult_t ncclTopoTuneModel(struct ncclComm* comm, int minCompCap, int maxCompCap, struct ncclTopoGraph** graphs);
+   220	ncclResult_t ncclTopoGetAlgoTime(struct ncclComm* comm, int coll, int algorithm, int protocol, size_t nBytes,
+   221	                                 int numPipeOps, float* time);
+   222	

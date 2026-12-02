@@ -1,0 +1,115 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/trees.cc#L1-L112
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/graph/trees.cc (lines 1-112)
+
+     1	/*************************************************************************
+     2	 * SPDX-FileCopyrightText: Copyright (c) 2016-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+     3	 * SPDX-License-Identifier: Apache-2.0
+     4	 *
+     5	 * See LICENSE.txt for more license information
+     6	 *************************************************************************/
+     7	
+     8	#include "nccl.h"
+     9	
+    10	#define RANK_TO_INDEX(r) (rank > root ? rank - 1 : rank)
+    11	
+    12	/* Btree which alternates leaves and nodes.
+    13	 * Assumes root is 0, which conveniently builds a tree on powers of two,
+    14	 * (because we have pow2-1 ranks) which lets us manipulate bits.
+    15	 * Find first non-zero bit, then :
+    16	 * Find the parent :
+    17	 *   xx01[0] -> xx10[0] (1,5,9 below) or xx00[0] if xx10[0] is out of bounds (13 below)
+    18	 *   xx11[0] -> xx10[0] (3,7,11 below)
+    19	 * Find the children :
+    20	 *   xx10[0] -> xx01[0] (2,4,6,8,10,12) or -1 (1,3,5,7,9,11,13)
+    21	 *   xx10[0] -> xx11[0] (2,4,6,8,10) or xx101[0] (12) or xx1001[0] ... or -1 (1,3,5,7,9,11,13)
+    22	 *
+    23	 * Illustration :
+    24	 * 0---------------8
+    25	 *          ______/ \______
+    26	 *         4               12
+    27	 *       /   \            /  \
+    28	 *     2       6       10     \
+    29	 *    / \     / \     /  \     \
+    30	 *   1   3   5   7   9   11    13
+    31	 */
+    32	ncclResult_t ncclGetBtree(int nranks, int rank, int* u, int* d0, int* d1, int* parentChildType) {
+    33	  int up, down0, down1;
+    34	  int bit;
+    35	  for (bit = 1; bit < nranks; bit <<= 1) {
+    36	    if (bit & rank) break;
+    37	  }
+    38	
+    39	  if (rank == 0) {
+    40	    *u = -1;
+    41	    *d0 = -1;
+    42	    // Child rank is > 0 so it has to be our child 1, not 0.
+    43	    *d1 = nranks > 1 ? bit >> 1 : -1;
+    44	    return ncclSuccess;
+    45	  }
+    46	
+    47	  up = (rank ^ bit) | (bit << 1);
+    48	  // if smaller than the parent, we are his first child, otherwise we're his second
+    49	  if (up >= nranks) up = (rank ^ bit);
+    50	  *parentChildType = (rank < up) ? 0 : 1;
+    51	  *u = up;
+    52	
+    53	  int lowbit = bit >> 1;
+    54	  // down0 is always within bounds
+    55	  down0 = lowbit == 0 ? -1 : rank - lowbit;
+    56	
+    57	  down1 = lowbit == 0 ? -1 : rank + lowbit;
+    58	  // Make sure down1 is within bounds
+    59	  while (down1 >= nranks) {
+    60	    down1 = lowbit == 0 ? -1 : rank + lowbit;
+    61	    lowbit >>= 1;
+    62	  }
+    63	  *d0 = down0;
+    64	  *d1 = down1;
+    65	
+    66	  return ncclSuccess;
+    67	}
+    68	
+    69	/* Build a double binary tree. Take the previous tree for the first tree.
+    70	 * For the second tree, we use a mirror tree (if nranks is even)
+    71	 *
+    72	 * 0---------------8                   3----------------11
+    73	 *          ______/ \                 / \______
+    74	 *         4         \               /         7
+    75	 *       /   \        \             /        /   \
+    76	 *     2       6       10         1        5      9
+    77	 *    / \     / \     /  \       / \      / \    / \
+    78	 *   1   3   5   7   9   11     0   2    4   6  8   10
+    79	 *
+    80	 * or shift it by one rank (if nranks is odd).
+    81	 *
+    82	 * 0---------------8            1---------------9
+    83	 *          ______/ \______              ______/ \______
+    84	 *         4               12           5                0
+    85	 *       /   \            /           /   \            /
+    86	 *     2       6       10           3       7       11
+    87	 *    / \     / \     /  \         / \     / \     /  \
+    88	 *   1   3   5   7   9   11       2   4   6   8  10   12
+    89	 */
+    90	ncclResult_t ncclGetDtree(int nranks, int rank, int* s0, int* d0_0, int* d0_1, int* parentChildType0, int* s1,
+    91	                          int* d1_0, int* d1_1, int* parentChildType1) {
+    92	  // First tree ... use a btree
+    93	  ncclGetBtree(nranks, rank, s0, d0_0, d0_1, parentChildType0);
+    94	  // Second tree ... mirror or shift
+    95	  if (nranks % 2 == 1) {
+    96	    // shift
+    97	    int shiftrank = (rank - 1 + nranks) % nranks;
+    98	    int u, d0, d1;
+    99	    ncclGetBtree(nranks, shiftrank, &u, &d0, &d1, parentChildType1);
+   100	    *s1 = u == -1 ? -1 : (u + 1) % nranks;
+   101	    *d1_0 = d0 == -1 ? -1 : (d0 + 1) % nranks;
+   102	    *d1_1 = d1 == -1 ? -1 : (d1 + 1) % nranks;
+   103	  } else {
+   104	    // mirror
+   105	    int u, d0, d1;
+   106	    ncclGetBtree(nranks, nranks - 1 - rank, &u, &d0, &d1, parentChildType1);
+   107	    *s1 = u == -1 ? -1 : nranks - 1 - u;
+   108	    *d1_0 = d0 == -1 ? -1 : nranks - 1 - d0;
+   109	    *d1_1 = d1 == -1 ? -1 : nranks - 1 - d1;
+   110	  }
+   111	  return ncclSuccess;
+   112	}

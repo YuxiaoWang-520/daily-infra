@@ -1,0 +1,33 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/init.cc#L704-L732
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  704: ncclResult_t ncclIbGetPhysProperties(int dev, ncclNetProperties_t* props) {
+  705:   struct ncclIbDev* ibDev = ncclIbDevs + dev;
+  706:   std::lock_guard<std::mutex> lock(ibDev->mutex);
+  707:   props->name = ibDev->devName;
+  708:   props->speed = ibDev->speed;
+  709:   props->pciPath = ibDev->pciPath;
+  710:   props->guid = ibDev->guid;
+  711:   props->ptrSupport = NCCL_PTR_HOST;
+  712:   if (ncclIbGdrSupport() == ncclSuccess) {
+  713:     props->ptrSupport |= NCCL_PTR_CUDA; // GDR support via nv_peermem
+  714:   }
+  715:   props->regIsGlobal = 1;
+  716:   if (ncclIbDmaBufSupport(dev) == ncclSuccess) {
+  717:     props->ptrSupport |= NCCL_PTR_DMABUF; // GDR support via DMA-BUF
+  718:   }
+  719:   props->forceFlush = 0;
+  720:   props->latency = 0; // Not set
+  721:   props->port = ibDev->portNum + ibDev->realPort;
+  722:   props->maxComms = ibDev->maxQp;
+  723:   props->maxRecvs = NCCL_NET_IB_MAX_RECVS;
+  724:   props->netDeviceType = NCCL_NET_DEVICE_HOST;
+  725:   props->netDeviceVersion = NCCL_NET_DEVICE_INVALID_VERSION;
+  726:   props->maxP2pBytes = NCCL_MAX_NET_SIZE_BYTES;
+  727:   props->maxCollBytes = MAX_COLLNET_SIZE;
+  728:   props->maxMultiRequestSize = 1;
+  729:   props->railId = ibDev->railId;
+  730:   props->planeId = ibDev->planeId;
+  731:   return ncclSuccess;
+  732: }

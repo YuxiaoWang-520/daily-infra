@@ -7,6 +7,10 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | `09.04` | — | [第 9 章](09-networking-and-rdma/README.md) | [NCCL 怎样探测拓扑并选择 Ring／Tree／NVLS 与 LL／Simple 协议，跨机带宽掉速时怎么定位调优？](09-networking-and-rdma/04-nccl-topology-algorithms-tuning/README.md) |
+| 2026-12-02 | `09.03` | — | [第 9 章](09-networking-and-rdma/README.md) | [RoCEv2 无损网络里 PFC、ECN／DCQCN 与多路径负载均衡怎样避免丢包、拥塞与死锁？](09-networking-and-rdma/03-lossless-network-pfc-ecn-load-balancing/README.md) |
+| 2026-12-02 | `09.02` | — | [第 9 章](09-networking-and-rdma/README.md) | [跨机通信为什么需要 RDMA（RoCE／IB），QP、MR 与 GPUDirect RDMA 怎样省去内核和 CPU 拷贝？](09-networking-and-rdma/02-rdma-verbs-qp-mr-gpudirect/README.md) |
+| 2026-12-02 | `09.01` | — | [第 9 章](09-networking-and-rdma/README.md) | [机内互联拓扑：PCIe、NVLink、NVSwitch 与 GPUDirect P2P 如何决定同机带宽与亲和放置？](09-networking-and-rdma/01-intranode-pcie-nvlink-nvswitch/README.md) |
 | 2026-12-02 | `04.09` | — | [第 4 章](04-inference-serving/README.md) | [投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](04-inference-serving/09-speculative-decoding-verification/README.md) |
 | 2026-12-02 | `04.08` | — | [第 4 章](04-inference-serving/README.md) | [Prefill 与 Decode 为什么要分离部署（PD Disaggregation），KV 传输瓶颈在哪里？](04-inference-serving/08-prefill-decode-disaggregation/README.md) |
 | 2026-12-02 | `04.07` | — | [第 4 章](04-inference-serving/README.md) | [在线推理压测怎样区分开环与闭环，吞吐和尾延迟为何可能误导容量规划？](04-inference-serving/07-serving-benchmark-open-vs-closed-loop/README.md) |

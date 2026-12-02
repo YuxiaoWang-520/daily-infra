@@ -1,0 +1,39 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/enqueue/enqueue.cc#L2260-L2295
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/enqueue/enqueue.cc (lines 2260-2295)
+
+  2260	  NCCLCHECK(ncclGetRegBuff(comm, info, &input.regBuff));
+  2261	  struct ncclTuningResult_t bestTuning = NCCL_TUNING_RESULT_INIT;
+  2262	  bestTuning.maxChannels = 0;
+  2263	  if (effAlgMask != 0) {
+  2264	    // User has set algSelection:
+  2265	    // The mask that matches nothing is a possible outcome, not necessarily an error.
+  2266	    // We suppress the error temporarily.
+  2267	    NOWARN(ncclTuningCompute(&input, &bestTuning), NCCL_TUNING);
+  2268	    if (bestTuning.algo == NCCL_ALGO_UNDEF) {
+  2269	      // If no algorithm is picked, it could be the provided algSelection is impossible, or a hard
+  2270	      // failure in ncclTuningCompute() (OOM, tuner plugin error, etc.).
+  2271	      // Recompute the full general menu with NCCLCHECK: a hard failure should recur
+  2272	      // and propagate from here.
+  2273	      // On success, we will determine if unmet algSelection is a hard error or soft error (fallback).
+  2274	      input.tuningMask = NCCL_TUNING_MASK_GENERAL_KERNELS;
+  2275	      bestTuning = NCCL_TUNING_RESULT_INIT;
+  2276	      bestTuning.maxChannels = 0;
+  2277	      NCCLCHECK(ncclTuningCompute(&input, &bestTuning));
+  2278	      if (info->forceAlgSelection) {
+  2279	        WARN("algSelection: no algorithm in the selected set is available for %s", ncclFuncToString(info->func));
+  2280	        return ncclInvalidArgument;
+  2281	      }
+  2282	      INFO(NCCL_TUNING, "algSelection: selected set unavailable for %s; falling back to automatic selection",
+  2283	           ncclFuncToString(info->func));
+  2284	    } else {
+  2285	      INFO(NCCL_TUNING, "algSelection: %s picked within the selected set",
+  2286	           ncclAlgNameForGeneral(bestTuning.algo, bestTuning.proto));
+  2287	    }
+  2288	  } else {
+  2289	    NCCLCHECK(ncclTuningCompute(&input, &bestTuning));
+  2290	  }
+  2291	  INFO(NCCL_TUNING, "Best tuning, algorithm, %s, protocol, %s", ncclAlgoToString(bestTuning.algo),
+  2292	       ncclProtoToString(bestTuning.proto));
+  2293	  info->algorithm = bestTuning.algo;
+  2294	  info->protocol = bestTuning.proto;
+  2295	  info->nWarps = bestTuning.nWarps;

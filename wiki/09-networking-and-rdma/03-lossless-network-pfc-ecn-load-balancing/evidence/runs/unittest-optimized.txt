@@ -1,0 +1,19 @@
+test_dcqcn_config_validation_including_oversized_dt (test_answers.TestExercise1HeadroomAndDcqcn.test_dcqcn_config_validation_including_oversized_dt) ... ok
+test_dcqcn_feature_flags_and_edge_modes (test_answers.TestExercise1HeadroomAndDcqcn.test_dcqcn_feature_flags_and_edge_modes) ... ok
+test_dcqcn_pfc_four_regimes_separation (test_answers.TestExercise1HeadroomAndDcqcn.test_dcqcn_pfc_four_regimes_separation) ... ok
+test_dcqcn_rate_increase_exact_fr_ai_hi_stages (test_answers.TestExercise1HeadroomAndDcqcn.test_dcqcn_rate_increase_exact_fr_ai_hi_stages) ... ok
+test_ecn_marking_probability_piecewise_and_bounds (test_answers.TestExercise1HeadroomAndDcqcn.test_ecn_marking_probability_piecewise_and_bounds) ... ok
+test_pfc_headroom_exact_100g_and_400g_values (test_answers.TestExercise1HeadroomAndDcqcn.test_pfc_headroom_exact_100g_and_400g_values) ... ok
+test_pfc_headroom_rejects_invalid_inputs (test_answers.TestExercise1HeadroomAndDcqcn.test_pfc_headroom_rejects_invalid_inputs) ... ok
+test_pfc_lag_and_rtt_off_by_one_sensitivity (test_answers.TestExercise1HeadroomAndDcqcn.test_pfc_lag_and_rtt_off_by_one_sensitivity) ... ok
+test_cli_export_and_safety_guards (test_answers.TestExercise2EcmpMultiQpSpraying.test_cli_export_and_safety_guards) ... ok
+test_ecmp_collision_probability_exact_values (test_answers.TestExercise2EcmpMultiQpSpraying.test_ecmp_collision_probability_exact_values) ... ok
+test_invalid_workload_and_routing_mode_rejected_early (test_answers.TestExercise2EcmpMultiQpSpraying.test_invalid_workload_and_routing_mode_rejected_early) ... ok
+test_multi_qp_monotonicity_rail_and_packet_spraying (test_answers.TestExercise2EcmpMultiQpSpraying.test_multi_qp_monotonicity_rail_and_packet_spraying) ... ok
+test_single_rail_alltoall_and_zero_jitter_spraying (test_answers.TestExercise2EcmpMultiQpSpraying.test_single_rail_alltoall_and_zero_jitter_spraying) ... ok
+test_starter_stubs_raise_not_implemented_and_fabric_validation (test_answers.TestExercise2EcmpMultiQpSpraying.test_starter_stubs_raise_not_implemented_and_fabric_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.368s
+
+OK

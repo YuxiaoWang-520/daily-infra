@@ -1,0 +1,121 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/p2p.cc#L275-L391
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  275: ncclResult_t ncclIbIsend(void* sendComm, void* data, size_t size, int tag, void* mhandle, void* phandle,
+  276:                          void** request) {
+  277:   struct ncclIbSendComm* comm = (struct ncclIbSendComm*)sendComm;
+  278:   if (comm->base.ready == 0) {
+  279:     WARN("NET/IB: ncclIbIsend() called when comm->base.ready == 0");
+  280:     *request = NULL;
+  281:     return ncclInternalError;
+  282:   }
+  283:   NCCLCHECK(ncclIbStatsCheckFatalCount(&comm->base.stats, __func__));
+  284: 
+  285:   struct ncclIbMrHandle* mhandleWrapper = (struct ncclIbMrHandle*)mhandle;
+  286: 
+  287:   // Wait for the receiver to have posted the corresponding receive
+  288:   int nreqs = 0;
+  289:   volatile struct ncclIbSendFifo* slots;
+  290: 
+  291:   int slot = comm->base.fifoHead % NET_IB_MAX_REQUESTS;
+  292:   struct ncclIbRequest** reqs = comm->sendReqs[slot];
+  293:   slots = comm->ctsFifo[slot];
+  294:   uint64_t idx = comm->base.fifoHead + 1;
+  295:   if (slots[0].idx != idx) {
+  296:     *request = NULL;
+  297:     return ncclSuccess;
+  298:   }
+  299:   // Order the nreqs load after the idx load above; on weakly ordered CPUs it could otherwise return a stale value.
+  300:   std::atomic_thread_fence(std::memory_order_acquire);
+  301:   nreqs = slots[0].nreqs;
+  302:   // Wait until all data has arrived
+  303:   for (int r = 1; r < nreqs; r++) {
+  304:     while (slots[r].idx != idx);
+  305:   }
+  306:   std::atomic_thread_fence(std::memory_order_seq_cst); // order the nreqsPtr load against tag/rkey/addr loads below
+  307:   for (int r = 0; r < nreqs; r++) {
+  308:     if (reqs[r] != NULL || slots[r].tag != tag) continue;
+  309: 
+  310:     if (size > slots[r].size) size = slots[r].size;
+  311:     // Sanity checks
+  312:     if (slots[r].addr == 0 || slots[r].rkeys[0] == 0) {
+  313:       char line[SOCKET_NAME_MAXLEN + 1];
+  314:       union ncclSocketAddress addr;
+  315:       ncclSocketGetAddr(&comm->base.sock, &addr);
+  316:       WARN("NET/IB : req %d/%d tag %x peer %s posted incorrect receive info: size %ld addr %lx rkeys[0]=%x", r, nreqs,
+  317:            tag, ncclSocketToString(&addr, line), slots[r].size, slots[r].addr, slots[r].rkeys[0]);
+  318:       return ncclInternalError;
+  319:     }
+  320: 
+  321:     int nqps = 0;
+  322:     NCCLCHECK(ncclIbCommBaseGetNqpsPerRequest(&comm->base, &nqps));
+  323:     if (nqps > NCCL_IB_MAX_QPS) {
+  324:       WARN("NET/IB: QP count %d exceeds maximum QP capacity %d", nqps, NCCL_IB_MAX_QPS);
+  325:       return ncclInternalError;
+  326:     }
+  327:     // Validate QPs before allocating the request.
+  328:     int qpDevIndexes[NCCL_IB_MAX_QPS];
+  329:     for (int i = 0; i < nqps; i++) {
+  330:       int qpIndex = -1;
+  331:       ncclIbQp* qp = NULL;
+  332:       NCCLCHECK(ncclIbCommBaseGetQpForRequest(&comm->base, comm->base.fifoHead, i, &qp, &qpIndex));
+  333:       qpDevIndexes[i] = qp->devIndex;
+  334:     }
+  335: 
+  336:     struct ncclIbRequest* req;
+  337:     NCCLCHECK(ncclIbGetRequest(&comm->base, &req));
+  338:     req->id = comm->base.fifoHead;
+  339:     req->type = NCCL_NET_IB_REQ_SEND;
+  340:     req->sock = &comm->base.sock;
+  341:     req->base = &comm->base;
+  342:     req->nreqs = nreqs;
+  343:     req->send.size = size;
+  344:     req->send.data = data;
+  345:     if (comm->base.resiliency) {
+  346:       memset(req->send.sentData, 0, sizeof(req->send.sentData));
+  347:     }
+  348:     if (r == 0) {
+  349:       memcpy(req->send.weights, comm->base.weights, sizeof(req->send.weights));
+  350:     }
+  351: #ifdef NCCL_ENABLE_NET_PROFILING
+  352:     req->pInfo[0].pHandle = phandle;
+  353: #endif
+  354: 
+  355:     // Populate events
+  356:     for (int i = 0; i < nqps; i++) {
+  357:       ncclIbAddEvent(req, qpDevIndexes[i]);
+  358:     }
+  359: 
+  360:     // Store all lkeys
+  361:     for (int i = 0; i < comm->base.vProps.ndevs; i++) {
+  362:       req->send.lkeys[i] = mhandleWrapper->mrs[i]->lkey;
+  363:     }
+  364: 
+  365:     // In case the sender will write the size of the send directly to the
+  366:     // receiver's memory, prepare the source buffer which will hold the sizes
+  367:     // and be sent to the receiver.
+  368:     comm->remCmplsRecords.elems[slot][r] = req->send.size;
+  369: 
+  370:     TRACE(NCCL_NET,
+  371:           "NET/IB: %s: Send request created (req=%p, comm=%p, id=%ld, slot=%d, reqIdx=%d, nreqs=%d, tag=%x, size=%ld, "
+  372:           "data=0x%016" PRIx64 ", mhandle=%p, size=%ld)",
+  373:           __func__, req, req->base, req->id, slot, r, nreqs, tag, size, (uint64_t)data, mhandle, size);
+  374: 
+  375:     *request = reqs[r] = req;
+  376: 
+  377:     comm->sendReqsCnt[slot]++;
+  378:     // If this is a multi-recv, send only when all requests have matched.
+  379:     if (comm->sendReqsCnt[slot] < nreqs) return ncclSuccess;
+  380: 
+  381:     TIME_START(0);
+  382:     NCCLCHECK(ncclIbMultiSend(comm, slot));
+  383: 
+  384:     comm->base.fifoHead++;
+  385:     TIME_STOP(0);
+  386:     return ncclSuccess;
+  387:   }
+  388: 
+  389:   *request = NULL;
+  390:   return ncclSuccess;
+  391: }

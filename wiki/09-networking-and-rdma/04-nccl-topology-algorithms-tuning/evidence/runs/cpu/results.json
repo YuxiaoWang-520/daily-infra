@@ -1,0 +1,966 @@
+{
+  "at": "2026-12-02T17:24:16.306082+08:00",
+  "environment": {
+    "python": "3.12.16 (main, Oct 26 2026, 11:31:43) [Clang 21.1.8 ]",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "stdlib_only": true
+  },
+  "exercise1": {
+    "collective_busbw_comparison": [
+      {
+        "collective": "AllReduce",
+        "n_ranks": 64,
+        "size_bytes": 536870912,
+        "time_us": 2900.0,
+        "correction_factor": 1.96875,
+        "algbw_gbps": 185.12790068965518,
+        "busbw_gbps": 364.47055448275864
+      },
+      {
+        "collective": "AllGather",
+        "n_ranks": 64,
+        "size_bytes": 536870912,
+        "time_us": 2900.0,
+        "correction_factor": 0.984375,
+        "algbw_gbps": 185.12790068965518,
+        "busbw_gbps": 182.23527724137932
+      },
+      {
+        "collective": "ReduceScatter",
+        "n_ranks": 64,
+        "size_bytes": 536870912,
+        "time_us": 2900.0,
+        "correction_factor": 0.984375,
+        "algbw_gbps": 185.12790068965518,
+        "busbw_gbps": 182.23527724137932
+      },
+      {
+        "collective": "Broadcast",
+        "n_ranks": 64,
+        "size_bytes": 536870912,
+        "time_us": 2900.0,
+        "correction_factor": 1.0,
+        "algbw_gbps": 185.12790068965518,
+        "busbw_gbps": 185.12790068965518
+      },
+      {
+        "collective": "AllToAll",
+        "n_ranks": 64,
+        "size_bytes": 536870912,
+        "time_us": 2900.0,
+        "correction_factor": 0.984375,
+        "algbw_gbps": 185.12790068965518,
+        "busbw_gbps": 182.23527724137932
+      }
+    ],
+    "allreduce_scale_studies": [
+      {
+        "n_ranks": 8,
+        "n_nodes": 1,
+        "nvls_supported": true,
+        "crossovers": [
+          {
+            "algorithm": "Ring",
+            "protocol": "LL",
+            "start_bytes": 0.0,
+            "end_bytes": 2087949.2737914587
+          },
+          {
+            "algorithm": "Tree",
+            "protocol": "LL128",
+            "start_bytes": 2087949.2737914587,
+            "end_bytes": 25228124.999999948
+          },
+          {
+            "algorithm": "Ring",
+            "protocol": "LL128",
+            "start_bytes": 25228124.999999948,
+            "end_bytes": 59400000.000000104
+          },
+          {
+            "algorithm": "Ring",
+            "protocol": "Simple",
+            "start_bytes": 59400000.000000104,
+            "end_bytes": null
+          }
+        ],
+        "probe_samples": [
+          {
+            "size_bytes": 4096,
+            "winner": {
+              "algorithm": "Ring",
+              "protocol": "LL",
+              "latency_us": 15.0,
+              "effective_busbw_gbps": 141.0,
+              "effective_algbw_gbps": 80.57142857142857,
+              "time_us": 15.050836879432625
+            }
+          },
+          {
+            "size_bytes": 65536,
+            "winner": {
+              "algorithm": "Ring",
+              "protocol": "LL",
+              "latency_us": 15.0,
+              "effective_busbw_gbps": 141.0,
+              "effective_algbw_gbps": 80.57142857142857,
+              "time_us": 15.813390070921987
+            }
+          },
+          {
+            "size_bytes": 1048576,
+            "winner": {
+              "algorithm": "Ring",
+              "protocol": "LL",
+              "latency_us": 15.0,
+              "effective_busbw_gbps": 141.0,
+              "effective_algbw_gbps": 80.57142857142857,
+              "time_us": 28.014241134751774
+            }
+          },
+          {
+            "size_bytes": 8388608,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 31.5,
+              "effective_busbw_gbps": 388.125,
+              "effective_algbw_gbps": 221.78571428571428,
+              "time_us": 69.32303123993559
+            }
+          },
+          {
+            "size_bytes": 67108864,
+            "winner": {
+              "algorithm": "Ring",
+              "protocol": "Simple",
+              "latency_us": 56.0,
+              "effective_busbw_gbps": 450.0,
+              "effective_algbw_gbps": 257.14285714285717,
+              "time_us": 316.97891555555555
+            }
+          },
+          {
+            "size_bytes": 268435456,
+            "winner": {
+              "algorithm": "Ring",
+              "protocol": "Simple",
+              "latency_us": 56.0,
+              "effective_busbw_gbps": 450.0,
+              "effective_algbw_gbps": 257.14285714285717,
+              "time_us": 1099.9156622222222
+            }
+          },
+          {
+            "size_bytes": 2147483648,
+            "winner": {
+              "algorithm": "Ring",
+              "protocol": "Simple",
+              "latency_us": 56.0,
+              "effective_busbw_gbps": 450.0,
+              "effective_algbw_gbps": 257.14285714285717,
+              "time_us": 8407.325297777777
+            }
+          }
+        ]
+      },
+      {
+        "n_ranks": 64,
+        "n_nodes": 8,
+        "nvls_supported": true,
+        "crossovers": [
+          {
+            "algorithm": "Tree",
+            "protocol": "LL",
+            "start_bytes": 0.0,
+            "end_bytes": 737978.494623656
+          },
+          {
+            "algorithm": "Tree",
+            "protocol": "LL128",
+            "start_bytes": 737978.494623656,
+            "end_bytes": 86535757.57575753
+          },
+          {
+            "algorithm": "NVLS_Tree",
+            "protocol": "Simple",
+            "start_bytes": 86535757.57575753,
+            "end_bytes": null
+          }
+        ],
+        "probe_samples": [
+          {
+            "size_bytes": 4096,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 45.199999999999996,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.77777777777778,
+              "time_us": 45.4304
+            }
+          },
+          {
+            "size_bytes": 65536,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 45.199999999999996,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.77777777777778,
+              "time_us": 48.886399999999995
+            }
+          },
+          {
+            "size_bytes": 1048576,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 82.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 175.23809523809524,
+              "time_us": 88.48372173913043
+            }
+          },
+          {
+            "size_bytes": 8388608,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 82.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 175.23809523809524,
+              "time_us": 130.36977391304347
+            }
+          },
+          {
+            "size_bytes": 67108864,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 82.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 175.23809523809524,
+              "time_us": 465.45819130434785
+            }
+          },
+          {
+            "size_bytes": 268435456,
+            "winner": {
+              "algorithm": "NVLS_Tree",
+              "protocol": "Simple",
+              "latency_us": 150.39999999999998,
+              "effective_busbw_gbps": 400.0,
+              "effective_algbw_gbps": 203.17460317460316,
+              "time_us": 1471.60576
+            }
+          },
+          {
+            "size_bytes": 2147483648,
+            "winner": {
+              "algorithm": "NVLS_Tree",
+              "protocol": "Simple",
+              "latency_us": 150.39999999999998,
+              "effective_busbw_gbps": 400.0,
+              "effective_algbw_gbps": 203.17460317460316,
+              "time_us": 10720.04608
+            }
+          }
+        ]
+      },
+      {
+        "n_ranks": 64,
+        "n_nodes": 8,
+        "nvls_supported": false,
+        "crossovers": [
+          {
+            "algorithm": "Tree",
+            "protocol": "LL",
+            "start_bytes": 0.0,
+            "end_bytes": 737978.494623656
+          },
+          {
+            "algorithm": "Tree",
+            "protocol": "LL128",
+            "start_bytes": 737978.494623656,
+            "end_bytes": 184771047.61904776
+          },
+          {
+            "algorithm": "Tree",
+            "protocol": "Simple",
+            "start_bytes": 184771047.61904776,
+            "end_bytes": 1345828571.428559
+          },
+          {
+            "algorithm": "Ring",
+            "protocol": "LL128",
+            "start_bytes": 1345828571.428559,
+            "end_bytes": 1634986666.6666691
+          },
+          {
+            "algorithm": "Ring",
+            "protocol": "Simple",
+            "start_bytes": 1634986666.6666691,
+            "end_bytes": null
+          }
+        ],
+        "probe_samples": [
+          {
+            "size_bytes": 4096,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 45.199999999999996,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.77777777777778,
+              "time_us": 45.4304
+            }
+          },
+          {
+            "size_bytes": 65536,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 45.199999999999996,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.77777777777778,
+              "time_us": 48.886399999999995
+            }
+          },
+          {
+            "size_bytes": 1048576,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 82.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 175.23809523809524,
+              "time_us": 88.48372173913043
+            }
+          },
+          {
+            "size_bytes": 8388608,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 82.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 175.23809523809524,
+              "time_us": 130.36977391304347
+            }
+          },
+          {
+            "size_bytes": 67108864,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 82.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 175.23809523809524,
+              "time_us": 465.45819130434785
+            }
+          },
+          {
+            "size_bytes": 268435456,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "Simple",
+              "latency_us": 148.4,
+              "effective_busbw_gbps": 368.0,
+              "effective_algbw_gbps": 186.9206349206349,
+              "time_us": 1584.4932173913046
+            }
+          },
+          {
+            "size_bytes": 2147483648,
+            "winner": {
+              "algorithm": "Ring",
+              "protocol": "Simple",
+              "latency_us": 819.28,
+              "effective_busbw_gbps": 400.0,
+              "effective_algbw_gbps": 203.17460317460316,
+              "time_us": 11388.926080000001
+            }
+          }
+        ]
+      },
+      {
+        "n_ranks": 512,
+        "n_nodes": 64,
+        "nvls_supported": true,
+        "crossovers": [
+          {
+            "algorithm": "Tree",
+            "protocol": "LL",
+            "start_bytes": 0.0,
+            "end_bytes": 1137661.511268228
+          },
+          {
+            "algorithm": "Tree",
+            "protocol": "LL128",
+            "start_bytes": 1137661.511268228,
+            "end_bytes": 178871175.9473404
+          },
+          {
+            "algorithm": "NVLS_Tree",
+            "protocol": "Simple",
+            "start_bytes": 178871175.9473404,
+            "end_bytes": null
+          }
+        ],
+        "probe_samples": [
+          {
+            "size_bytes": 4096,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 75.2,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.534246575342465,
+              "time_us": 75.4336
+            }
+          },
+          {
+            "size_bytes": 65536,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 75.2,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.534246575342465,
+              "time_us": 78.9376
+            }
+          },
+          {
+            "size_bytes": 1048576,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 75.2,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.534246575342465,
+              "time_us": 135.0016
+            }
+          },
+          {
+            "size_bytes": 8388608,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 133.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 172.8375733855186,
+              "time_us": 182.03463188405797
+            }
+          },
+          {
+            "size_bytes": 67108864,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 133.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 172.8375733855186,
+              "time_us": 521.7770550724638
+            }
+          },
+          {
+            "size_bytes": 268435456,
+            "winner": {
+              "algorithm": "NVLS_Tree",
+              "protocol": "Simple",
+              "latency_us": 275.79999999999995,
+              "effective_busbw_gbps": 400.0,
+              "effective_algbw_gbps": 200.3913894324853,
+              "time_us": 1615.3558400000002
+            }
+          },
+          {
+            "size_bytes": 2147483648,
+            "winner": {
+              "algorithm": "NVLS_Tree",
+              "protocol": "Simple",
+              "latency_us": 275.79999999999995,
+              "effective_busbw_gbps": 400.0,
+              "effective_algbw_gbps": 200.3913894324853,
+              "time_us": 10992.246720000001
+            }
+          }
+        ]
+      },
+      {
+        "n_ranks": 512,
+        "n_nodes": 64,
+        "nvls_supported": false,
+        "crossovers": [
+          {
+            "algorithm": "Tree",
+            "protocol": "LL",
+            "start_bytes": 0.0,
+            "end_bytes": 1137661.511268228
+          },
+          {
+            "algorithm": "Tree",
+            "protocol": "LL128",
+            "start_bytes": 1137661.511268228,
+            "end_bytes": 273498176.1252448
+          },
+          {
+            "algorithm": "Tree",
+            "protocol": "Simple",
+            "start_bytes": 273498176.1252448,
+            "end_bytes": 15011335013.698645
+          },
+          {
+            "algorithm": "Ring",
+            "protocol": "Simple",
+            "start_bytes": 15011335013.698645,
+            "end_bytes": null
+          }
+        ],
+        "probe_samples": [
+          {
+            "size_bytes": 4096,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 75.2,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.534246575342465,
+              "time_us": 75.4336
+            }
+          },
+          {
+            "size_bytes": 65536,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 75.2,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.534246575342465,
+              "time_us": 78.9376
+            }
+          },
+          {
+            "size_bytes": 1048576,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL",
+              "latency_us": 75.2,
+              "effective_busbw_gbps": 35.0,
+              "effective_algbw_gbps": 17.534246575342465,
+              "time_us": 135.0016
+            }
+          },
+          {
+            "size_bytes": 8388608,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 133.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 172.8375733855186,
+              "time_us": 182.03463188405797
+            }
+          },
+          {
+            "size_bytes": 67108864,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 133.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 172.8375733855186,
+              "time_us": 521.7770550724638
+            }
+          },
+          {
+            "size_bytes": 268435456,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "LL128",
+              "latency_us": 133.5,
+              "effective_busbw_gbps": 345.0,
+              "effective_algbw_gbps": 172.8375733855186,
+              "time_us": 1686.6082202898551
+            }
+          },
+          {
+            "size_bytes": 2147483648,
+            "winner": {
+              "algorithm": "Tree",
+              "protocol": "Simple",
+              "latency_us": 232.4,
+              "effective_busbw_gbps": 368.0,
+              "effective_algbw_gbps": 184.3600782778865,
+              "time_us": 11880.711652173914
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "exercise2": {
+    "hardware": {
+      "n_nodes": 8,
+      "gpus_per_node": 8,
+      "intra_nvlink_busbw_gbps": 450.0,
+      "node_aggregate_nic_busbw_gbps": 400.0,
+      "per_gpu_nic_busbw_gbps": 50.0,
+      "expected_min_channels": 8,
+      "expected_inter_path": "PIX",
+      "healthy_utilization_threshold": 0.8
+    },
+    "message_bytes": 536870912,
+    "scenarios": [
+      {
+        "scenario": "socket_fallback",
+        "diagnosis": {
+          "collective": "AllReduce",
+          "root_cause": "SOCKET_FALLBACK",
+          "secondary_findings": [
+            "PXB_SYS_MISMATCH"
+          ],
+          "relevant_ceiling_gbps": 400.0,
+          "ceiling_source": "INTER_NIC_NODE_AGGREGATE",
+          "measured_busbw_gbps": 12.4,
+          "utilization": 0.031,
+          "parsed_log": {
+            "network_plugin": "Socket",
+            "gdr_channel_count": 0,
+            "non_gdr_channel_count": 0,
+            "socket_channel_count": 1,
+            "graph_n_channels": 8,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "SYS",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 1.2,
+            "forced_algo": null,
+            "forced_proto": null,
+            "selected_algo": "Ring",
+            "selected_proto": "Simple",
+            "env_overrides": [
+              [
+                "NCCL_IB_DISABLE",
+                "1"
+              ]
+            ]
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "恢复 RDMA/IB 传输并排查为何回退到 NET/Socket",
+              "command_or_env": "unset NCCL_IB_DISABLE; ibv_devinfo -v; NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET",
+              "rationale": "日志出现 NET/Socket，跨机流量走了内核 TCP/IP 与主机拷贝，带宽通常跌至线速的 3%-15%。需检查 NCCL_IB_DISABLE、容器 /dev/infiniband 挂载与 rdma-core 库。"
+            },
+            {
+              "priority": 2,
+              "action": "显式绑定高速 RDMA HCA 与 RoCE GID 索引",
+              "command_or_env": "NCCL_IB_HCA=mlx5_0:1,mlx5_1:1,... NCCL_IB_GID_INDEX=3",
+              "rationale": "避免 NCCL 误选管理网口或错误 GID 导致建链失败后回退 Socket。"
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "gdr_disabled",
+        "diagnosis": {
+          "collective": "AllReduce",
+          "root_cause": "GDR_DISABLED",
+          "secondary_findings": [],
+          "relevant_ceiling_gbps": 400.0,
+          "ceiling_source": "INTER_NIC_NODE_AGGREGATE",
+          "measured_busbw_gbps": 135.0,
+          "utilization": 0.3375,
+          "parsed_log": {
+            "network_plugin": "IB",
+            "gdr_channel_count": 0,
+            "non_gdr_channel_count": 2,
+            "socket_channel_count": 0,
+            "graph_n_channels": 16,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "PIX",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 25.0,
+            "forced_algo": null,
+            "forced_proto": null,
+            "selected_algo": "NVLSTree",
+            "selected_proto": "Simple",
+            "env_overrides": [
+              [
+                "NCCL_NET_GDR_LEVEL",
+                "LOC"
+              ]
+            ]
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "开启 GPUDirect RDMA（消除 Host DRAM 二次拷贝）",
+              "command_or_env": "lsmod | grep nvidia_peermem; unset NCCL_NET_GDR_LEVEL (或显式设为 PXB/PIX)",
+              "rationale": "IB 通道未显示 /GDRDMA，NIC 无法直接 DMA 读写显存，数据必须经 PCIe 拷入 Host DRAM 再发送。需检查 nvidia-peermem / dma-buf 内核支持及 PCIe ACS 状态。"
+            },
+            {
+              "priority": 2,
+              "action": "用 NCCL_DEBUG_SUBSYS=NET,GRAPH 核实所有通道出现 /GDRDMA",
+              "command_or_env": "NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,GRAPH,NET all_reduce_perf",
+              "rationale": "确认所有 send/receive 通道均切换为 via NET/IB/<dev>/GDRDMA 后重测。"
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "pxb_sys_mismatch",
+        "diagnosis": {
+          "collective": "AllReduce",
+          "root_cause": "PXB_SYS_MISMATCH",
+          "secondary_findings": [
+            "GDR_DISABLED"
+          ],
+          "relevant_ceiling_gbps": 400.0,
+          "ceiling_source": "INTER_NIC_NODE_AGGREGATE",
+          "measured_busbw_gbps": 152.0,
+          "utilization": 0.38,
+          "parsed_log": {
+            "network_plugin": "IB",
+            "gdr_channel_count": 0,
+            "non_gdr_channel_count": 1,
+            "socket_channel_count": 0,
+            "graph_n_channels": 16,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "SYS",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 12.0,
+            "forced_algo": null,
+            "forced_proto": null,
+            "selected_algo": "Tree",
+            "selected_proto": "Simple",
+            "env_overrides": []
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "修复 GPU-NIC 拓扑亲和（typeInter=SYS，期望 PIX）",
+              "command_or_env": "nvidia-smi topo -m; NCCL_TOPO_DUMP_FILE=topo.xml",
+              "rationale": "GPU 到 NIC 路径退化为 SYS，跨越了额外 PCIe Switch 或 CPU NUMA 互连（UPI/QPI），不仅拉低吞吐，还会在距离大于 NCCL_NET_GDR_LEVEL（默认 PXB/P2C）时自动禁用 GDRDMA。"
+            },
+            {
+              "priority": 2,
+              "action": "核对容器设备映射、NCCL_IB_HCA 白名单与 PXN 设置",
+              "command_or_env": "unset NCCL_PXN_DISABLE; 核对 CUDA_VISIBLE_DEVICES 与同 PCIe Switch 本地 NIC 对齐",
+              "rationale": "保证每个 rank 优先经 PIX 本地轨出网，或允许 PXN 借 NVLink 代理出网。"
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "proto_override_mismatch",
+        "diagnosis": {
+          "collective": "AllReduce",
+          "root_cause": "PROTO_OVERRIDE_MISMATCH",
+          "secondary_findings": [],
+          "relevant_ceiling_gbps": 400.0,
+          "ceiling_source": "INTER_NIC_NODE_AGGREGATE",
+          "measured_busbw_gbps": 34.0,
+          "utilization": 0.085,
+          "parsed_log": {
+            "network_plugin": "IB",
+            "gdr_channel_count": 1,
+            "non_gdr_channel_count": 0,
+            "socket_channel_count": 0,
+            "graph_n_channels": 16,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "PIX",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 25.0,
+            "forced_algo": null,
+            "forced_proto": "LL",
+            "selected_algo": "Tree",
+            "selected_proto": "LL",
+            "env_overrides": [
+              [
+                "NCCL_PROTO",
+                "LL"
+              ]
+            ]
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "移除不当协议覆盖（当前强制/选中 LL）",
+              "command_or_env": "unset NCCL_PROTO NCCL_ALGO",
+              "rationale": "大消息阶段禁用 Simple 或强锁 LL（50% 载荷且受 llMaxBws 封顶）会严重损失吞吐；应交由 NCCL 代价模型自动切换 LL/LL128/Simple。"
+            },
+            {
+              "priority": 2,
+              "action": "开启 TUNING 子系统确认大消息回到 Simple 协议",
+              "command_or_env": "NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=TUNING",
+              "rationale": "核对大消息阶段 Best tuning 是否回到 Simple 与预期算法。"
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "under_channelled",
+        "diagnosis": {
+          "collective": "AllReduce",
+          "root_cause": "UNDER_CHANNELLED",
+          "secondary_findings": [],
+          "relevant_ceiling_gbps": 400.0,
+          "ceiling_source": "INTER_NIC_NODE_AGGREGATE",
+          "measured_busbw_gbps": 92.0,
+          "utilization": 0.23,
+          "parsed_log": {
+            "network_plugin": "IB",
+            "gdr_channel_count": 1,
+            "non_gdr_channel_count": 0,
+            "socket_channel_count": 0,
+            "graph_n_channels": 2,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "PIX",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 25.0,
+            "forced_algo": null,
+            "forced_proto": null,
+            "selected_algo": "Ring",
+            "selected_proto": "Simple",
+            "env_overrides": [
+              [
+                "NCCL_MAX_NCHANNELS",
+                "2"
+              ]
+            ]
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "解除过低通道数限制（nChannels=2，建议 >= 8）",
+              "command_or_env": "unset NCCL_MAX_NCHANNELS; NCCL_MIN_NCHANNELS=8",
+              "rationale": "通道数过少无法并行喂满多张 NIC 与 NVLink 链路；适度提高通道数可恢复聚合线速，但需关注对计算 SM 的占用平衡。"
+            },
+            {
+              "priority": 2,
+              "action": "按 2x 步长扫描 nChannels 观察 busbw 拐点与训练 MFU",
+              "command_or_env": "对比 NCCL_MIN_NCHANNELS=4/8/16 下 busbw 与 step time",
+              "rationale": "在喂满网卡线速与保留足够计算 SM 之间选取最小饱和通道数。"
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "external_fabric_congestion",
+        "diagnosis": {
+          "collective": "AllReduce",
+          "root_cause": "EXTERNAL_FABRIC_CONGESTION",
+          "secondary_findings": [],
+          "relevant_ceiling_gbps": 400.0,
+          "ceiling_source": "INTER_NIC_NODE_AGGREGATE",
+          "measured_busbw_gbps": 210.0,
+          "utilization": 0.525,
+          "parsed_log": {
+            "network_plugin": "IB",
+            "gdr_channel_count": 1,
+            "non_gdr_channel_count": 0,
+            "socket_channel_count": 0,
+            "graph_n_channels": 16,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "PIX",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 25.0,
+            "forced_algo": null,
+            "forced_proto": null,
+            "selected_algo": "NVLSTree",
+            "selected_proto": "Simple",
+            "env_overrides": []
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "转向底层 RoCEv2/IB 网络排查 PFC、ECN 与 ECMP 极化",
+              "command_or_env": "ethtool -S <iface> | grep -E 'pause|ecn|cnp|drop'; mlxlink -d <dev>",
+              "rationale": "NCCL 传输、GDRDMA、拓扑亲和、通道数与协议均正常，但实测 busbw 仍显著低于 NIC 线速，瓶颈在交换机拥塞控制（PFC 暂停帧、ECN/CNP 标记、丢包重传或 ECMP 碰撞，见第 09.03 节）。"
+            },
+            {
+              "priority": 2,
+              "action": "用双机点对点二分法隔离慢节点或慢交换机上联口",
+              "command_or_env": "同 Leaf 两机 -> 跨 Spine 两机逐对运行 all_reduce_perf",
+              "rationale": "先排除单卡/光模块误码降速，再排查跨 Spine 均衡与流控水线。"
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "healthy_allreduce_near_line_rate",
+        "diagnosis": {
+          "collective": "AllReduce",
+          "root_cause": "HEALTHY_NEAR_LINE_RATE",
+          "secondary_findings": [],
+          "relevant_ceiling_gbps": 400.0,
+          "ceiling_source": "INTER_NIC_NODE_AGGREGATE",
+          "measured_busbw_gbps": 364.0,
+          "utilization": 0.91,
+          "parsed_log": {
+            "network_plugin": "IB",
+            "gdr_channel_count": 1,
+            "non_gdr_channel_count": 0,
+            "socket_channel_count": 0,
+            "graph_n_channels": 16,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "PIX",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 25.0,
+            "forced_algo": null,
+            "forced_proto": null,
+            "selected_algo": "NVLSTree",
+            "selected_proto": "Simple",
+            "env_overrides": []
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "维持当前健康配置并固化基线档案",
+              "command_or_env": "记录当前 NCCL 版本、nccl-tests 曲线与 NCCL_TOPO_DUMP_FILE 作为基线",
+              "rationale": "传输、GDRDMA、拓扑亲和、通道数与实测利用率均处于健康线速区间。"
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "healthy_alltoall_per_gpu_nic_ceiling",
+        "diagnosis": {
+          "collective": "AllToAll",
+          "root_cause": "HEALTHY_NEAR_LINE_RATE",
+          "secondary_findings": [],
+          "relevant_ceiling_gbps": 50.0,
+          "ceiling_source": "INTER_NIC_PER_GPU",
+          "measured_busbw_gbps": 44.5,
+          "utilization": 0.89,
+          "parsed_log": {
+            "network_plugin": "IB",
+            "gdr_channel_count": 1,
+            "non_gdr_channel_count": 0,
+            "socket_channel_count": 0,
+            "graph_n_channels": 16,
+            "graph_type_intra": "NVL",
+            "graph_type_inter": "PIX",
+            "graph_bw_intra": 40.0,
+            "graph_bw_inter": 25.0,
+            "forced_algo": null,
+            "forced_proto": null,
+            "selected_algo": "Ring",
+            "selected_proto": "Simple",
+            "env_overrides": []
+          },
+          "remediations": [
+            {
+              "priority": 1,
+              "action": "维持当前健康配置并固化基线档案",
+              "command_or_env": "记录当前 NCCL 版本、nccl-tests 曲线与 NCCL_TOPO_DUMP_FILE 作为基线",
+              "rationale": "传输、GDRDMA、拓扑亲和、通道数与实测利用率均处于健康线速区间。"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

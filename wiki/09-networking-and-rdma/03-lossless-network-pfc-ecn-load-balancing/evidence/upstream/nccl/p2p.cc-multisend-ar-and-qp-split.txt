@@ -1,0 +1,204 @@
+### src/transport/net_ib/p2p.cc L13-L20
+   13: NCCL_PARAM(IbArThreshold, "IB_AR_THRESHOLD", -2);
+   14: int64_t ncclIbArThreshold = 8192;
+   15: 
+   16: // By default, use ncclIbRequestMatchingScheme::BY_INDEX matching scheme.
+   17: NCCL_PARAM(IbReceiverSideMatchingScheme, "IB_RECEIVER_SIDE_MATCHING_SCHEME", -2);
+   18: 
+   19: const char* ncclIbReqTypeStr[] = {"Unused", "Send", "Recv", "Flush", "IPut", "IGet"};
+   20: 
+### src/transport/net_ib/p2p.cc L80-L273
+   80: // The alignment for IB writes that is required to make LL and LL128 protocols work
+   81: #define IB_WRITE_CHUNK_ALIGNMENT 128
+   82: 
+   83: ncclResult_t ncclIbMultiSend(struct ncclIbSendComm* comm, int slot) {
+   84:   struct ncclIbRequest** reqs = comm->sendReqs[slot];
+   85:   volatile struct ncclIbSendFifo* slots = comm->ctsFifo[slot];
+   86:   int nreqs = slots[0].nreqs;
+   87:   if (nreqs > NCCL_NET_IB_MAX_RECVS) return ncclInternalError;
+   88: 
+   89:   TRACE(NCCL_NET, "NET/IB: %s: Posting a send request (req=%p, comm=%p, id=%ld, slot=%d, nreqs=%d)", __func__, reqs[0],
+   90:         reqs[0]->base, reqs[0]->id, slot, nreqs);
+   91: 
+   92:   int nqps = 0;
+   93:   NCCLCHECK(ncclIbCommBaseGetNqpsPerRequest(&comm->base, &nqps));
+   94: #ifdef NCCL_ENABLE_NET_PROFILING
+   95:   if (nqps > MAX_QPS_PER_REQ) {
+   96:     WARN("NET/IB: QP count %d exceeds maximum profiler event handle capacity %d", nqps, MAX_QPS_PER_REQ);
+   97:     return ncclInternalError;
+   98:   }
+   99: #endif
+  100:   if (nqps > NCCL_IB_MAX_QPS) {
+  101:     WARN("NET/IB: QP count %d exceeds maximum QP capacity %d", nqps, NCCL_IB_MAX_QPS);
+  102:     return ncclInternalError;
+  103:   }
+  104:   // Validate QPs before posting sends.
+  105:   ncclIbQp* qps[NCCL_IB_MAX_QPS];
+  106:   int qpIndexes[NCCL_IB_MAX_QPS];
+  107:   int qpsPerDev[NCCL_IB_MAX_DEVS_PER_NIC] = {};
+  108:   for (int i = 0; i < nqps; i++) {
+  109:     NCCLCHECK(ncclIbCommBaseGetQpForRequest(&comm->base, reqs[0]->id, i, &qps[i], &qpIndexes[i]));
+  110:     qpsPerDev[comm->base.qps[qpIndexes[i]].devIndex]++;
+  111:   }
+  112:   uint64_t wr_id = 0ULL;
+  113:   for (int r = 0; r < nreqs; r++) {
+  114:     struct ibv_send_wr* wr = comm->wrs + r;
+  115:     memset(wr, 0, sizeof(struct ibv_send_wr));
+  116: 
+  117:     struct ibv_sge* sge = comm->sges + r;
+  118:     sge->addr = (uintptr_t)reqs[r]->send.data;
+  119:     wr->opcode = IBV_WR_RDMA_WRITE;
+  120:     wr->send_flags = 0;
+  121:     wr->wr.rdma.remote_addr = slots[r].addr;
+  122:     wr->next = wr + 1;
+  123:     wr_id += (uint64_t)(slot & 0xff) << (r * 8);
+  124:     wr->wr_id = wr_id;
+  125: #ifdef NCCL_ENABLE_NET_PROFILING
+  126:     reqs[r]->pInfo[0].nEventHandles = 0;
+  127: #endif
+  128: 
+  129:     wr->sg_list = sge;
+  130:     wr->num_sge = 1;
+  131:   }
+  132: 
+  133:   // For ID-based matching scheme, immData carries the request ID.
+  134:   // For index-based matching scheme, immData carries the send size:
+  135:   // - nreqs == 1
+  136:   //      It's the send size.
+  137:   // - nreqs > 1
+  138:   //      Send size is still sent but receiver ignores it since the sizes are
+  139:   //      written to directly to remote completion records array
+  140:   uint32_t immData = comm->base.recvMatchingScheme == BY_ID ? (uint32_t)reqs[0]->id : reqs[0]->send.size;
+  141: 
+  142:   struct ibv_send_wr* lastWr = comm->wrs + nreqs - 1;
+  143:   if (nreqs > 1 ||
+  144:       (!(comm->base.remOooRq && comm->base.localOooRq) && comm->ar && reqs[0]->send.size > ncclIbArThreshold)) {
+  145:     // When Adaptive Routing is enabled, send the bulk of the data first as an
+  146:     // RDMA Write.
+  147:     lastWr++;
+  148:     memset(lastWr, 0, sizeof(struct ibv_send_wr));
+  149:     if (nreqs > 1) {
+  150:       // Write remote sizes array
+  151:       lastWr->wr.rdma.remote_addr = comm->remCmplsRecords.addr + slot * sizeof(struct ncclIbRequestCompletionRecord);
+  152:       lastWr->num_sge = 1;
+  153:     }
+  154:   }
+  155:   lastWr->wr_id = wr_id;
+  156:   lastWr->opcode = IBV_WR_RDMA_WRITE_WITH_IMM;
+  157:   lastWr->imm_data = htobe32(immData);
+  158:   lastWr->next = NULL;
+  159:   lastWr->send_flags = IBV_SEND_SIGNALED;
+  160: 
+  161:   uint32_t sendOffsets[NCCL_NET_IB_MAX_RECVS] = {0};
+  162:   uint8_t* weights = reqs[0]->send.weights;
+  163:   for (int i = 0; i < nqps; i++) {
+  164:     ncclIbQp* qp = qps[i];
+  165:     int qpIndex = qpIndexes[i];
+  166: 
+  167:     TRACE(NCCL_NET,
+  168:           "NET/IB: %s: Posting send (req=%p, comm=%p, id=%ld, slot=%d, nreqs=%d, wr_id=%ld) on QP (qp_num=%u, "
+  169:           "devIndex=%d, qpIndex=%d)",
+  170:           __func__, reqs[0], reqs[0]->base, reqs[0]->id, slot, nreqs, wr_id, qp->qp->qp_num, qp->devIndex, qpIndex);
+  171: 
+  172:     int devIndex = qp->devIndex;
+  173:     int origDevIndex = comm->base.qps[qpIndex].devIndex;
+  174:     for (int r = 0; r < nreqs; r++) {
+  175:       // Track this event for completion
+  176:       // ncclIbAddEvent(reqs[r], devIndex);
+  177: 
+  178:       // Select proper rkey (needed even for 0-size send)
+  179:       comm->wrs[r].wr.rdma.rkey = slots[r].rkeys[qp->remDevIdx];
+  180: 
+  181:       // Every request is chunked proportionally across QPs based on per-device
+  182:       // weights (derived from device speeds). Each device's share is
+  183:       // (size * weight / 100), further split among the actual QPs on that device.
+  184:       // When all devices have the same speed, weights are equal and it reduces
+  185:       // to equal-split formula.
+  186:       comm->wrs[r].sg_list->length =
+  187:         DIVUP(DIVUP((uint64_t)reqs[r]->send.size * weights[origDevIndex], 100 * qpsPerDev[origDevIndex]),
+  188:               IB_WRITE_CHUNK_ALIGNMENT) *
+  189:         IB_WRITE_CHUNK_ALIGNMENT;
+  190:       // Check the data left to send. If the send is too small, it might be
+  191:       // that on the current QP there is no data left to be sent.
+  192:       comm->wrs[r].sg_list->length = std::min(reqs[r]->send.size - sendOffsets[r], comm->wrs[r].sg_list->length);
+  193:       if (comm->wrs[r].sg_list->length == 0) {
+  194:         comm->wrs[r].num_sge = 0;
+  195:       } else {
+  196:         comm->wrs[r].sg_list->lkey = reqs[r]->send.lkeys[devIndex];
+  197:       }
+  198:     }
+  199: 
+  200:     if (nreqs > 1) {
+  201:       // Populating the correct gather information based on the device and
+  202:       // slot used.
+  203:       // Note that the lkey is already correct from the initialization phase.
+  204:       lastWr->sg_list = &(comm->devs[devIndex].sge);
+  205:       lastWr->sg_list[0].addr = (uint64_t)(comm->remCmplsRecords.elems[slot]);
+  206:       lastWr->sg_list[0].length = nreqs * sizeof(int);
+  207:       // Populate the correct RKey based on the device used
+  208:       lastWr->wr.rdma.rkey = comm->remCmplsRecords.rkeys[devIndex];
+  209:     }
+  210: 
+  211:     // Selective retransmission: skip posting if already delivered
+  212:     if (!(comm->base.resiliency && reqs[0]->send.sentData[qpIndex] == true)) {
+  213:       struct ibv_send_wr* bad_wr;
+  214: #ifdef NCCL_ENABLE_NET_PROFILING
+  215:       // QP profiling loop
+  216:       for (int r = 0; r < nreqs; r++) {
+  217:         // Store the qpIndex for this request
+  218:         int nEventHandles = reqs[r]->pInfo[0].nEventHandles;
+  219:         reqs[r]->pInfo[0].qpIndex[nEventHandles] = qpIndex;
+  220:         // Store info for profiler
+  221:         int64_t pluginId = NCCL_PROFILER_NET_TYPE_IB | NCCL_PROFILER_NET_IB_VER;
+  222:         reqs[r]->pInfo[0].data.type = ncclProfileQp;
+  223:         reqs[r]->pInfo[0].data.qp.device = devIndex;
+  224:         reqs[r]->pInfo[0].data.qp.wr_id = comm->wrs[r].wr_id;
+  225:         reqs[r]->pInfo[0].data.qp.opcode = comm->wrs[r].opcode;
+  226:         reqs[r]->pInfo[0].data.qp.qpNum = qp->qp->qp_num;
+  227:         reqs[r]->pInfo[0].data.qp.length = comm->sges[r].length;
+  228:         void* pHandle = reqs[r]->pInfo[0].pHandle;
+  229:         NCCLCHECK(ncclProfilerFunction(&reqs[r]->pInfo[0].qpEventHandles[nEventHandles], ncclProfilerNetEventStart,
+  230:                                        pHandle, pluginId, &reqs[r]->pInfo[0].data));
+  231:         reqs[r]->pInfo[0].nEventHandles++;
+  232:       }
+  233: #endif
+  234: #ifdef ENABLE_TRACE
+  235:       for (int r = 0; r < nreqs; r++) {
+  236:         TRACE(NCCL_NET,
+  237:               "NET/IB: %s: Posting send work request on QP (qpn=%u, devIndex=%d, qpIndex=%d) (slot=%d, req[r=%d]=%p)",
+  238:               __func__, qp->qp->qp_num, qp->devIndex, qpIndex, slot, r, reqs[r]);
+  239:       }
+  240:       int wrIdx = 0;
+  241:       char wrStr[1024];
+  242:       struct ibv_send_wr* currWr = comm->wrs;
+  243:       while (currWr != NULL) {
+  244:         NCCLCHECK(ncclIbPrintWr(currWr, wrStr));
+  245:         TRACE(NCCL_NET, "NET/IB: %s: slot=%d, wrIdx[%d], %s", __func__, slot, wrIdx, wrStr);
+  246:         wrIdx++;
+  247:         currWr = currWr->next;
+  248:       }
+  249: #endif // ENABLE_TRACE
+  250:       if (ncclIbWqeLatEnabled) ncclIbWqeLatMonStampSend(qp, comm->wrs);
+  251:       NCCLCHECK(wrap_ibv_post_send(qp->qp, comm->wrs, &bad_wr));
+  252:     }
+  253: 
+  254:     // Update the send offset and addresses for the next QP according to the
+  255:     // actual data size that was sent on the current QP, for every request
+  256:     for (int r = 0; r < nreqs; r++) {
+  257:       sendOffsets[r] = std::min<uint32_t>(sendOffsets[r] + comm->wrs[r].sg_list->length, reqs[r]->send.size);
+  258:       comm->wrs[r].sg_list->addr += comm->wrs[r].sg_list->length;
+  259:       comm->wrs[r].wr.rdma.remote_addr += comm->wrs[r].sg_list->length;
+  260:       TRACE(NCCL_NET,
+  261:             "NET/IB: %s: Send request (req=%p, comm=%p, id=%ld, slot=%d, nreqs=%d, reqIdx=%d, wr_id=%ld) posted %d "
+  262:             "bytes on QP index %d (devIndex=%d, qp_num=%u), total posted %d/%d bytes",
+  263:             __func__, reqs[r], reqs[0]->base, reqs[r]->id, slot, nreqs, r, comm->wrs[r].wr_id,
+  264:             comm->wrs[r].sg_list->length, qpIndex, devIndex, qp->qp->qp_num, sendOffsets[r], reqs[r]->send.size);
+  265:       reqs[r]->send.sentData[qpIndex] = true;
+  266:     }
+  267:   }
+  268: 
+  269:   TRACE(NCCL_NET, "NET/IB: %s: Send request posted (req=%p, comm=%p, id=%ld, slot=%d, nreqs=%d, wr_id=%ld)", __func__,
+  270:         reqs[0], reqs[0]->base, reqs[0]->id, slot, nreqs, wr_id);
+  271: 
+  272:   return ncclSuccess;
+  273: }

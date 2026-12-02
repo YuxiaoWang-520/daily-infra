@@ -1,0 +1,128 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/graph/paths.cc#L487-L610
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  487: NCCL_PARAM(NetGdrRead, "NET_GDR_READ", -2);
+  488: int ncclTopoUserGdrLevel = -1;
+  489: const char* ncclTopoGdrModeStr[ncclTopoGdrModeNum] = {"Disabled", "Default", "PCI"};
+  490: 
+  491: // On C2C platforms use GDRDMA on NICs which are connected to the CPUs
+  492: NCCL_PARAM(NetGdrC2c, "NET_GDR_C2C", 1);
+  493: 
+  494: ncclResult_t ncclTopoCheckGdr(struct ncclTopoSystem* system, int rank, int64_t netId, int read,
+  495:                               enum ncclTopoGdrMode* gdrMode) {
+  496:   *gdrMode = ncclTopoGdrModeDisable;
+  497: 
+  498:   // Get GPU and NET
+  499:   int n, g;
+  500:   NCCLCHECK(ncclTopoIdToIndex(system, NET, netId, &n));
+  501:   struct ncclTopoNode* net = system->nodes[NET].nodes + n;
+  502:   NCCLCHECK(ncclTopoRankToIndex(system, rank, &g, /*showWarn=*/true));
+  503:   struct ncclTopoNode* gpu = system->nodes[GPU].nodes + g;
+  504: #ifdef ENABLE_TRACE
+  505:   char gpuNetMsg[1024] = "";
+  506:   snprintf(gpuNetMsg, sizeof(gpuNetMsg), "GPU/%ld-%ld (rank %d) - NET/%ld-%ld (", NCCL_TOPO_ID_SYSTEM_ID(gpu->id),
+  507:            NCCL_TOPO_ID_LOCAL_ID(gpu->id), rank, NCCL_TOPO_ID_SYSTEM_ID(net->id), NCCL_TOPO_ID_LOCAL_ID(net->id));
+  508: #endif
+  509: 
+  510:   // Check that both the NIC and GPUs support it
+  511:   if (net->net.gdrSupport == 0) return ncclSuccess;
+  512:   if (gpu->gpu.gdrSupport == 0) return ncclSuccess;
+  513: 
+  514:   if (read) {
+  515:     // For reads (sends) only enable under certain conditions
+  516:     int gdrReadParam = ncclParamNetGdrRead();
+  517:     if (gdrReadParam == 0) return ncclSuccess;
+  518:     // Disable GDR Reads pre-Ampere when we have other PCI flows
+  519:     if (gdrReadParam < 0 && gpu->gpu.cudaCompCap < 80) {
+  520:       int nvlink = 0;
+  521:       // Since we don't know whether there are other communicators,
+  522:       // it's better to keep things local if we have a single GPU.
+  523:       if (system->nodes[GPU].count == 1) nvlink = 1;
+  524:       for (int i = 0; i < system->nodes[GPU].count; i++) {
+  525:         if (i == g) continue;
+  526:         if (gpu->paths[GPU][i].type == PATH_NVL) {
+  527:           nvlink = 1;
+  528:           break;
+  529:         }
+  530:       }
+  531:       if (!nvlink) return ncclSuccess;
+  532:     }
+  533:   }
+  534: 
+  535:   // Check if we are close enough that it makes sense to enable GDR
+  536:   int netGdrLevel = PATH_PXB;
+  537:   if (ncclParamNetGdrC2c()) {
+  538:     // MloPart over C2C requires cuMem GDR support with CUDA 13.4+ (must be available communicator wide)
+  539:     bool gdrSupport = system->cuMemGdrSupport && system->minDriverVersion >= 13040;
+  540:     if (gpu->gpu.mloPart == NCCL_TOPO_UNDEF || gdrSupport) netGdrLevel = PATH_P2C;
+  541:   }
+  542:   NCCLCHECK(ncclGetLevel(&ncclTopoUserGdrLevel, NULL, "NCCL_NET_GDR_LEVEL"));
+  543:   if (ncclTopoUserGdrLevel != -2) netGdrLevel = ncclTopoUserGdrLevel;
+  544:   int distance = gpu->paths[NET][n].type;
+  545:   if (distance == PATH_PXN) {
+  546:     // In case of PXN, use the intermediate GPU distance instead
+  547:     int proxyRank;
+  548:     NCCLCHECK(ncclTopoGetIntermediateRank(system, gpu->gpu.rank, netId, &proxyRank));
+  549:     NCCLCHECK(ncclTopoRankToIndex(system, proxyRank, &g, /*showWarn=*/true));
+  550:     gpu = system->nodes[GPU].nodes + g;
+  551:     distance = gpu->paths[NET][n].type;
+  552: #ifdef ENABLE_TRACE
+  553:     snprintf(gpuNetMsg + strlen(gpuNetMsg), sizeof(gpuNetMsg) - strlen(gpuNetMsg), " using PXN via GPU/%ld-%ld, ",
+  554:              NCCL_TOPO_ID_SYSTEM_ID(gpu->id), NCCL_TOPO_ID_LOCAL_ID(gpu->id));
+  555: #endif
+  556:   }
+  557: 
+  558:   if (distance > netGdrLevel) {
+  559: #ifdef ENABLE_TRACE
+  560:     snprintf(gpuNetMsg + strlen(gpuNetMsg), sizeof(gpuNetMsg) - strlen(gpuNetMsg), "distance %d > %d)", distance,
+  561:              netGdrLevel);
+  562:     TRACE(NCCL_GRAPH | NCCL_NET, "GPU Direct RDMA Disabled for %s", gpuNetMsg);
+  563: #endif
+  564:     return ncclSuccess;
+  565:   }
+  566: 
+  567:   // Force PCIe mapping if path goes through PCI on a C2C system
+  568:   int c;
+  569:   NCCLCHECK(ncclGetLocalCpu(system, g, &c));
+  570:   if (gpu->paths[CPU][c].type == PATH_C2C && distance != PATH_P2C) *gdrMode = ncclTopoGdrModePci;
+  571:   else *gdrMode = ncclTopoGdrModeDefault;
+  572: 
+  573: #ifdef ENABLE_TRACE
+  574:   snprintf(gpuNetMsg + strlen(gpuNetMsg), sizeof(gpuNetMsg) - strlen(gpuNetMsg), "distance %d <= %d, read %d, mode %s)",
+  575:            distance, netGdrLevel, read, ncclTopoGdrModeStr[*gdrMode]);
+  576:   TRACE(NCCL_GRAPH | NCCL_NET, "GPU Direct RDMA Enabled for %s", gpuNetMsg);
+  577: #endif
+  578:   return ncclSuccess;
+  579: }
+  580: 
+  581: // Set to 0 to disable the flush on Hopper when using GDR
+  582: NCCL_PARAM(NetForceFlush, "NET_FORCE_FLUSH", 0);
+  583: 
+  584: // Based on the system topology, determine whether an explicit iflush is needed on the GDR recv path.
+  585: ncclResult_t ncclTopoNeedFlush(struct ncclComm* comm, int64_t netId, int netDev, int rank,
+  586:                                enum ncclTopoFlushType* flush) {
+  587:   *flush = ncclTopoFlushAlways;
+  588:   ncclNetProperties_t props;
+  589:   NCCLCHECK(comm->ncclNet->getProperties(netDev, &props));
+  590:   if (props.forceFlush == 1 || ncclParamNetForceFlush()) {
+  591:     TRACE(NCCL_NET, "NET/%s/%d: flush type = Always (forced)", comm->ncclNet->name, netDev);
+  592:     return ncclSuccess;
+  593:   }
+  594:   int g;
+  595:   struct ncclTopoSystem* system = comm->topo;
+  596:   NCCLCHECK(ncclTopoRankToIndex(system, rank, &g, /*showWarn=*/true));
+  597:   struct ncclTopoNode* gpu = system->nodes[GPU].nodes + g;
+  598:   // Flush is required on Ampere and earlier
+  599:   if (gpu->gpu.cudaCompCap >= 90) {
+  600:     *flush = ncclTopoFlushNone;
+  601:     // DataDirect NIC require a flush operation because control path is using C2C and data path is using PCIe.
+  602:     int c, n;
+  603:     NCCLCHECK(ncclGetLocalCpu(system, g, &c));
+  604:     NCCLCHECK(ncclTopoIdToIndex(system, NET, netId, &n));
+  605:     if (gpu->paths[NET][n].type <= PATH_PXB && gpu->paths[CPU][c].type == PATH_C2C) {
+  606:       *flush = ncclTopoFlushC2c;
+  607:     }
+  608:   }
+  609:   return ncclSuccess;
+  610: }

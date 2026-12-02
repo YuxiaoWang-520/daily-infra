@@ -1,0 +1,25 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/common.h#L40-L60
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+   40: enum ncclIbRequestMatchingScheme {
+   41:   BY_INDEX = 0,
+   42:   BY_ID = 1,
+   43: };
+   44: 
+   45: struct ncclIbMr {
+   46:   uintptr_t addr;
+   47:   size_t pages;
+   48:   int refs;
+   49:   ibv_mr* mr;
+   50: };
+   51: 
+   52: struct ncclIbMrCache {
+   53:   struct ncclIbMr* slots;
+   54:   int capacity, population;
+   55: };
+   56: 
+   57: extern int ncclNMergedIbDevs;
+   58: #define NCCL_IB_MAX_DEVS_PER_NIC NCCL_NET_MAX_DEVS_PER_NIC
+   59: #define MAX_MERGED_DEV_NAME (MAXNAMESIZE * NCCL_IB_MAX_DEVS_PER_NIC) + NCCL_IB_MAX_DEVS_PER_NIC
+   60: struct alignas(64) ncclIbMergedDev {

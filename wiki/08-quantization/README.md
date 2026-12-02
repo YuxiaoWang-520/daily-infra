@@ -8,7 +8,7 @@ planned_sections: 0
 
 # 第 8 章：模型量化原理、算法与工程落地
 
-> 上一章：[第 7 章：训练数据流、混合精度与优化动力学](../07-training-data-and-optimization/README.md) ｜ [返回全书总目录](../index.md)
+> 上一章：[第 7 章：训练数据流、混合精度与优化动力学](../07-training-data-and-optimization/README.md) ｜ [返回全书总目录](../index.md) ｜ 下一章：[第 9 章：集群互联、RDMA 网络与集合通信调优](../09-networking-and-rdma/README.md)
 
 ## 本章核心问题
 

@@ -1,0 +1,65 @@
+flowchart TB
+    subgraph S0["Socket 0 (NUMA 0)"]
+        CPU0["CPU 0 (PCIe Root Complex / Host Bridge)"]
+        SW0["PCIe Gen5 Switch 0 (PIX 域)"]
+        SW1["PCIe Gen5 Switch 1 (PIX 域)"]
+        G0["GPU 0"]
+        G1["GPU 1"]
+        N0["NIC 0 (400G Rail 0)"]
+        N1["NIC 1 (400G Rail 1)"]
+        G2["GPU 2"]
+        G3["GPU 3"]
+        N2["NIC 2 (400G Rail 2)"]
+        N3["NIC 3 (400G Rail 3)"]
+
+        CPU0 <-->|"PCIe Gen5 x16 (48 GB/s 有效单向)"| SW0
+        CPU0 <-->|"PCIe Gen5 x16 (48 GB/s 有效单向)"| SW1
+        SW0 <--> G0
+        SW0 <--> G1
+        SW0 <--> N0
+        SW0 <--> N1
+        SW1 <--> G2
+        SW1 <--> G3
+        SW1 <--> N2
+        SW1 <--> N3
+    end
+
+    subgraph S1["Socket 1 (NUMA 1)"]
+        CPU1["CPU 1 (PCIe Root Complex / Host Bridge)"]
+        SW2["PCIe Gen5 Switch 2 (PIX 域)"]
+        SW3["PCIe Gen5 Switch 3 (PIX 域)"]
+        G4["GPU 4"]
+        G5["GPU 5"]
+        N4["NIC 4 (400G Rail 4)"]
+        N5["NIC 5 (400G Rail 5)"]
+        G6["GPU 6"]
+        G7["GPU 7"]
+        N6["NIC 6 (400G Rail 6)"]
+        N7["NIC 7 (400G Rail 7)"]
+
+        CPU1 <-->|"PCIe Gen5 x16 (48 GB/s 有效单向)"| SW2
+        CPU1 <-->|"PCIe Gen5 x16 (48 GB/s 有效单向)"| SW3
+        SW2 <--> G4
+        SW2 <--> G5
+        SW2 <--> N4
+        SW2 <--> N5
+        SW3 <--> G6
+        SW3 <--> G7
+        SW3 <--> N6
+        SW3 <--> N7
+    end
+
+    CPU0 <-->|"跨 Socket UPI / xGMI (SYS: 22 GB/s 有效单向)"| CPU1
+
+    subgraph NVF["正交高速互联平面：4 x 4th-Gen NVSwitch (H100 SXM 满二分无阻塞)"]
+        NVS["NVSwitch Fabric (每卡 18 x NVLink 4.0 = 450 GB/s 原始单向 / 370.8 GB/s NCCL 有效单向)"]
+    end
+
+    G0 <==> NVS
+    G1 <==> NVS
+    G2 <==> NVS
+    G3 <==> NVS
+    G4 <==> NVS
+    G5 <==> NVS
+    G6 <==> NVS
+    G7 <==> NVS

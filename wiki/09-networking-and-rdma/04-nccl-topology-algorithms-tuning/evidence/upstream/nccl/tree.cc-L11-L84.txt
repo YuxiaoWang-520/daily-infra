@@ -1,0 +1,77 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/tuning/tree.cc#L11-L84
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/tuning/tree.cc (lines 11-84)
+
+    11	ncclResult_t ncclTuningTreeModelInit(struct ncclComm* comm, int id, int enabled[NCCL_NUM_FUNCTIONS],
+    12	                                     struct ncclTuningModelState* /*internal*/) {
+    13	  ncclResult_t ret = ncclSuccess;
+    14	  int algo, proto;
+    15	  NCCLCHECK(ncclTuningExpandId(id, &algo, &proto, nullptr, nullptr));
+    16	  int compCapIndex = ncclTuningGetCompCapIndex(comm);
+    17	  int index1, index2;
+    18	  ncclTuningGetConstantsIndexes(comm, &index1, &index2);
+    19	  double llMaxBw = comm->tuningContext.tuningConstants.llMaxBws[index1][index2];
+    20	  double perChMaxTreeBw = comm->tuningContext.tuningConstants.perChMaxTreeBws[compCapIndex][index2];
+    21	  double perChMaxTreeLL128Bw = comm->tuningContext.tuningConstants.perChMaxTreeLL128Bws[compCapIndex][index2];
+    22	  for (int c = 0; c < NCCL_NUM_FUNCTIONS; c++) {
+    23	    if (c != ncclFuncAllReduce) {
+    24	      comm->tuningContext.generalLatencies[c][algo][proto] = -1.0;
+    25	      comm->tuningContext.generalBandwidths[c][algo][proto] = -1.0;
+    26	      enabled[c] = 0; // Hard disable
+    27	      continue;
+    28	    }
+    29	    float bw = (comm->minCompCap < 100) ?
+    30	                 ((comm->nNodes <= 2) ? comm->graphs[algo].bwIntra : comm->graphs[algo].bwInter) :
+    31	                 std::min(comm->graphs[algo].bwInter, comm->graphs[algo].bwIntra);
+    32	    float busBw = bw * comm->graphs[algo].nChannels;
+    33	    if (c == ncclFuncAllReduce) busBw = std::min(busBw * .92, comm->graphs[algo].nChannels * perChMaxTreeBw);
+    34	    if (proto == NCCL_PROTO_LL) {
+    35	      busBw = std::min(busBw * 1.0 / 3.8, llMaxBw);
+    36	    }
+    37	    if (proto == NCCL_PROTO_LL128)
+    38	      busBw = std::min(busBw * (comm->nNodes == 1 ? 7.0 / 9.0 : 120.0 / 128.0),
+    39	                       comm->graphs[algo].nChannels * perChMaxTreeLL128Bw);
+    40	    if (comm->maxTreePattern == NCCL_TOPO_PATTERN_TREE) busBw *= .85;
+    41	
+    42	    comm->tuningContext.generalLatencies[c][algo][proto] =
+    43	      comm->tuningContext.tuningConstants.baseLatencies[algo][proto];
+    44	    comm->tuningContext.generalBandwidths[c][algo][proto] = busBw * 0.5;
+    45	
+    46	    int intraHw, interHw;
+    47	    ncclTuningGetHwIndexes(comm, algo, &intraHw, &interHw);
+    48	
+    49	    float intraLat = comm->tuningContext.tuningConstants.hwLatencies[intraHw][algo][proto];
+    50	    // With ppn=1 latencies are fully exposed, use the Tree network latency
+    51	    float interLat =
+    52	      comm->nNodes == 1 ? intraLat : comm->tuningContext.tuningConstants.hwLatencies[interHw][algo][proto];
+    53	    interLat += comm->graphs[algo].latencyInter;
+    54	    if (proto == NCCL_PROTO_SIMPLE) interLat += comm->graphs[algo].latencyInter;
+    55	
+    56	    if (c == ncclFuncAllReduce) {
+    57	      comm->tuningContext.generalLatencies[c][algo][proto] +=
+    58	        2 * ((comm->nRanks / comm->nNodes - 1) * intraLat + log2i(comm->nNodes) * interLat);
+    59	    }
+    60	  }
+    61	  return ret;
+    62	}
+    63	
+    64	ncclResult_t ncclTuningTreeModelSim(struct ncclTuningInput_t* const inputs, struct ncclTuningResult_t* const tuning,
+    65	                                    struct ncclTuningModelState* /*internal*/) {
+    66	  ncclResult_t ret = ncclSuccess;
+    67	  if (inputs->func != ncclFuncAllReduce) {
+    68	    tuning->valid = 0;
+    69	    tuning->timeUs = -1.0;
+    70	    return ret;
+    71	  }
+    72	  if (inputs->comm->tuningContext.generalBandwidths[inputs->func][tuning->algo][tuning->proto] == -1.0f) {
+    73	    tuning->valid = 0;
+    74	    tuning->timeUs = -1.0;
+    75	    return ret;
+    76	  }
+    77	  int logSize = log2i(inputs->nBytes >> 6);
+    78	  float bw = inputs->comm->tuningContext.generalBandwidths[inputs->func][tuning->algo][tuning->proto];
+    79	  float lat = inputs->comm->tuningContext.generalLatencies[inputs->func][tuning->algo][tuning->proto];
+    80	  if (inputs->func == ncclFuncAllReduce && logSize >= 0 && logSize < 23)
+    81	    bw *= treeCorrectionFactor[tuning->proto][logSize];
+    82	  tuning->timeUs = ncclTuningGetTime(inputs, tuning->algo, lat, bw);
+    83	  return ret;
+    84	}

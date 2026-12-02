@@ -1,0 +1,12 @@
+// Returns NVLink bw in GB/s
+static float ncclTopoNVLinkBw(int cudaCompCap) {
+  return RUBIN_AND_LATER(cudaCompCap) ? RUBIN_NVLINK_BW :
+         cudaCompCap >= 100           ? SM100_NVLINK_BW :
+         cudaCompCap >= 90            ? SM90_NVLINK_BW :
+         cudaCompCap == 86            ? SM86_NVLINK_BW :
+         cudaCompCap >= 80            ? SM80_NVLINK_BW :
+         cudaCompCap >= 70            ? SM70_NVLINK_BW :
+         cudaCompCap >= 60            ? SM60_NVLINK_BW :
+                                        SM80_NVLINK_BW;
+}
+

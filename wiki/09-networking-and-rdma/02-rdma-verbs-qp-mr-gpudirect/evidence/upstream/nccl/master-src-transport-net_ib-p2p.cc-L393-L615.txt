@@ -1,0 +1,227 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/p2p.cc#L393-L615
+# Repo: https://github.com/NVIDIA/nccl.git | Branch: origin/master | Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28
+# Fetched: 2026-12-02T15:23:12+08:00 | License: Apache-2.0 (see LICENSE.txt)
+
+  393: ncclResult_t ncclIbPostFifo(struct ncclIbRecvComm* comm, struct ncclIbRequest* req, int slot) {
+  394:   ncclIbQp* ctsQp = NULL;
+  395:   NCCLCHECK(ncclIbRecvCommGetQpForCts(comm, req->id, &ctsQp));
+  396: 
+  397:   struct ibv_send_wr wr;
+  398:   memset(&wr, 0, sizeof(wr));
+  399:   wr.wr.rdma.remote_addr = comm->remCtsFifo.addr + slot * NCCL_NET_IB_MAX_RECVS * sizeof(struct ncclIbSendFifo);
+  400: 
+  401:   // Lookup the correct rkey
+  402:   wr.wr.rdma.rkey = comm->base.remDevs[ctsQp->remDevIdx].rkey;
+  403: 
+  404:   // Populating the correct gather information based on the device and user
+  405:   // provided information
+  406:   struct ncclIbSendFifo* localElem = comm->remCtsFifo.elems[slot];
+  407:   wr.sg_list = &(comm->devs[ctsQp->devIndex].sge);
+  408:   wr.sg_list[0].addr = (uint64_t)localElem;
+  409:   wr.sg_list[0].length = req->nreqs * sizeof(struct ncclIbSendFifo);
+  410:   wr.num_sge = 1;
+  411: 
+  412:   wr.opcode = IBV_WR_RDMA_WRITE;
+  413:   wr.send_flags = comm->remCtsFifo.flags; // IBV_SEND_INLINE
+  414: 
+  415:   // We need to occasionally post a request with the IBV_SEND_SIGNALED flag, otherwise
+  416:   // the send queue will never empty.
+  417:   //
+  418:   // From https://www.rdmamojo.com/2014/06/30/working-unsignaled-completions/
+  419:   // "How to use Unsignaled Completion?" / "Gotchas and Pitfalls"
+  420:   // All posted Send Requested, Signaled and Unsignaled, are considered outstanding until
+  421:   // a Work Completion that they, or Send Requests that were posted after them, was polled
+  422:   // from the Completion Queue associated with the Send Queue. This means if one works with
+  423:   // a Queue Pair that was configured to work with Unsignaled Completions, he must make
+  424:   // sure that occasionally (before the Send Queue is full with outstanding Send Requests)
+  425:   // a Send Request that generate Work Completion will be posted.
+  426:   //
+  427:   // Not following this rule may lead to a case that the Send Queue is full with Send
+  428:   // Requests that won't generate Work Completion:
+  429:   //
+  430:   //  - The Send Queue is full, so no new Send Requests can be posted to it
+  431:   //  - The Send Queue can't be emptied, since no Work Completion can be generated anymore
+  432:   //    (the reason is that no Work Completion, that can generate Work Completion that
+  433:   //    polling it will empty the Send Queue, can be posted)
+  434:   //  - The status of all posted Send Request is considered unknown
+  435:   //
+  436:   // slot == devIndex - When writing to CTS FIFO slot N, and this QP lives on device index N, it should send signalled.
+  437:   // This works out that each CTS posting QP gets drained
+  438:   if (slot == ctsQp->devIndex || comm->base.resiliency) {
+  439:     wr.send_flags |= IBV_SEND_SIGNALED;
+  440:     wr.wr_id = slot;
+  441:   }
+  442: 
+  443:   TRACE(NCCL_NET,
+  444:         "NET/IB: %s: Posting a CTS (req=%p, comm=%p, id=%ld, slot=%d, nreqs=%d, wr_id=%ld, opcode=%d, send_flags=%d, "
+  445:         "qp_num=%u)",
+  446:         __func__, req, req->base, req->id, slot, req->nreqs, wr.wr_id, wr.opcode, wr.send_flags, ctsQp->qp->qp_num);
+  447: 
+  448:   struct ibv_send_wr* bad_wr;
+  449:   NCCLCHECK(wrap_ibv_post_send(ctsQp->qp, &wr, &bad_wr));
+  450: 
+  451:   TRACE(NCCL_NET,
+  452:         "NET/IB: %s: CTS posted (req=%p, comm=%p, id=%ld, slot=%d, nreqs=%d, wr_id=%ld, opcode=%d, send_flags=%d, "
+  453:         "qp_num=%u)",
+  454:         __func__, req, req->base, req->id, slot, req->nreqs, wr.wr_id, wr.opcode, wr.send_flags, ctsQp->qp->qp_num);
+  455: 
+  456:   return ncclSuccess;
+  457: }
+  458: 
+  459: ncclResult_t ncclIbIrecv(void* recvComm, int n, void** data, size_t* sizes, int* tags, void** mhandles, void** phandles,
+  460:                          void** request) {
+  461:   struct ncclIbRecvComm* comm = (struct ncclIbRecvComm*)recvComm;
+  462:   if (comm->base.ready == 0) {
+  463:     WARN("NET/IB: ncclIbIrecv() called when comm->base.ready == 0");
+  464:     *request = NULL;
+  465:     return ncclInternalError;
+  466:   }
+  467:   if (n > NCCL_NET_IB_MAX_RECVS) return ncclInternalError;
+  468:   NCCLCHECK(ncclIbStatsCheckFatalCount(&comm->base.stats, __func__));
+  469: 
+  470:   int nqps = 0;
+  471:   NCCLCHECK(ncclIbCommBaseGetNqpsPerRequest(&comm->base, &nqps));
+  472: #ifdef NCCL_ENABLE_NET_PROFILING
+  473:   if (nqps > MAX_QPS_PER_REQ) {
+  474:     WARN("NET/IB: QP count %d exceeds maximum profiler event handle capacity %d", nqps, MAX_QPS_PER_REQ);
+  475:     return ncclInternalError;
+  476:   }
+  477: #endif
+  478:   if (nqps > NCCL_IB_MAX_QPS) {
+  479:     WARN("NET/IB: QP count %d exceeds maximum QP capacity %d", nqps, NCCL_IB_MAX_QPS);
+  480:     return ncclInternalError;
+  481:   }
+  482: 
+  483:   // Validate QPs before allocating/publishing the request.
+  484:   ncclIbQp* qps[NCCL_IB_MAX_QPS];
+  485:   int qpIndexes[NCCL_IB_MAX_QPS];
+  486:   for (int i = 0; i < nqps; i++) {
+  487:     NCCLCHECK(ncclIbCommBaseGetQpForRequest(&comm->base, comm->base.fifoHead, i, &qps[i], &qpIndexes[i]));
+  488:   }
+  489: 
+  490:   struct ncclIbRequest* req;
+  491:   NCCLCHECK(ncclIbGetRequest(&comm->base, &req));
+  492:   int slot = comm->base.fifoHead % NET_IB_MAX_REQUESTS;
+  493:   req->id = comm->base.fifoHead;
+  494:   req->type = NCCL_NET_IB_REQ_RECV;
+  495:   req->sock = &comm->base.sock;
+  496:   req->nreqs = n;
+  497:   if (comm->base.resiliency) {
+  498:     // When resiliency is enabled, a recv request can be served by any device.
+  499:     for (int devIndex = 0; devIndex < comm->base.vProps.ndevs; devIndex++) {
+  500:       req->devBases[devIndex] = ncclIbGetNetCommDevBase(&comm->base, devIndex);
+  501:     }
+  502:   }
+  503:   TRACE(NCCL_NET, "NET/IB: %s: Recv request created (req=%p, comm=%p, id=%ld, slot=%d, nreqs=%d, tag[0]=%x)", __func__,
+  504:         req, req->base, req->id, slot, n, tags[0]);
+  505: 
+  506: #ifdef NCCL_ENABLE_NET_PROFILING
+  507:   for (int r = 0; r < n && phandles; r++) req->pInfo[r].nEventHandles = 0;
+  508: #endif
+  509: 
+  510:   // Store the request in a table for easy retrieval by ID.
+  511:   comm->recvReqs[req->id % NET_IB_MAX_REQUESTS] = req;
+  512: 
+  513:   TIME_START(1);
+  514:   for (int i = 0; i < nqps; i++) {
+  515:     ncclIbQp* qp = qps[i];
+  516:     ncclIbAddEvent(req, qp->devIndex);
+  517:     if (comm->prepostReceiveWorkRequests) {
+  518:       continue;
+  519:     }
+  520:     // Post receive work request on the QP
+  521:     comm->ibRecvWorkRequest.wr_id = slot;
+  522:     NCCLCHECK(ncclIbPostRecvWorkRequest(qp->qp, &comm->ibRecvWorkRequest));
+  523: #ifdef NCCL_ENABLE_NET_PROFILING
+  524:     // Start a QP event for every request in the multirecv and every qp
+  525:     int qpIndex = qpIndexes[i];
+  526:     for (int r = 0; r < n; r++) {
+  527:       int nEventHandles = req->pInfo[r].nEventHandles;
+  528:       req->pInfo[r].qpIndex[nEventHandles] = qpIndex;
+  529:       // Store info for profiler
+  530:       int64_t pluginId = NCCL_PROFILER_NET_TYPE_IB | NCCL_PROFILER_NET_IB_VER;
+  531:       req->pInfo[r].data.type = ncclProfileQp;
+  532:       req->pInfo[r].data.qp.device = qp->devIndex;
+  533:       req->pInfo[r].data.qp.wr_id = comm->ibRecvWorkRequest.wr_id;
+  534:       req->pInfo[r].data.qp.qpNum = qp->qp->qp_num;
+  535:       NCCLCHECK(ncclProfilerFunction(&req->pInfo[r].qpEventHandles[nEventHandles], ncclProfilerNetEventStart,
+  536:                                      phandles[r], pluginId, &req->pInfo[r].data));
+  537:       req->pInfo[r].nEventHandles++;
+  538:     }
+  539: #endif
+  540:   }
+  541:   TIME_STOP(1);
+  542: 
+  543:   req->recv.aggSize = 0;
+  544:   req->recv.cmplsRecords = &comm->cmplsRecords[slot];
+  545:   memset(req->recv.cmplsRecords->sizes, 0, sizeof(int) * n);
+  546:   memset(req->recv.cmplsRecords->completions, 0, sizeof(req->recv.cmplsRecords->completions));
+  547:   struct ncclIbSendFifo* localElem = comm->remCtsFifo.elems[slot];
+  548:   for (int i = 0; i < n; i++) {
+  549:     localElem[i].addr = (uint64_t)data[i];
+  550:     struct ncclIbMrHandle* mhandleWrapper = (struct ncclIbMrHandle*)mhandles[i];
+  551:     // Send all applicable rkeys
+  552:     for (int j = 0; j < comm->base.vProps.ndevs; j++) {
+  553:       localElem[i].rkeys[j] = mhandleWrapper->mrs[j]->rkey;
+  554:     }
+  555:     localElem[i].nreqs = n;
+  556:     localElem[i].size = sizes[i]; // Sanity/Debugging
+  557:     localElem[i].tag = tags[i];
+  558:     localElem[i].idx = comm->base.fifoHead + 1;
+  559:   }
+  560: 
+  561:   // Post to FIFO to notify sender
+  562:   TIME_START(2);
+  563:   NCCLCHECK(ncclIbPostFifo(comm, req, slot));
+  564:   comm->base.fifoHead++;
+  565:   TIME_STOP(2);
+  566: 
+  567:   *request = req;
+  568:   return ncclSuccess;
+  569: }
+  570: 
+  571: ncclResult_t ncclIbIflush(void* recvComm, int n, void** data, int* sizes, void** mhandles, void** request) {
+  572:   struct ncclIbRecvComm* comm = (struct ncclIbRecvComm*)recvComm;
+  573:   int last = -1;
+  574:   for (int i = 0; i < n; i++) {
+  575:     if (sizes[i]) last = i;
+  576:   }
+  577:   if (comm->flushEnabled == 0 || last == -1) return ncclSuccess;
+  578:   NCCLCHECK(ncclIbCreateFlushQp(comm));
+  579: 
+  580:   // Only flush once using the last non-zero receive
+  581:   struct ncclIbRequest* req;
+  582:   NCCLCHECK(ncclIbGetRequest(&comm->base, &req));
+  583:   req->type = NCCL_NET_IB_REQ_FLUSH;
+  584:   req->sock = &comm->base.sock;
+  585:   struct ncclIbMrHandle* mhandle = (struct ncclIbMrHandle*)mhandles[last];
+  586: 
+  587:   // We don't know which devIndex the recv was on, so we flush on all devices
+  588:   for (int i = 0; i < comm->base.vProps.ndevs; i++) {
+  589:     struct ibv_send_wr wr;
+  590:     memset(&wr, 0, sizeof(wr));
+  591:     wr.wr_id = (req - comm->base.reqs) + NCCL_IB_FLUSH_REQ_WR_ID_OFFSET;
+  592: 
+  593:     wr.wr.rdma.remote_addr = (uint64_t)data[last];
+  594:     wr.wr.rdma.rkey = mhandle->mrs[i]->rkey;
+  595:     wr.sg_list = &comm->devs[i].gpuFlush.sge;
+  596:     wr.num_sge = 1;
+  597:     wr.opcode = IBV_WR_RDMA_READ;
+  598:     wr.send_flags = IBV_SEND_SIGNALED;
+  599: 
+  600:     TRACE(NCCL_NET, "NET/IB: %s: Posting a flush request (req=%p, comm=%p, wr_id=%ld)", __func__, req, req->base,
+  601:           wr.wr_id);
+  602:     TIME_START(4);
+  603:     struct ibv_send_wr* bad_wr;
+  604:     NCCLCHECK(wrap_ibv_post_send(comm->devs[i].gpuFlush.qp.qp, &wr, &bad_wr));
+  605:     TIME_STOP(4);
+  606: 
+  607:     ncclIbAddEvent(req, i);
+  608: 
+  609:     TRACE(NCCL_NET, "NET/IB: %s: Flush request posted (req=%p, comm=%p, wr_id=%ld)", __func__, req, req->base,
+  610:           wr.wr_id);
+  611:   }
+  612: 
+  613:   *request = req;
+  614:   return ncclSuccess;
+  615: }

@@ -59,4 +59,4 @@ flowchart LR
 ## 跨章衔接
 
 - **上承**：依赖 [第 2 章 `02.07` Attention 与分块](../02-gpu-and-kernels/07-attention-online-softmax/README.md) 及 [第 3 章](../03-compiler-runtime-and-memory/README.md) 的显存与图执行基础。
-- **下启**：想通过低比特进一步突破推理阶段的权重与 KV Cache 带宽／容量瓶颈，直接延伸阅读 [第 8 章：模型量化原理、算法与工程落地](../08-quantization/README.md)；想深入跨机 KV 传输所依赖的 RDMA 网络与集合通信调优，可衔接后续第 9 章（集群互联与 RDMA，见 [选题路线](../../ROADMAP.md)）。
+- **下启**：想通过低比特进一步突破推理阶段的权重与 KV Cache 带宽／容量瓶颈，直接延伸阅读 [第 8 章：模型量化原理、算法与工程落地](../08-quantization/README.md)；想深入跨机 KV 传输所依赖的 RDMA 网络与集合通信调优，衔接 [第 9 章：集群互联、RDMA 网络与集合通信调优](../09-networking-and-rdma/README.md)。

@@ -1,0 +1,67 @@
+# Source: https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/enqueue/task_prep/task_pretuning.cc#L24-L87
+# Tag: v2.32.7-1 | Commit: 351f33fd087e0c4d0cfb99f1c61dc13da7996c28 | File: src/enqueue/task_prep/task_pretuning.cc (lines 24-87)
+
+    24	static ncclResult_t fillCollTuningInput(struct ncclComm* comm, struct ncclRawTaskColl* raw, ncclTuningInput_t* in) {
+    25	  size_t userElementSize;
+    26	  size_t sendbuffSize;
+    27	  size_t recvbuffSize;
+    28	  struct ncclDevrWindow* sendWin;
+    29	  struct ncclDevrWindow* recvWin;
+    30	  struct ncclReg* regSendBuf;
+    31	  struct ncclReg* regRecvBuf;
+    32	  bool isSendValid;
+    33	  bool isRecvValid;
+    34	
+    35	  in->comm = comm;
+    36	  // disable ce temporarily
+    37	  in->tuningMask = NCCL_TUNING_MASK_SYM_KERNELS | NCCL_TUNING_MASK_GENERAL_KERNELS;
+    38	  in->func = raw->func;
+    39	  in->redOp = raw->opHost;
+    40	  in->devRedOp = raw->opDev.op;
+    41	  in->datatype = raw->datatype;
+    42	  in->count = raw->count;
+    43	  in->countMax = raw->count;
+    44	  in->chunkSteps = ncclDefaultChunkStep(raw->func);
+    45	  in->sliceSteps = ncclDefaultSliceStep(raw->func);
+    46	  in->nWorks = 1;
+    47	  in->numPipeOps = 1;
+    48	  userElementSize = ncclTypeSize(raw->datatype);
+    49	  // Treat an AllGather as in-place when each rank sends from its own receive slice.
+    50	  in->inPlace = in->func == ncclFuncAllGather &&
+    51	                ncclAllGatherIsInPlace(raw->sendbuff, raw->recvbuff, comm->rank, raw->count * userElementSize);
+    52	  if (in->func == ncclFuncAllGather || in->func == ncclFuncBroadcast || in->func == ncclFuncAlltoAll) {
+    53	    in->count *= userElementSize;
+    54	    in->datatype = ncclInt8;
+    55	    in->countMax = in->count;
+    56	  }
+    57	  in->nBytes = ncclTypeSize(in->datatype) * ncclFuncMaxSendRecvCount(in->func, comm->nRanks, in->count);
+    58	
+    59	  NCCLCHECK(ncclDevrFindWindow(comm, raw->sendbuff, &sendWin));
+    60	  NCCLCHECK(ncclDevrFindWindow(comm, raw->recvbuff, &recvWin));
+    61	  if (sendWin != nullptr || recvWin != nullptr) {
+    62	    NCCLCHECK(ncclGetSymRegType(sendWin, recvWin, &in->winRegType));
+    63	  }
+    64	  in->nvlsSupport = ncclNvlsTransportEnabled(comm) &&
+    65	                    (ncclNvlsSupported(raw->opDev.op, raw->datatype) || raw->func == ncclFuncAllGather);
+    66	  {
+    67	    size_t inputOff = sendWin ? (uintptr_t)raw->sendbuff - (uintptr_t)sendWin->userPtr : (uintptr_t)raw->sendbuff;
+    68	    size_t outputOff = recvWin ? (uintptr_t)raw->recvbuff - (uintptr_t)recvWin->userPtr : (uintptr_t)raw->recvbuff;
+    69	    in->symAligned16B = (uint32_t(inputOff - outputOff) % 16 == 0);
+    70	  }
+    71	
+    72	  // Registration covers the user buffers, whose element type is unchanged by
+    73	  // the byte normalization above.
+    74	  sendbuffSize = userElementSize * ncclFuncSendCount(raw->func, comm->nRanks, raw->count);
+    75	  recvbuffSize = userElementSize * ncclFuncRecvCount(raw->func, comm->nRanks, raw->count);
+    76	  NCCLCHECK(ncclRegFind(comm, raw->sendbuff, sendbuffSize, &regSendBuf));
+    77	  NCCLCHECK(ncclRegFind(comm, raw->recvbuff, recvbuffSize, &regRecvBuf));
+    78	  NCCLCHECK(ncclRegLocalIsValid(regSendBuf, &isSendValid));
+    79	  NCCLCHECK(ncclRegLocalIsValid(regRecvBuf, &isRecvValid));
+    80	  in->regBuff = (regSendBuf && regRecvBuf && isSendValid && isRecvValid) ||
+    81	                (ncclCudaGraphValid(comm->planner.capturingGraph) && ncclParamGraphRegister());
+    82	  NCCL_CONFIG_SET(in, minCTAs, ncclParamMinCTAs(), raw->collConfig.minCTAs, comm->config.minCTAs, 1, MAXCHANNELS);
+    83	  NCCL_CONFIG_SET(in, maxCTAs, ncclParamMaxCTAs(), std::min(raw->collConfig.maxCTAs, comm->config.maxCTAs),
+    84	                  comm->config.maxCTAs, 1, MAXCHANNELS);
+    85	  if (in->minCTAs > in->maxCTAs) in->minCTAs = 1;
+    86	  return ncclSuccess;
+    87	}

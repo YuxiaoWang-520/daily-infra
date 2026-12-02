@@ -1,0 +1,85 @@
+### src/transport/net_ib/common.h L447-L505
+  447: // Each request is transferred over all devices, and depending on the
+  448: // "splitDataOnQps" configuration parameter, a request may be transferred over
+  449: // a single QP per device or on all QPs of each device.
+  450: static inline ncclResult_t ncclIbCommBaseGetNqpsPerRequest(struct ncclIbNetCommBase* baseComm, int* nQps) {
+  451:   if (nQps == NULL) {
+  452:     WARN("NET/IB: nQps output parameter is NULL");
+  453:     return ncclInternalError;
+  454:   }
+  455:   if (baseComm->nDataQps == -1) {
+  456:     WARN("NET/IB: nDataQps is not initialized");
+  457:     return ncclInternalError;
+  458:   }
+  459:   if (baseComm->nqps == -1) {
+  460:     WARN("NET/IB: nqps is not initialized");
+  461:     return ncclInternalError;
+  462:   }
+  463:   *nQps = (baseComm->splitDataOnQps == 1) ? baseComm->nqps : baseComm->nDataQps;
+  464:   return ncclSuccess;
+  465: }
+  466: 
+  467: // The function selects the QP to be used for the request. The QP selected
+  468: // based on the request ID and also based on the provided QP index. A request
+  469: // can be posted on multiple QPs. For example, if a request is posted on 4
+  470: // QPs, this function should be called 4 times, each time with a different
+  471: // qpIndex, ranging from 0 to 3.
+  472: // The function outputs the selected QP in the outQp argument and populates the
+  473: // outQpIndex argument with the index of the selected QP. Note that the
+  474: // outQpIndex is the index of the QP in the base::qps[] array.
+  475: static inline ncclResult_t ncclIbCommBaseGetQpForRequest(struct ncclIbNetCommBase* baseComm, const uint64_t id,
+  476:                                                          const uint8_t qpIndex, ncclIbQp** outQp, int* outQpIndex) {
+  477:   int nQps = 0;
+  478:   NCCLCHECK(ncclIbCommBaseGetNqpsPerRequest(baseComm, &nQps));
+  479:   *outQpIndex = (id * nQps + qpIndex) % baseComm->nqps;
+  480:   *outQp = baseComm->activeQps[*outQpIndex];
+  481:   if (*outQp == NULL) {
+  482:     WARN("NET/IB: QP is NULL for request id %lu, QP index %d", id, *outQpIndex);
+  483:     return ncclInternalError;
+  484:   }
+  485:   return ncclSuccess;
+  486: }
+  487: 
+  488: // Get a QP object from a QP number. If not NULL, qpIndex will also return the
+  489: // index of the QP in the ncclIbNetCommBase::qps[] array.
+  490: static inline ncclResult_t ncclIbCommBaseGetQpByQpNum(struct ncclIbNetCommBase* commBase, int devIndex, uint32_t qpNum,
+  491:                                                       ncclIbQp** qp, int* qpIndex) {
+  492:   if (devIndex < 0 || devIndex >= commBase->vProps.ndevs) {
+  493:     WARN("NET/IB: Invalid device index %d, expected [0, %d)", devIndex, commBase->vProps.ndevs);
+  494:     return ncclInternalError;
+  495:   }
+  496:   if (qp == NULL) {
+  497:     WARN("NET/IB: QP output pointer is NULL");
+  498:     return ncclInternalError;
+  499:   }
+  500:   TRACE(NCCL_NET, "NET/IB: %s: Looking for QP num %u on devIndex %d among %d QPs", __func__, qpNum, devIndex,
+  501:         commBase->nqps / commBase->vProps.ndevs);
+  502:   for (int qpIndexInDev = 0; qpIndexInDev < (commBase->nqps / commBase->vProps.ndevs); qpIndexInDev++) {
+  503:     *qp = &(commBase->qps[commBase->vProps.ndevs * qpIndexInDev + devIndex]);
+  504:     if ((*qp)->qp->qp_num == qpNum) {
+  505:       if (qpIndex != NULL) {
+### src/transport/net_ib/common.h L758-L781
+  758: static inline void printIbWcStatusHint(int status) {
+  759:   switch (status) {
+  760:   case IBV_WC_LOC_PROT_ERR:
+  761:     INFO(NCCL_NET,
+  762:          "HINT: In many cases this error indicates that ACS is enabled, which breaks the GPU Direct RDMA protocol.");
+  763:     INFO(NCCL_NET, "HINT: To confirm, set NCCL_NET_GDR_LEVEL=0; if that resolves it, "
+  764:                    "disable ACS following your vendor documentation.");
+  765:     return;
+  766:   case IBV_WC_WR_FLUSH_ERR:
+  767:     INFO(NCCL_NET, "HINT: In many cases this error indicates that NICs on the same node cannot talk to each other.");
+  768:     INFO(NCCL_NET, "HINT: To confirm, use a lower level tool like ib_write_bw to communicate across NICs on the same "
+  769:                    "node.");
+  770:     return;
+  771:   case IBV_WC_RETRY_EXC_ERR:
+  772:     INFO(NCCL_NET, "HINT: In many cases this error indicates that NCCL_IB_TIMEOUT is set too short (the default value "
+  773:                    "is 20, which is ~30 seconds before timing out).");
+  774:     INFO(NCCL_NET, "HINT: To confirm, increase NCCL_IB_TIMEOUT (see "
+  775:                    "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html#nccl-ib-timeout).");
+  776:     return;
+  777:   default:
+  778:     break;
+  779:   }
+  780: }
+  781: 

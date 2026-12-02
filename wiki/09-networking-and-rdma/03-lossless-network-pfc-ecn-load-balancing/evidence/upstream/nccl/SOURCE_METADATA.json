@@ -1,0 +1,86 @@
+{
+  "repository": "https://github.com/NVIDIA/nccl.git",
+  "branch": "origin/master",
+  "tag": "v2.32.7-1",
+  "commit_sha": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+  "commit_date": "2026-11-23 16:38:49 -0800",
+  "fetched_at": "2026-12-02T15:23:12+08:00",
+  "license": "Apache-2.0 (with BSD-3-Clause portions, see LICENSE.txt)",
+  "license_sha256": "c1f53beabe4dbf05bd87c00f7ca6084c0cb541c3f7bf8edab7913f266018b7be",
+  "snippets": [
+    {
+      "file": "src/transport/net_ib/connect.cc",
+      "ranges": [
+        "L13-L112",
+        "L276-L387"
+      ],
+      "output": "connect.cc-params-and-gid.txt",
+      "full_file_lines": 1848,
+      "full_file_sha256": "1860fa58bb6497eb43dd0af32a97067d545f2e3d932d7326d56097506a733ef3",
+      "snippet_sha256": "74c700df5ba25e1e48998d2fc829d8426acd18ced554fe2888df3e4a42368f6c",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/connect.cc#L13-L112"
+    },
+    {
+      "file": "src/transport/net_ib/connect.cc",
+      "ranges": [
+        "L480-L560",
+        "L840-L864",
+        "L964-L995",
+        "L1076-L1088",
+        "L1330-L1364"
+      ],
+      "output": "connect.cc-qp-rtr-rts-tc-sl.txt",
+      "full_file_lines": 1848,
+      "full_file_sha256": "1860fa58bb6497eb43dd0af32a97067d545f2e3d932d7326d56097506a733ef3",
+      "snippet_sha256": "1fac5ba5418ef1da34f3707c3c288f16683208e0dbcbbf7dfa737f754bedbe10",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/connect.cc#L480-L560"
+    },
+    {
+      "file": "src/transport/net_ib/common.cc",
+      "ranges": [
+        "L21-L115"
+      ],
+      "output": "common.cc-split-qps-init.txt",
+      "full_file_lines": 267,
+      "full_file_sha256": "5d2ec4c73a4a16f46abcf2631f119729ac78ef32b778c45650e720c0b8fd75e6",
+      "snippet_sha256": "106ad49396f3f5efb9caa88c3e44c470f928724dfe921d1d179b040c6284d73e",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/common.cc#L21-L115"
+    },
+    {
+      "file": "src/transport/net_ib/common.h",
+      "ranges": [
+        "L447-L505",
+        "L758-L781"
+      ],
+      "output": "common.h-qp-selection-and-hints.txt",
+      "full_file_lines": 793,
+      "full_file_sha256": "61398051e201df885f472f849fec36610157bf27c129bbfb2f76a33116b0459a",
+      "snippet_sha256": "08e8dda68e68be8e46538a42e4d5083bec2d5820fc33fd059ca58876768c40b8",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/common.h#L447-L505"
+    },
+    {
+      "file": "src/transport/net_ib/init.cc",
+      "ranges": [
+        "L11-L34",
+        "L584-L639"
+      ],
+      "output": "init.cc-adaptive-routing-and-ooo.txt",
+      "full_file_lines": 754,
+      "full_file_sha256": "98f7b028f4883151f49ca1ac3b529b449ac7e7d11cd469f42bbd9380bf91b5ef",
+      "snippet_sha256": "731684c2137be81c756cceeb2a7a5572e19c135ab6e0b8310f578715fe4d91e7",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/init.cc#L11-L34"
+    },
+    {
+      "file": "src/transport/net_ib/p2p.cc",
+      "ranges": [
+        "L13-L20",
+        "L80-L273"
+      ],
+      "output": "p2p.cc-multisend-ar-and-qp-split.txt",
+      "full_file_lines": 1003,
+      "full_file_sha256": "8342d16cf1db780a3572559df7f26bd73ef3806cbb63fbeaa4af0b3a9575e67c",
+      "snippet_sha256": "8a6a64b498555b44524d402c581b8b01aa6ec71c023d0f8c0b084eaa7f5eb080",
+      "permalink": "https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/src/transport/net_ib/p2p.cc#L13-L20"
+    }
+  ]
+}
