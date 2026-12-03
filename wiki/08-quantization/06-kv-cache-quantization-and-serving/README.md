@@ -15,7 +15,7 @@ source_checked_at: "2026-12-02T15:23:12+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 8 章：模型量化原理、算法与工程落地](../README.md) ｜ 本节编号：`08.06` ｜ 发布日期：`2026-12-02`
-> 上一节：[量化 GEMM 算子与打包布局](../05-quantized-gemm-kernels-and-layout/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[量化 GEMM 算子与打包布局](../05-quantized-gemm-kernels-and-layout/README.md) ｜ 下一节：[Blackwell／FP4（NVFP4／MXFP4）与微缩放量化](../07-fp4-nvfp4-mxfp4-microscaling/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：在长上下文与高并发 Decode 服务中，即便权重已压到 W4A16，KV Cache 仍同时主导 **HBM 容量上限** 与 **Decode Attention 显存读取带宽**。生产引擎（如 vLLM）在写入路径通过 `reshape_and_cache` 按 `slot_mapping` 将新 token 的 K／V 以 `clamp(x / scale)` 量化进定长分页物理块，在读取路径由 PagedAttention／FlashAttention 借助 `k_descale`／`v_descale` 于寄存器内反量化（`q * scale`）；其中 **FP8 E4M3 + 校准静态 scale（或 per-token-head 动态 scale）** 是兼顾 2× 容量／带宽收益与块表零改动的工程默认甜点，而 4-bit 及更低位宽则必须直面 **Key 通道离群、Value token 尖峰、RoPE 混叠与 Attention Sink** 四重数值约束。上线前不仅要把 KV 格式与校准版本绑定进跨实例 Prefix Cache 命名空间以防静默别名，更不能只看短文本 PPL，而须按“长上下文精确召回 + 分阶段容量／延迟／SLO”闭环门禁验收。
 

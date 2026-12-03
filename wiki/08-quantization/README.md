@@ -2,7 +2,7 @@
 chapter: "08-quantization"
 title: "第 8 章：模型量化原理、算法与工程落地"
 status: active
-published_sections: 6
+published_sections: 7
 planned_sections: 0
 ---
 
@@ -31,6 +31,8 @@ flowchart LR
   S4 --> S5
   S2 --> S6["08.06 KV Cache 量化<br/>校准验收与引擎落地"]
   S5 --> S6
+  S4 --> S7["08.07 Blackwell FP4 微缩放<br/>NVFP4 / MXFP4 与 tcgen05"]
+  S5 --> S7
 ```
 
 ## 本章小节
@@ -43,6 +45,7 @@ flowchart LR
 | `08.04` | 已发布 | [FP8（E4M3／E5M2）与 INT8 有何区别，延迟缩放、动态缩放与块级缩放怎样影响硬件执行？](04-fp8-quantization-and-scaling/README.md) | E4M3FN／E5M2 位编码、Delayed／Dynamic／Blockwise（`1×128`×`128×128`）缩放与 WGMMA 累加提升 | `01.03`、`02.05`、`08.01` |
 | `08.05` | 已发布 | [为什么朴素的“先反量化再矩阵乘”反而更慢，量化 GEMM 的打包布局与融合算子如何设计？](05-quantized-gemm-kernels-and-layout/README.md) | 两阶段 HBM 流量陷阱、交错打包与 Marlin 重排、IEEE-754 `0x6400`／`lop3` 寄存器反量化与 batch 拐点 | `02.04`、`02.05`、`02.06`、`08.03`、`08.04` |
 | `08.06` | 已发布 | [KV Cache 量化怎样与分页块表和 Attention 结合，上线前应如何设计精度与吞吐验收？](06-kv-cache-quantization-and-serving/README.md) | FP8 分页 KV 写入／解码、K／V 离群不对称与 pre-RoPE、Attention Sink、Prefix Cache 指纹隔离与上线四门禁 | `04.02`、`04.03`、`08.01`、`08.04` |
+| `08.07` | 已发布 | [Blackwell／FP4（NVFP4／MXFP4）与微缩放量化：块大小 16／32 微缩放格式与 tcgen05 张量核指令怎样改变训练与推理边界？](07-fp4-nvfp4-mxfp4-microscaling/README.md) | E2M1 离散网格、NVFP4（块 16 `E4M3` + 全局 `FP32`）vs MXFP4（块 32 `E8M0`）、2D 权重缩放／`wgrad` RHT／随机舍入、4/6 与 `128×4` Swizzle／`tcgen05` | `08.04`、`08.05`、`11.03` |
 
 ## 本章量化方案决策对照总表
 
@@ -52,6 +55,7 @@ flowchart LR
 | W8A8-INT（SmoothQuant／旋转） | INT8 权重 + INT8 激活 | INT8 矩阵指令 + INT32 累加 + 后处理反缩放 | Prefill 与大 batch 算力、带宽双降 | 激活不能按内积维 per-channel 缩放；系统离群值靠 SmoothQuant 离线折叠，动态离群值靠在线 Hadamard | `08.01`、`08.02` |
 | W8A8-FP8（Delayed／Dynamic／Blockwise） | FP8 E4M3（反向梯度常用 E5M2） | FP8 Tensor Core + 高精度 FP32 累加／周期提升 | 兼顾动态范围与低比特吞吐（需 Ada／Hopper／Blackwell 硬件） | Delayed 缩放怕突发尖峰裁剪；Blockwise `1×128` 隔离离群但需每 $K$-tile 缩放提升 | `08.04` |
 | KV Cache 量化（FP8／INT4） | FP8 静态／动态或 K per-channel + V per-token INT4 | `reshape_and_cache` 写入量化，PagedAttention 读取反量化 | 长上下文高并发下直接翻倍并发容量与减半 Decode KV 读流量 | 未校准 `scale=1.0` 会严重截断；Prefix Cache 块哈希必须绑定 KV 量化格式与缩放策略防串用 | `08.06` |
+| W4A4 微缩放（NVFP4／MXFP4） | E2M1 + `1×16` E4M3（NVFP4 `4.5 bit`）或 `1×32` E8M0（MXFP4 `4.25 bit`） | `tcgen05.mma.kind::mxf4nvf4` 硬件 TMEM 融合反量化（仅 TN） | 权重与激活带宽再腰斩，且算力峰值相对 FP8 再翻倍（需 Blackwell SM100+） | `E8M0` 跳档损耗收敛；需 `128×4` 5D Swizzle 否则 L2 抖动跌至 ~70 TFLOP/s；拐点 $M^*$ 不降反升 | `08.07` |
 
 ## 跨章衔接
 

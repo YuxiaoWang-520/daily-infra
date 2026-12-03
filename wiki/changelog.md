@@ -7,6 +7,7 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-03 | `08.07` | — | [第 8 章](08-quantization/README.md) | [Blackwell／FP4（NVFP4／MXFP4）与微缩放量化：块大小 16／32 微缩放格式与 tcgen05 张量核指令怎样改变训练与推理边界？](08-quantization/07-fp4-nvfp4-mxfp4-microscaling/README.md) |
 | 2026-12-02 | `12.04` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [多机推理集群怎样结合 KV 感知路由、冷启动与 SLO 指标做自动扩缩容和单百万 Token 成本建模？](12-cluster-reliability-and-scheduling/04-inference-autoscaling-routing-and-cost-modeling/README.md) |
 | 2026-12-02 | `12.03` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [大规模训练故障频发时，弹性容错、热备节点与快速重启怎样决定有效训练时间（ETTR／Goodput）？](12-cluster-reliability-and-scheduling/03-elastic-training-fault-recovery-goodput/README.md) |
 | 2026-12-02 | `12.02` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [训练慢卡（Straggler）与集体通信 Hang 怎样用 NCCL Watchdog、Flight Recorder 与时间轴精准定位？](12-cluster-reliability-and-scheduling/02-straggler-detection-nccl-hang-flight-recorder/README.md) |

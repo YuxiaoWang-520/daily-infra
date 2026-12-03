@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干完成总览（第 1—12 章，共 63 篇全部已发布）
+## 全书主干与已发布总览（第 1—12 章，截至 `2026-12-03` 共 64 篇已发布）
 
-截至 `2026-12-02`，AI Infra 教科书全书 12 章（共 63 篇完整小节）已全部通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
+截至 `2026-12-03`，AI Infra 教科书全书 12 章（含 `08.07` 共 64 篇完整小节）已全部通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 | 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 7／7 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll |
 | 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 5／5 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](wiki/07-training-data-and-optimization/README.md) | 7／7 | DataLoader → 分片 Shuffle → Sequence Packing → AMP 跳步 → AdamW → 全局梯度裁剪 → LR 时钟 |
-| 第 8 章 | [模型量化原理、算法与工程落地](wiki/08-quantization/README.md) | 6／6 | 量化基础与粒度 → 离群值与 SmoothQuant／旋转 → W4A16（GPTQ／AWQ）→ FP8 与缩放 → 量化 GEMM 布局 → KV Cache 量化 |
+| 第 8 章 | [模型量化原理、算法与工程落地](wiki/08-quantization/README.md) | 7／7 | 量化基础与粒度 → 离群值与 SmoothQuant／旋转 → W4A16（GPTQ／AWQ）→ FP8 与缩放 → 量化 GEMM 布局 → KV Cache 量化 → Blackwell FP4 微缩放 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](wiki/09-networking-and-rdma/README.md) | 4／4 | 机内 PCIe／NVLink／NVSwitch → RDMA Verbs 与 GPUDirect → RoCEv2 无损拥塞控制 → NCCL 算法选型与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](wiki/10-post-training-and-rl-infra/README.md) | 4／4 | SFT／DPO／PPO／GRPO 多角色架构 → Colocate／分离与 VMM 卸载 → 跨引擎权重同步 → 长尾 Rollout 与异步流水线 |
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 4／4 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU |
@@ -35,7 +35,6 @@
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| Blackwell／FP4（NVFP4／MXFP4）与微缩放量化 | 第 8 章进阶（`08.07`） | 块大小 16／32 微缩放格式与 `tcgen05` 张量核指令怎样改变训练与推理边界？ | `08.04`、`08.05`、`11.03` |
 | 多模态与长视频 VLM 推理与训练系统 | 新开第 13 章或第 4／7 章进阶 | 视觉 Encoder 与 LLM 异构流水、动态分辨率 Token 打包与多模态 KV Cache 管理 | 第 4、7、10 章 |
 | MoE 大规模 EP 通信计算重叠（DeepEP／DualPipe） | 第 5／9 章进阶 | 低延迟 Decode Dispatch／Combine 与 Prefill 双向流水怎样隐藏跨机 AllToAll？ | `05.07`、`09.02`—`09.04` |
 | 存储系统与分级 KV Offload（NVMe／CXL／分布式缓存） | 新开第 13 章 | 多层 KV Cache 卸载（LMCache／Mooncake）与大规模训练数据集分布式缓存设计 | `04.06`、`04.08`、`07.01`、`12.04` |

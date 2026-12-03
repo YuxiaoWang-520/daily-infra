@@ -1,0 +1,19 @@
+test_4over6_mse_and_mae_reduce_error_on_near_maximal_blocks (test_answers.TestE2M1AndMicroscaling.test_4over6_mse_and_mae_reduce_error_on_near_maximal_blocks) ... ok
+test_all_starter_stubs_raise_not_implemented (test_answers.TestE2M1AndMicroscaling.test_all_starter_stubs_raise_not_implemented) ... ok
+test_e2m1_nan_saturates_to_positive_max (test_answers.TestE2M1AndMicroscaling.test_e2m1_nan_saturates_to_positive_max) ... ok
+test_e2m1_rtne_ties_and_saturation (test_answers.TestE2M1AndMicroscaling.test_e2m1_rtne_ties_and_saturation) ... ok
+test_mxfp4_e8m0_power_of_two_jump_vs_nvfp4 (test_answers.TestE2M1AndMicroscaling.test_mxfp4_e8m0_power_of_two_jump_vs_nvfp4) ... ok
+test_mxfp4_round_down_and_inf_maps_to_e8m0_nan (test_answers.TestE2M1AndMicroscaling.test_mxfp4_round_down_and_inf_maps_to_e8m0_nan) ... ok
+test_nvfp4_2d_weight_transpose_symmetry (test_answers.TestE2M1AndMicroscaling.test_nvfp4_2d_weight_transpose_symmetry) ... ok
+test_rht_orthogonality_and_wgrad_outlier_mitigation (test_answers.TestE2M1AndMicroscaling.test_rht_orthogonality_and_wgrad_outlier_mitigation) ... ok
+test_stochastic_rounding_unbiased_across_all_step_intervals (test_answers.TestE2M1AndMicroscaling.test_stochastic_rounding_unbiased_across_all_step_intervals) ... ok
+test_validation_errors (test_answers.TestE2M1AndMicroscaling.test_validation_errors) ... ok
+test_alignment_rejection_and_cli_runner (test_answers.TestSwizzleAndRoofline.test_alignment_rejection_and_cli_runner) ... ok
+test_roofline_bitwidth_and_crossover (test_answers.TestSwizzleAndRoofline.test_roofline_bitwidth_and_crossover) ... ok
+test_swizzle_matches_vllm_bitwise_and_roundtrips (test_answers.TestSwizzleAndRoofline.test_swizzle_matches_vllm_bitwise_and_roundtrips) ... ok
+test_swizzle_validation_errors (test_answers.TestSwizzleAndRoofline.test_swizzle_validation_errors) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.839s
+
+OK

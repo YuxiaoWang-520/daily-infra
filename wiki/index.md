@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**63 篇**（覆盖全书第 1—12 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**64 篇**（覆盖全书第 1—12 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：12 章核心教科书主干已全部成形闭环，后续按工作日日更节奏持续补充前沿进阶小节与版本演进勘误（见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -20,7 +20,7 @@ flowchart TB
   C5 --> C6
   C5 --> C7["第 7 章：训练数据流、混合精度与优化动力学<br/>07.01—07.07（7 节）"]
   C6 --> C7
-  C1 -. "数值与误差基础" .-> C8["第 8 章：模型量化原理、算法与工程落地<br/>08.01—08.06（6 节）"]
+  C1 -. "数值与误差基础" .-> C8["第 8 章：模型量化原理、算法与工程落地<br/>08.01—08.07（7 节）"]
   C2 -. "Roofline 与 Tensor Core" .-> C8
   C4 -. "推理带宽与 KV 容量" .-> C8
   C5 -. "物理拓扑与 RDMA 调优" .-> C9["第 9 章：集群互联、RDMA 网络与集合通信调优<br/>09.01—09.04（4 节）"]
@@ -53,7 +53,7 @@ flowchart TB
 | 第 5 章 | [分布式并行与集合通信](05-distributed-parallelism/README.md) | 已成形 | 7／7 | DDP、AllReduce 拓扑、FSDP／ZeRO、TP、PP、CP、MoE／EP AllToAll |
 | 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 5／5 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](07-training-data-and-optimization/README.md) | 已成形 | 7／7 | DataLoader、分片 Shuffle、Sequence Packing、AMP 跳步、AdamW、全局梯度裁剪、LR 时钟 |
-| 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | 已成形 | 6／6 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化 |
+| 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | 已成形 | 7／7 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化、Blackwell FP4 微缩放 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](09-networking-and-rdma/README.md) | 已成形 | 4／4 | 机内 PCIe／NVLink／NVSwitch、RDMA Verbs 与 GPUDirect、RoCEv2 无损拥塞控制、NCCL 算法与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](10-post-training-and-rl-infra/README.md) | 已成形 | 4／4 | SFT／DPO／PPO／GRPO 多角色架构、Colocate／分离与 VMM 卸载、跨引擎权重同步、长尾 Rollout 与异步流水线 |
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](11-kernel-engineering-and-triton/README.md) | 已成形 | 4／4 | Triton Block 编程与 IR、RMSNorm／RoPE／Fused CrossEntropy、软件流水线／TMA／Warp 分工、数值验收与 NCU 剖析 |
@@ -61,7 +61,7 @@ flowchart TB
 
 ---
 
-## 全书已发布小节清单（共 63 篇）
+## 全书已发布小节清单（共 64 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -149,6 +149,7 @@ flowchart TB
 | `08.04` | 2026-12-02 | [FP8（E4M3／E5M2）与 INT8 有何区别，延迟缩放、动态缩放与块级缩放怎样影响硬件执行？](08-quantization/04-fp8-quantization-and-scaling/README.md) | FP8 位编码、Delayed／Dynamic／Blockwise 缩放、TransformerEngine、vLLM 与 WGMMA 累加 | `01.03`、`02.05`、`08.01` |
 | `08.05` | 2026-12-02 | [为什么朴素的“先反量化再矩阵乘”反而更慢，量化 GEMM 的打包布局与融合算子如何设计？](08-quantization/05-quantized-gemm-kernels-and-layout/README.md) | 量化 GEMM、Marlin／Machete／AWQ 打包重排、`0x6400`／`lop3` 寄存器反量化与 batch 拐点 | `02.04`—`02.06`、`08.03`—`08.04` |
 | `08.06` | 2026-12-02 | [KV Cache 量化怎样与分页块表和 Attention 结合，上线前应如何设计精度与吞吐验收？](08-quantization/06-kv-cache-quantization-and-serving/README.md) | FP8／INT4 分页 KV、K／V 离群不对称、Pre-RoPE、Attention Sink 与 Prefix Cache 隔离 | `04.02`—`04.03`、`08.01`、`08.04` |
+| `08.07` | 2026-12-03 | [Blackwell／FP4（NVFP4／MXFP4）与微缩放量化：块大小 16／32 微缩放格式与 tcgen05 张量核指令怎样改变训练与推理边界？](08-quantization/07-fp4-nvfp4-mxfp4-microscaling/README.md) | E2M1 离散网格、NVFP4 vs MXFP4、2D 权重缩放／RHT／SR、4/6 与 `128×4` Swizzle／`tcgen05` | `08.04`、`08.05`、`11.03` |
 
 ### [第 9 章：集群互联、RDMA 网络与集合通信调优](09-networking-and-rdma/README.md)
 

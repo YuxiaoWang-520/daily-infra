@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "commit_sha": "03344b1b7cb1a8b6071cceab2ff195a4bbb2698b",
+  "commit_date": "2026-12-03 10:54:30 +0800",
+  "fetched_at": "2026-12-03T11:03:20+08:00",
+  "license": "Apache-2.0",
+  "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "snippets": [
+    {
+      "file": "csrc/quantization/fp4/nvfp4_utils.cuh",
+      "output": "nvfp4_utils.cuh",
+      "full_file_lines": 331,
+      "full_file_sha256": "f0449d81a3da7a53bd5fa5406edc229ae09944b5b41a7462b11ffd76ed230854",
+      "snippet_sha256": "f0449d81a3da7a53bd5fa5406edc229ae09944b5b41a7462b11ffd76ed230854",
+      "permalink": "https://github.com/vllm-project/vllm/blob/03344b1b7cb1a8b6071cceab2ff195a4bbb2698b/csrc/quantization/fp4/nvfp4_utils.cuh"
+    },
+    {
+      "file": "csrc/quantization/fp4/nvfp4_scaled_mm_kernels.cu",
+      "output": "nvfp4_scaled_mm_kernels.cu-excerpt.txt",
+      "full_file_lines": 347,
+      "full_file_sha256": "3088cbb8b1a41f88ce7d7ada1fe89b571ebdd697f93c7ec6b8134b372aafb8be",
+      "snippet_sha256": "2721e3286a635a368b73f991d10c66e5550c7a62c97dc48c0458b314c92bcf6e",
+      "permalink": "https://github.com/vllm-project/vllm/blob/03344b1b7cb1a8b6071cceab2ff195a4bbb2698b/csrc/quantization/fp4/nvfp4_scaled_mm_kernels.cu"
+    }
+  ]
+}

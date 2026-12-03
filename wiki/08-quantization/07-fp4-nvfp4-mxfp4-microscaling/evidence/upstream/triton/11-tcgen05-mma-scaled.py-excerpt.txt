@@ -1,0 +1,347 @@
+"""
+Blocked-Scaled Matrix Multiplication
+====================================
+
+Block scaling is a quantization technique whereby a floating point tensor `X` is
+quantized into: a tensor `Q` of the same shape, but with a lower-precision dtype;
+and a scale tensor `S`. Tensor `X` is quantized into `Q` by dividing it into
+equally-sized blocks, where each block is associated with a single scale factor.
+
+When performing matrix multiplication on block-scaled tensors, we load both
+quantized operands and their scales from global memory on to the SMs,
+where they are dequantized by multiplying each block of quantized values by their
+respective scale factors. The MMA itself is then performed in a higher precision.
+
+We can accelerate the MMA of the dequantized operands using tensor core
+instructions like `tcgen05_mma`. But NVIDIA Blackwell GPUs support hardware
+acceleration for block-scaled MMAs, in the form of the `tcgen05_mma_scaled`
+instructions which fuse the operand dequantization and MMA into a single
+instruction.
+
+`tcgen05_mma_scaled` supports specific block-scaled quantization schemes:
+- nvfp4: NVIDIA-specific fp4 quantization scheme using VEC_SIZE=16 and
+  float8_e4m3fn scales
+- mxfp4/mxfp6/mxfp6: Open Compute Project (OCP) microscaling format (MX) for
+  fp4/fp6/fp8, using VEC_SIZE=32 and fp8e8m0 scales
+
+mxfp6 is not supported by Gluon because Gluon does not expose fp6 dtypes.
+MX scales are e8m0, meaning 0 mantissa bits and 8 exponent bits. In other words,
+they are exponents of 2 from 2**-127 to 2**127, where 255 represents NaN.
+
+The nvfp4, mxfp4, and mxfp8 quantization schemes use a 1D block of size `VEC_SIZE`,
+and quantize the original tensors along the MMA reduction dimension
+(i.e. the K dimension). For example, in the block-scale MMA in the form:
+
+```
+C = (A * A_scale) @ (B * B_scale)
+```
+
+The tensors will have the following shapes:
+
+```
+A.shape = (M, K)
+B.shape = (N, K)
+A_scale.shape = (M, K // VEC_SIZE)
+B_scale.shape = (N, K // VEC_SIZE)
+```
+
+Each scale factor is broadcasted and multiplied across a vector of `VEC_SIZE`
+elements from the A and B tensors along the K dimension.
+
+Gluon currently only supports transposed B operands for `tcgen05_mma_scaled`,
+meaning it expects the B tile to have the shape `[BLOCK_N, BLOCK_K]` to be fed
+into `tcgen05_mma_scaled` as a transposed shared memory descriptor.
+
+In this tutorial, we will demonstrate how to use `tcgen05_mma_scaled` to perform
+hardware-accelerated block-scaled MMAs. Then, we will introduce using `tcgen05_copy`
+to efficiently copy the scales into tensor memory. We will also cover how to pick
+an efficient scale layout in global memory. Finally, we will show how to write
+pipelined and warp-specialized block-scaled MMAs.
+"""
+
+import itertools
+import importlib
+import pytest
+import triton
+import torch
+import triton.experimental.gluon as gluon
+import triton.experimental.gluon.language as gl
+from dataclasses import replace
+from triton.tools.mxfp import MXFP4Tensor, MXScaleTensor
+from triton.experimental.gluon.nvidia.hopper import TensorDescriptor
+from triton.experimental.gluon.language.nvidia.blackwell import (
+    TensorMemoryLayout,
+    TensorMemoryScalesLayout,
+    allocate_tensor_memory,
+    fence_async_shared,
+    tensor_memory_descriptor,
+    tcgen05_copy,
+    tcgen05_commit,
+    tcgen05_mma_scaled,
+    mbarrier,
+    tma,
+)
+
+
+def is_blackwell():
+    target = triton.runtime.driver.active.get_current_target()
+    return target.backend == "cuda" and torch.cuda.get_device_capability()[0] == 10
+
+
+if __name__ == "__main__" and not is_blackwell():
+    raise RuntimeError("This tutorial requires a Blackwell NVIDIA GPU")
+
+# Re-use utilities from the previous tutorials.
+t7 = importlib.import_module("07-persistence")
+t8 = importlib.import_module("08-warp-specialization")
+
+# %%
+# Let's write a simple blocked-scaled matmul kernel. First, we will assume that
+# the scale factors take the same layout as their corresponding blocks.
+# Specifically, our A, B, A_scale, and B_scale tensors will have the following shapes:
+#
+# ```
+# A.shape = (M, K)
+# B.shape = (N, K)
+# A_scale.shape = (M, K // VEC_SIZE)
+# B_scale.shape = (N, K // VEC_SIZE)
+# ```
+#
+# Note that Gluon represents fp4 dtypes by packing 2 fp4 elements into a uint8
+# element. Typically, we pack the fp4 elements along the reduction dimension,
+# i.e. the K dimension. For example, if A and B were fp4e2m1 tensors packed
+# along K into uint8 elements, they would have the shapes:
+#
+# ```
+# A.shape = (M, K // 2)
+# B.shape = (N, K // 2)
+# A_scale.shape = (M, K // VEC_SIZE)
+# B_scale.shape = (N, K // VEC_SIZE)
+# ```
+
+
+@gluon.jit
+def simple_mma_scaled_kernel(a_desc, b_desc, c_desc, a_scale_ptr, a_scale_stride_m, a_scale_stride_k, b_scale_ptr,
+                             b_scale_stride_n, b_scale_stride_k, VEC_SIZE: gl.constexpr):
+    # If the operand dtype is fp4, they will be packed into uint8.
+    A_IS_FP4: gl.constexpr = a_desc.dtype == gl.uint8
+    B_IS_FP4: gl.constexpr = b_desc.dtype == gl.uint8
+    # fp4 is a sub-byte dtype, so we need to account for this when loading the
+    # operands from a uint8 tensor descriptor.
+    A_ELEM_PER_BYTE: gl.constexpr = 2 if A_IS_FP4 else 1
+    B_ELEM_PER_BYTE: gl.constexpr = 2 if B_IS_FP4 else 1
+
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[0]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[1]
+    # BLOCK_K represents the number of actual elements along K.
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[1] * A_ELEM_PER_BYTE
+    K = a_desc.shape[1] * A_ELEM_PER_BYTE
+
+    # Allocate shared memory for the operands.
+# OPT   Est. Speedup: 15.72%
+#       The memory access pattern for global loads from L1TEX might not be optimal. On average, only 4.0 of the 32
+#       bytes transmitted per sector are utilized by each thread. This could possibly be caused by a stride between
+#       threads. Check the Source Counters section for uncoalesced global loads.
+# ----- --------------------------------------------------------------------------------------------------------------
+# OPT   Est. Speedup: 17.41%
+#       The memory access pattern for local loads from L1TEX might not be optimal. On average, only 1.0 of the 32
+#       bytes transmitted per sector are utilized by each thread. This could possibly be caused by a stride between
+#       threads. Check the Source Counters section for uncoalesced local loads.
+# ----- --------------------------------------------------------------------------------------------------------------
+# OPT   Est. Speedup: 17.41%
+#       The memory access pattern for local stores to L1TEX might not be optimal. On average, only 1.0 of the 32
+#       bytes transmitted per sector are utilized by each thread. This could possibly be caused by a stride between
+#       threads. Check the Source Counters section for uncoalesced local stores.
+# ```
+#
+# This shows what we suspect: our scale loads from global memory are inefficient.
+# We can fix the issue by changing the layout of the scales in global memory such
+# that each [BLOCK_M, BLOCK_K // VEC_SIZE] block is contiguous in global memory.
+#
+# One naive way to do that is layout the scale tensor as
+# [M // BLOCK_M, K // BLOCK_K, BLOCK_M, BLOCK_K // VEC_SIZE]
+# with order=[?, ?, 1, 0], i.e. contiguous along the dim=3 and then dim=2.
+#
+# The first two dimensions correspond to the grid index along the M and K dimensions
+# respectively, and the last two are the scales for a single program.
+#
+# We achieve this by dividing the block shape into the original shape by reshaping the tensor into
+# [M // BLOCK_M, BLOCK_M, (K // BLOCK_K) // (BLOCK_K // VEC_SIZE), BLOCK_K // VEC_SIZE]
+# and then permuting the block dimensions to the end with order (0, 2, 1, 3).
+
+
+def relayout_scales_contiguous(scales: torch.Tensor, BLOCK_MN: int, BLOCK_K: int, VEC_SIZE: int):
+    MN, SCALE_K = scales.shape[0], scales.shape[1]
+    SCALES_BLOCK_K = BLOCK_K // VEC_SIZE
+    scales = scales.reshape(MN // BLOCK_MN, BLOCK_MN, SCALE_K // SCALES_BLOCK_K, SCALES_BLOCK_K)
+    scales = scales.permute(0, 2, 1, 3)
+    return scales.contiguous()
+
+
+# %%
+# Now let's reimplement the kernel to account for the new scale layout. This
+# kernel is the same as `simple_mma_scaled_kernel` except for the way it loads
+# the scales.
+
+
+@gluon.jit
+def mma_scaled_contig_kernel(a_desc, b_desc, c_desc, a_scale_ptr, b_scale_ptr, VEC_SIZE: gl.constexpr):
+    # ======= Begin unchanged code from `simple_mma_scaled_kernel` =======
+    A_IS_FP4: gl.constexpr = a_desc.dtype == gl.uint8
+    B_IS_FP4: gl.constexpr = b_desc.dtype == gl.uint8
+    A_ELEM_PER_BYTE: gl.constexpr = 2 if A_IS_FP4 else 1
+    B_ELEM_PER_BYTE: gl.constexpr = 2 if B_IS_FP4 else 1
+    BLOCK_M: gl.constexpr = c_desc.block_type.shape[0]
+    BLOCK_N: gl.constexpr = c_desc.block_type.shape[1]
+    BLOCK_K: gl.constexpr = a_desc.block_type.shape[1] * A_ELEM_PER_BYTE
+    K = a_desc.shape[1] * A_ELEM_PER_BYTE
+
+    a_smem = gl.allocate_shared_memory(a_desc.dtype, a_desc.block_type.shape, a_desc.layout)
+    b_smem = gl.allocate_shared_memory(b_desc.dtype, b_desc.block_type.shape, b_desc.layout)
+
+    scale_layout: gl.constexpr = TensorMemoryScalesLayout()
+    a_scale_tmem = allocate_tensor_memory(a_scale_ptr.dtype.element_ty, [BLOCK_M, BLOCK_K // VEC_SIZE], scale_layout)
+    b_scale_tmem = allocate_tensor_memory(b_scale_ptr.dtype.element_ty, [BLOCK_N, BLOCK_K // VEC_SIZE], scale_layout)
+    tmem_layout: gl.constexpr = TensorMemoryLayout([BLOCK_M, BLOCK_N], col_stride=1)
+    acc_tmem = allocate_tensor_memory(gl.float32, [BLOCK_M, BLOCK_N], tmem_layout)
+    use_acc = False
+
+    bar = gl.allocate_shared_memory(gl.int64, [1], mbarrier.MBarrierLayout())
+    mma_bar = gl.allocate_shared_memory(gl.int64, [1], mbarrier.MBarrierLayout())
+    mbarrier.init(bar, count=1)
+    mbarrier.init(mma_bar, count=1)
+    phase = 0
+    pid_m = gl.program_id(0)
+    pid_n = gl.program_id(1)
+    off_m = pid_m * BLOCK_M
+    off_n = pid_n * BLOCK_N
+
+    for k in range(0, K, BLOCK_K):
+        off_k_a = k // A_ELEM_PER_BYTE
+        off_k_b = k // B_ELEM_PER_BYTE
+
+        mbarrier.expect(bar, a_desc.block_type.nbytes + b_desc.block_type.nbytes)
+        tma.async_load(a_desc, [off_m, off_k_a], bar, a_smem)
+        tma.async_load(b_desc, [off_n, off_k_b], bar, b_smem)
+        mbarrier.wait(bar, phase)
+
+        # ======= End unchanged code from `simple_mma_scaled_kernel` =======
+
+        SCALE_K = K // VEC_SIZE
+        SCALE_BLOCK_K: gl.constexpr = BLOCK_K // VEC_SIZE
+        # We know the global memory tensor `a_scale` is contiguous with shape
+        # [M // BLOCK_M, SCALE_K // SCALE_BLOCK_K, BLOCK_M, SCALE_BLOCK_K]. Each inner
+        # loop tile will load `a_scale[pid_m, k // BLOCK_K, :, :]`.
+        a_stride_k: gl.constexpr = BLOCK_M * SCALE_BLOCK_K
+        a_stride_m = SCALE_K // SCALE_BLOCK_K * a_stride_k
+        b_stride_k: gl.constexpr = BLOCK_N * SCALE_BLOCK_K
+        b_stride_n = SCALE_K // SCALE_BLOCK_K * b_stride_k
+
+        # Load `a_scale[pid_m, k // BLOCK_K, :, :]`. Since we know the inner two
+        # dimensions are contiguous, we can use a 1D load for simplicity.
+        coalesced_1d: gl.constexpr = gl.BlockedLayout([1], [32], [gl.num_warps()], [0])
+
+        a_scale_base = a_scale_ptr + pid_m * a_stride_m + k // BLOCK_K * a_stride_k
+        b_scale_base = b_scale_ptr + pid_n * b_stride_n + k // BLOCK_K * b_stride_k
+        a_scale = gl.load(a_scale_base + gl.arange(0, BLOCK_M * SCALE_BLOCK_K, coalesced_1d))
+        b_scale = gl.load(b_scale_base + gl.arange(0, BLOCK_N * SCALE_BLOCK_K, coalesced_1d))
+        a_scale = a_scale.reshape(BLOCK_M, SCALE_BLOCK_K)
+        b_scale = b_scale.reshape(BLOCK_N, SCALE_BLOCK_K)
+
+        # ======= Begin unchanged code from `simple_mma_scaled_kernel` =======
+        a_scale_layout: gl.constexpr = a_scale_tmem.get_reg_layout()
+        b_scale_layout: gl.constexpr = b_scale_tmem.get_reg_layout()
+        a_scale = gl.convert_layout(a_scale, a_scale_layout)
+        b_scale = gl.convert_layout(b_scale, b_scale_layout)
+        a_scale_tmem.store(a_scale)
+        b_scale_tmem.store(b_scale)
+
+        a_format: gl.constexpr = "e2m1" if A_IS_FP4 else "e4m3"
+        b_format: gl.constexpr = "e2m1" if B_IS_FP4 else "e4m3"
+        tcgen05_mma_scaled(a_smem, b_smem.permute((1, 0)), acc_tmem, a_scale_tmem, b_scale_tmem, a_format, b_format,
+                           use_acc=use_acc)
+        tcgen05_commit(mma_bar)
+        mbarrier.wait(mma_bar, phase)
+        use_acc = True
+        phase ^= 1
+
+    mbarrier.invalidate(bar)
+    mbarrier.invalidate(mma_bar)
+    acc = acc_tmem.load()
+    acc = acc.to(c_desc.dtype)
+    acc_smem = gl.allocate_shared_memory(c_desc.dtype, c_desc.block_type.shape, c_desc.layout)
+    acc_smem.store(acc)
+    fence_async_shared()
+    tma.async_store(c_desc, [off_m, off_n], acc_smem)
+    tma.store_wait(0, deps=[acc_smem])
+    # ======= End unchanged code from `simple_mma_scaled_kernel` =======
+
+
+def mma_scaled_contig(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K, out_dtype=torch.float16):
+    M, N = A.shape[0], B.shape[0]
+    MIXED_PREC = A.dtype != B.dtype
+    A_desc = make_operand_descriptor(A, BLOCK_M, BLOCK_K, MIXED_PREC)
+    B_desc = make_operand_descriptor(B, BLOCK_N, BLOCK_K, MIXED_PREC)
+    C_desc = make_output_descriptor(M, N, out_dtype, BLOCK_M, BLOCK_N)
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    mma_scaled_contig_kernel[grid](A_desc, B_desc, C_desc, A_scale, B_scale, VEC_SIZE)
+    return C_desc.base
+
+
+@pytest.mark.parametrize("M, N, K", [(2048, 2048, 4096)])
+@pytest.mark.parametrize("BLOCK_N", [32, 64, 128, 256])
+@pytest.mark.parametrize("BLOCK_K", [32, 64, 128, 256, 512])
+@pytest.mark.parametrize("a_format, b_format",
+                         list(itertools.product(["mxfp8", "mxfp4"], repeat=2)) + [("nvfp4", "nvfp4")])
+@pytest.mark.skipif(not is_blackwell(), reason="Requires Blackwell")
+def test_mma_scaled_contig(M, N, K, a_format, b_format, BLOCK_N, BLOCK_K):
+    if a_format in ["mxfp4", "nvfp4"] and b_format in ["mxfp4", "nvfp4"] and BLOCK_K <= 32:
+        pytest.skip("BLOCK_K must be greater than 32 for fp4 formats")
+    if a_format != b_format and BLOCK_K < 128:
+        pytest.skip("BLOCK_K must be at least 128 for mixed precision operands")
+    torch.manual_seed(0)
+    A, A_scale, A_ref = random_quantized_tensor(M, K, a_format)
+    B, B_scale, B_ref = random_quantized_tensor(N, K, b_format)
+    BLOCK_M = 128
+    VEC_SIZE = 16 if a_format == "nvfp4" else 32
+        # Use BLOCK_K=256 when both operands are fp4, otherwise use BLOCK_K=128.
+        BLOCK_K = 256 if "fp4" in a_format and "fp4" in b_format else 128
+        VEC_SIZE = 16 if a_format == "nvfp4" else 32
+
+        A_scale = swizzle_scales_packed_block(A_scale, VEC_SIZE)
+        B_scale = swizzle_scales_packed_block(B_scale, VEC_SIZE)
+
+        ms = triton.testing.do_bench_cudagraph(
+            lambda: mma_scaled_packed_block(A, B, A_scale, B_scale, VEC_SIZE, BLOCK_M, BLOCK_N, BLOCK_K))
+        flops = 2 * M * N * K
+        tflops_per_sec = flops * 1e-12 / (ms * 1e-3)
+        print(f"| {a_format} x {b_format} | {tflops_per_sec:>8.2f}     |")
+    print()
+
+# %%
+# |    format     |   tflops/s   |
+# |---------------|--------------|
+# | mxfp8 x mxfp8 |   900.97     |
+# | mxfp4 x mxfp4 |  2081.76     |
+# | mxfp8 x mxfp4 |  1000.48     |
+# | nvfp4 x nvfp4 |  2002.05     |
+#
+# By using TMAs, we achieve a ~35% speedup. TMAs load large, contiguous blocks
+# of memory more efficiently, and because TMA loads the scales directly into
+# shared memory, we avoid most of the cost of the `convert_layout`.
+#
+# However, we still need to roundtrip the scales through registers to transfer
+# them from shared memory to tensor memory. Next, we can apply `tcgen05_copy`,
+# which we learned about in the previous tutorial, to asynchronously copy the
+# scales from shared to tensor memory.
+#
+# To avoid this, we can instead view the shared memory in a new layout which undoes
+# the swizzling. We do this by reshaping and permuting the shared memory descriptor,
+# in the reverse of the way we generated the original swizzle pattern.
+
+
+@gluon.jit
+def unswizzle_scales_shared_memory(smem, BLOCK_MN: gl.constexpr, BLOCK_K: gl.constexpr, VEC_SIZE: gl.constexpr):
+    smem = smem.reshape((smem.shape[1], smem.shape[2], 32, 4, 4))
+    smem = smem.permute((0, 3, 2, 1, 4))
+    return smem.reshape((BLOCK_MN, BLOCK_K // VEC_SIZE))

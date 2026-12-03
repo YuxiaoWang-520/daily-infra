@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/triton-lang/triton.git",
+  "branch": "origin/main",
+  "commit_sha": "9881bfbfb1b954b67629dffa015bbd9aa9aa4aea",
+  "commit_date": "2026-12-02 16:46:31 -0800",
+  "fetched_at": "2026-12-03T11:03:20+08:00",
+  "license": "MIT",
+  "license_sha256": "92640fb97222fd0a698ff28ce0c3782c172623f8d6c609b557636a80f28fb946",
+  "snippets": [
+    {
+      "file": "python/tutorials/gluon/11-tcgen05-mma-scaled.py",
+      "output": "11-tcgen05-mma-scaled.py-excerpt.txt",
+      "full_file_lines": 1551,
+      "full_file_sha256": "1bc1bdfb3eff7b6fb626fdf85104992c13f6cb3af0a2dd98cb3548368b5f6008",
+      "snippet_sha256": "44e5c61bb3445c09aafefbec5a6a3d2da64524914c88fe41c8e48a556be96844",
+      "permalink": "https://github.com/triton-lang/triton/blob/9881bfbfb1b954b67629dffa015bbd9aa9aa4aea/python/tutorials/gluon/11-tcgen05-mma-scaled.py"
+    },
+    {
+      "file": "python/triton_kernels/triton_kernels/numerics_details/mxfp_details/_downcast_to_mxfp.py",
+      "output": "_downcast_to_mxfp.py-excerpt.txt",
+      "full_file_lines": 221,
+      "full_file_sha256": "16a7aae845fb020da54584dfdaa389bbdfad95d9b8c64ad80fe6ab97639192c5",
+      "snippet_sha256": "ba35e1faf1a13853298668cba2029f3137cbbe602603ef82bd5e26d4a979ded5",
+      "permalink": "https://github.com/triton-lang/triton/blob/9881bfbfb1b954b67629dffa015bbd9aa9aa4aea/python/triton_kernels/triton_kernels/numerics_details/mxfp_details/_downcast_to_mxfp.py"
+    }
+  ]
+}

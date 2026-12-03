@@ -1,0 +1,59 @@
+#if FP4_TYPE_SUPPORTED
+using fp4e2m1 = __nv_fp4_e2m1;
+using fp4e2m1x2 = __nv_fp4x2_e2m1;
+using fp4e2m1x4 = __nv_fp4x4_e2m1;
+static_assert(sizeof(fp4e2m1x2) == 1);
+static_assert(sizeof(fp4e2m1x4) == 2);
+
+// When converting to .e2m1x2 data formats, the destination operand d has .b8 type.
+// When converting two .f32 inputs to .e2m1x2, each input is converted to the specified format,
+// and the converted values are packed in the destination operand d such that the value
+// converted from input a is stored in the upper 4 bits of d and the value converted
+// from input b is stored in the lower 4 bits of d.
+
+// SIMD like "Fused" cast + multiplication (x4)
+template <typename Tx2>
+__device__ __forceinline__ void mul_cvt_4x(fp4e2m1x4 &out, const Tx2 &in01, const Tx2 &in23,
+                                           const float scale) {
+  const float x0 = static_cast<float>(in01.x) * scale;
+  const float x1 = static_cast<float>(in01.y) * scale;
+  const float x2 = static_cast<float>(in23.x) * scale;
+  const float x3 = static_cast<float>(in23.y) * scale;
+  out = fp4e2m1x4(make_float4(x0, x1, x2, x3));
+}
+
+// Software stochastic rounding onto the e2m1 grid, for architectures without
+// cvt.rs. Takes 8 random bits per element, which is what
+// cvt.rs.satfinite.e2m1x4.f32 takes from its rbits operand. Follows satfinite
+// for the edges: NaN becomes positive MAX_NORM and larger magnitudes clamp to
+// MAX_NORM with the sign kept. The result is exactly representable in e2m1, so
+// packing it is lossless.
+__device__ __forceinline__ float stochastic_round_fp4_e2m1(const float x, const uint32_t rbits8) {
+  constexpr float max_norm = 6.0f;
+  const float u = static_cast<float>(rbits8 & 0xFFu) * (1.0f / 256.0f);
+  const float a = fabsf(x);
+  // Grid step at |x|: 0.5 below 2, 1 in [2, 4), 2 in [4, 6].
+  const float step = (a >= 4.0f) ? 2.0f : ((a >= 2.0f) ? 1.0f : 0.5f);
+  const float t = fmaf(u, step, a);
+  // The jitter can carry t across one region boundary, so the rounding step
+  // derives from t. Flooring in units of that step lands on the e2m1 grid in
+  // every region, and the saturation also maps a NaN t to max_norm, which the
+  // sign select keeps positive.
+  const float step_t = (t >= 4.0f) ? 2.0f : ((t >= 2.0f) ? 1.0f : 0.5f);
+  const float inv_step_t = (t >= 4.0f) ? 0.5f : ((t >= 2.0f) ? 1.0f : 2.0f);
+  const float q = fminf(floorf(t * inv_step_t) * step_t, max_norm);
+  return copysignf(q, (x != x) ? 1.0f : x);
+}
+
+// Software equivalent of cvt.rs.satfinite.e2m1x4.f32 on four consecutive values:
+// value i uses bits [8i, 8i + 8) of rbits and lands in nibble i of the result.
+__device__ __forceinline__ uint16_t stochastic_round_fp4_e2m1x4(const float x0, const float x1,
+                                                                const float x2, const float x3,
+                                                                const uint32_t rbits) {
+  const fp4e2m1x4 packed(make_float4(
+      stochastic_round_fp4_e2m1(x0, rbits), stochastic_round_fp4_e2m1(x1, rbits >> 8),
+      stochastic_round_fp4_e2m1(x2, rbits >> 16), stochastic_round_fp4_e2m1(x3, rbits >> 24)));
+  return *reinterpret_cast<const uint16_t *>(&packed);
+}
+
+#endif  // FP4_TYPE_SUPPORTED

@@ -1,0 +1,24 @@
+flowchart LR
+    subgraph FMT["两种 4-bit 微缩放格式对比"]
+        direction TB
+        MX["MXFP4（OCP MX v1.0）：32 个 E2M1 元素 + 1 个 E8M0（2 的幂次）；有效位宽 4.25 bit/elem"]
+        NV["NVFP4（NVIDIA Blackwell）：16 个 E2M1 元素 + 1 个 FP8 E4M3 + 全局 FP32 scale；有效位宽 4.50 bit/elem"]
+    end
+
+    subgraph TR["训练稳定性四支柱（NVFP4 12B/10T 配方）"]
+        direction TB
+        W2D["权重：16x16 2D 缩放，保证 fprop(W) 与 dgrad(W^T) 数值等价"]
+        RHT["wgrad 输入与梯度：16x16 RHT，H = (1/4) S16 H16 打散离群值"]
+        SR["梯度：硬件随机舍入 cvt.rs.satfinite.e2m1x4.f32 消除偏差"]
+        MIX["敏感层保留 BF16（约 15%）：Embedding、Norm 与末端块"]
+    end
+
+    subgraph HW["Blackwell tcgen05 硬件执行流水（仅支持 TN 布局）"]
+        direction TB
+        SWZ["Scale 5D Swizzle 重排：[M//128, K_s//4, 32, 4, 4] 消除 L2 抖动"] --> TMA["TMA 异步加载至 SMEM：A / B^T (uint8 packed) + 5D Scale"]
+        TMA --> TCOPY["tcgen05.copy 异步写入 TMEM（TensorMemoryScalesLayout）"]
+        TCOPY --> MMA["tcgen05.mma.kind::mxf4nvf4：硬件融合反量化 + FP32 TMEM 累加"]
+    end
+
+    FMT --> SWZ
+    TR --> SWZ

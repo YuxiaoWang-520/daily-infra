@@ -1,0 +1,180 @@
+/*************************************************************************
+ * Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ *
+ * See LICENSE for license information.
+ ************************************************************************/
+
+/*! \file quantize_4over6_kernel.cuh
+ *  \brief Dedicated kernels for NVFP4 4over6 quantization.
+ *
+ *  Four Over Six evaluates two TE-style NVFP4 encodings for every 1x16
+ *  quantization group. The map-to-6 candidate uses the normal scale. The
+ *  map-to-4 candidate expands the E4M3 block scale by 1.5x so FP4 value 4
+ *  reaches the same range that FP4 value 6 reaches in the normal encoding.
+ *  The selected candidate is the one with lower configured dequantization
+ *  error; ties select map-to-6. The quantized candidates, dequantized values,
+ *  and errors are kept in registers, matching the structure of the official
+ *  Four Over Six implementation.
+ */
+
+#ifndef TRANSFORMER_ENGINE_QUANTIZE_4OVER6_KERNEL_CUH_
+#define TRANSFORMER_ENGINE_QUANTIZE_4OVER6_KERNEL_CUH_
+
+#if !defined(__CUDACC_RTC__)
+#include <cuda.h>
+#include <cudaTypedefs.h>
+#include <cuda_fp16.h>
+#include <cuda_runtime.h>
+
+#include "../../common.h"
+#include "../../util/math.h"
+#include "../../utils.cuh"
+#else
+// NVRTC build: the host-only headers above are unavailable.
+#include <transformer_engine/nvfp4/4over6.h>
+#endif  // __CUDACC_RTC__
+
+#include "core_nvfp4.cuh"
+
+namespace transformer_engine {
+namespace dispatch {
+namespace nvfp4 {
+
+#if FP4_TYPE_SUPPORTED
+
+namespace quantize_4over6_kernel {
+
+using nvfp4_scale_t = fp8e4m3;
+
+constexpr int kThreads = 128;
+constexpr int kWarpThreads = 32;
+constexpr int kGroupSize = 16;
+constexpr int kTileRows = 128;
+constexpr int kTileCols = 64;
+constexpr int kTileColGroups = kTileCols / kGroupSize;
+constexpr int kTileRowGroups = kTileRows / kGroupSize;
+constexpr int kPipelineStages = 2;
+constexpr int kStageRows = kTileRows / kPipelineStages;
+constexpr int kStageRowGroups = kStageRows / kGroupSize;
+constexpr int kElementsPerHalfGroup = 8;
+constexpr int kPackedWordsPerGroup = 2;
+static_assert(kTileRows == kPipelineStages * kStageRows);
+static_assert(kStageRows % kGroupSize == 0);
+
+template <NVTENVFP44Over6Mode kMode, bool kErrUseFastMath>
+struct Config {
+  static constexpr NVTENVFP44Over6Mode mode = kMode;
+  static constexpr bool err_use_fast_math = kErrUseFastMath;
+};
+
+struct Candidate {
+  uint32_t packed[kPackedWordsPerGroup];
+  float err;
+};
+
+struct CandidatePair {
+  Candidate map4;
+  Candidate map6;
+};
+
+struct ScalePair {
+  nvfp4_scale_t map4;
+  nvfp4_scale_t map6;
+  float inv_map4;
+  float inv_map6;
+  float global_encode_scale;
+};
+
+struct FP16ErrorScalePair {
+  uint32_t map4;
+  uint32_t map6;
+};
+
+template <NVTENVFP44Over6Mode kMode>
+__device__ __forceinline__ float compute_error_rn(const float diff) {
+  if constexpr (kMode == kNVTENVFP44Over6MinMSE) {
+    return __fmul_rn(diff, diff);
+  } else if constexpr (kMode == kNVTENVFP44Over6MinMAE) {
+    return fabsf(diff);
+  } else {
+    NVTE_DEVICE_ERROR("Unsupported NVFP4 4over6 mode.");
+    return fabsf(diff);
+  }
+}
+
+// Global encode scale S_enc and its inverse S_dec. They depend only on the tensor amax (the row
+// amax for row-scaled NVFP4), so they are computed once and shared by all blocks it covers.
+struct GlobalScales {
+  float S_enc;
+  float S_dec;
+};
+
+template <int E4M3_MAX>
+__device__ __forceinline__ GlobalScales compute_global_scales(const float global_amax) {
+  static_assert(E4M3_MAX == 448 || E4M3_MAX == 256, "Unsupported NVFP4 E4M3 max.");
+  GlobalScales g;
+  g.S_enc = core::compute_global_encode_scaling_factor_FP4<nvfp4_scale_t, E4M3_MAX>(global_amax);
+  g.S_dec = 1.0f / g.S_enc;
+  return g;
+}
+
+__device__ __forceinline__ ScalePair compute_scale_pair(const float block_amax,
+                                                        const GlobalScales &global) {
+  constexpr float fp4_max = detail::TypeExtrema<fp4e2m1>::max;  // 6.0f
+  constexpr float fp8_max = detail::TypeExtrema<fp8e4m3>::max;  // 448.0f
+  constexpr float expand_to_map4 = 1.5f;
+  const float S_enc = global.S_enc;
+  const float base = block_amax / fp4_max * S_enc;
+
+  ScalePair scales;
+  scales.map4 = static_cast<nvfp4_scale_t>(fminf(base * expand_to_map4, fp8_max));
+  scales.map6 = static_cast<nvfp4_scale_t>(fminf(base, fp8_max));
+
+  const float S_dec = global.S_dec;
+  scales.inv_map4 =
+      fminf(1.0f / (static_cast<float>(scales.map4) * S_dec), detail::TypeExtrema<float>::max);
+  scales.inv_map6 =
+      fminf(1.0f / (static_cast<float>(scales.map6) * S_dec), detail::TypeExtrema<float>::max);
+  scales.global_encode_scale = S_enc;
+  return scales;
+}
+
+template <typename IType>
+__device__ __forceinline__ float load_input(const IType *ptr, const size_t idx) {
+  return static_cast<float>(ptr[idx]);
+}
+
+template <typename IType>
+__device__ __forceinline__ void load_row_group(const IType *tile, const int row,
+                                               const int col_start, float (&x0)[8], float (&x1)[8],
+                                               float *amax) {
+  Vec<IType, kElementsPerHalfGroup> x0_vec;
+  Vec<IType, kElementsPerHalfGroup> x1_vec;
+  x0_vec.load_from(&tile[row * kTileCols + col_start]);
+  x1_vec.load_from(&tile[row * kTileCols + col_start + kElementsPerHalfGroup]);
+
+  *amax = 0.0f;
+#pragma unroll
+  for (int i = 0; i < kElementsPerHalfGroup; ++i) {
+    const float v0 = static_cast<float>(x0_vec.data.elt[i]);
+    const float v1 = static_cast<float>(x1_vec.data.elt[i]);
+    x0[i] = v0;
+    x1[i] = v1;
+    *amax = fmaxf(*amax, fabsf(v0));
+    *amax = fmaxf(*amax, fabsf(v1));
+  }
+}
+
+template <typename IType>
+__device__ __forceinline__ void load_col_group(const IType *tile, const int row_start,
+                                               const int col, float (&x0)[8], float (&x1)[8],
+                                               float *amax) {
+  *amax = 0.0f;
+#pragma unroll
+  for (int i = 0; i < kElementsPerHalfGroup; ++i) {
+    const float v0 = load_input(tile, (row_start + i) * kTileCols + col);
+    const float v1 = load_input(tile, (row_start + i + kElementsPerHalfGroup) * kTileCols + col);
+    x0[i] = v0;
+    x1[i] = v1;
+    *amax = fmaxf(*amax, fabsf(v0));
+    *amax = fmaxf(*amax, fabsf(v1));

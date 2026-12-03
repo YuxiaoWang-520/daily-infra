@@ -1,0 +1,59 @@
+{
+  "repository": "https://github.com/NVIDIA/TransformerEngine.git",
+  "branch": "origin/main",
+  "commit_sha": "d40d1c6291503f68b7e62e18273a4af6c01cccb8",
+  "commit_date": "2026-12-02 13:36:15 -0800",
+  "fetched_at": "2026-12-03T11:03:20+08:00",
+  "license": "Apache-2.0",
+  "license_sha256": "bea1b4266f1499fa4bbb16d6e7577e6b5b53d1ef010835a9d460876022cc8722",
+  "snippets": [
+    {
+      "file": "docs/features/low_precision_training/nvfp4/nvfp4.rst",
+      "output": "nvfp4.rst",
+      "full_file_lines": 337,
+      "full_file_sha256": "869d3f6afdd09f200f8c0ae01f0de1bb3acc38706bd2dad31b6b32af743bc1b7",
+      "snippet_sha256": "869d3f6afdd09f200f8c0ae01f0de1bb3acc38706bd2dad31b6b32af743bc1b7",
+      "permalink": "https://github.com/NVIDIA/TransformerEngine/blob/d40d1c6291503f68b7e62e18273a4af6c01cccb8/docs/features/low_precision_training/nvfp4/nvfp4.rst"
+    },
+    {
+      "file": "transformer_engine/common/cast/nvfp4/core_nvfp4.cuh",
+      "output": "core_nvfp4.cuh",
+      "full_file_lines": 139,
+      "full_file_sha256": "682614d6e7718dcb23ce8fe1164f14f4d4be6d7bb7bf6b406c0518830dd02e36",
+      "snippet_sha256": "682614d6e7718dcb23ce8fe1164f14f4d4be6d7bb7bf6b406c0518830dd02e36",
+      "permalink": "https://github.com/NVIDIA/TransformerEngine/blob/d40d1c6291503f68b7e62e18273a4af6c01cccb8/transformer_engine/common/cast/nvfp4/core_nvfp4.cuh"
+    },
+    {
+      "file": "transformer_engine/common/cast/mxfp4/quantize_mxfp4.cuh",
+      "output": "quantize_mxfp4.cuh-excerpt.txt",
+      "full_file_lines": 204,
+      "full_file_sha256": "d87dc7df31535576383a18d988f82d1915b2beca5947b87f7eb64d57ab92b87a",
+      "snippet_sha256": "cdd515b257be86a4c77a6f89733e0a539160f3b9be838b0fd2cb61a368815f63",
+      "permalink": "https://github.com/NVIDIA/TransformerEngine/blob/d40d1c6291503f68b7e62e18273a4af6c01cccb8/transformer_engine/common/cast/mxfp4/quantize_mxfp4.cuh"
+    },
+    {
+      "file": "transformer_engine/common/cast/nvfp4/quantize_4over6_kernel.cuh",
+      "output": "quantize_4over6_kernel.cuh-excerpt.txt",
+      "full_file_lines": 729,
+      "full_file_sha256": "14c64bb4c63cc3b05d29499d5958b0ed5617308ac33f80d16661884f050b76eb",
+      "snippet_sha256": "923adf611cb1edf48ede8e3b435fab034b1844cc02581f77f70271a708327624",
+      "permalink": "https://github.com/NVIDIA/TransformerEngine/blob/d40d1c6291503f68b7e62e18273a4af6c01cccb8/transformer_engine/common/cast/nvfp4/quantize_4over6_kernel.cuh"
+    },
+    {
+      "file": "transformer_engine/common/util/ptx.cuh",
+      "output": "ptx.cuh-fp4-sr-excerpt.txt",
+      "full_file_lines": 2084,
+      "full_file_sha256": "e7d8174f91bc8b2008ee3606ff49b520fab84049ca503d73ccdf9ea8a25c25eb",
+      "snippet_sha256": "64c71ac443cca50cd9aadd522374f82d80685ebc2702e0be5a1fb53ca28d168c",
+      "permalink": "https://github.com/NVIDIA/TransformerEngine/blob/d40d1c6291503f68b7e62e18273a4af6c01cccb8/transformer_engine/common/util/ptx.cuh"
+    },
+    {
+      "file": "transformer_engine/pytorch/custom_recipes/reference_nvfp4.py",
+      "output": "reference_nvfp4.py-excerpt.txt",
+      "full_file_lines": 1367,
+      "full_file_sha256": "546d81cb2b9d0430022cd89f1b4cea16a4d8c17f0d3fd222e7d0a5d9a1b5b783",
+      "snippet_sha256": "a99ebd3102a4173dc6742825c354c71f78312912462fdc58d716a124f5cbde4a",
+      "permalink": "https://github.com/NVIDIA/TransformerEngine/blob/d40d1c6291503f68b7e62e18273a4af6c01cccb8/transformer_engine/pytorch/custom_recipes/reference_nvfp4.py"
+    }
+  ]
+}
