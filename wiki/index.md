@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**64 篇**（覆盖全书第 1—12 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**65 篇**（覆盖全书第 1—12 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：12 章核心教科书主干已全部成形闭环，后续按工作日日更节奏持续补充前沿进阶小节与版本演进勘误（见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -15,7 +15,7 @@ flowchart TB
   C2 --> C3["第 3 章：编译、运行时与显存管理<br/>03.01—03.03（3 节）"]
   C2 --> C4["第 4 章：大模型推理引擎与服务调度<br/>04.01—04.09（9 节）"]
   C3 --> C4
-  C2 --> C5["第 5 章：分布式并行与集合通信<br/>05.01—05.07（7 节）"]
+  C2 --> C5["第 5 章：分布式并行与集合通信<br/>05.01—05.08（8 节）"]
   C3 --> C6["第 6 章：训练显存、容错恢复与性能观测<br/>06.01—06.05（5 节）"]
   C5 --> C6
   C5 --> C7["第 7 章：训练数据流、混合精度与优化动力学<br/>07.01—07.07（7 节）"]
@@ -50,7 +50,7 @@ flowchart TB
 | 第 2 章 | [GPU 执行模型与核心算子](02-gpu-and-kernels/README.md) | 已成形 | 7／7 | Roofline、SIMT 映射、异步计时、GEMM 分块、Tensor Core、算子融合、FlashAttention |
 | 第 3 章 | [编译、运行时与显存管理](03-compiler-runtime-and-memory/README.md) | 已成形 | 3／3 | CUDA Graph、`torch.compile` guards、CUDA caching allocator 与碎片 |
 | 第 4 章 | [大模型推理引擎与服务调度](04-inference-serving/README.md) | 已成形 | 9／9 | Prefill／Decode、KV 容量与 GQA、PagedAttention、Continuous Batching、Chunked Prefill、Prefix Caching、压测 Goodput、PD 分离、投机解码 |
-| 第 5 章 | [分布式并行与集合通信](05-distributed-parallelism/README.md) | 已成形 | 7／7 | DDP、AllReduce 拓扑、FSDP／ZeRO、TP、PP、CP、MoE／EP AllToAll |
+| 第 5 章 | [分布式并行与集合通信](05-distributed-parallelism/README.md) | 已成形 | 8／8 | DDP、AllReduce 拓扑、FSDP／ZeRO、TP、PP、CP、MoE／EP AllToAll、DeepEP／DualPipe 重叠 |
 | 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 5／5 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](07-training-data-and-optimization/README.md) | 已成形 | 7／7 | DataLoader、分片 Shuffle、Sequence Packing、AMP 跳步、AdamW、全局梯度裁剪、LR 时钟 |
 | 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | 已成形 | 7／7 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化、Blackwell FP4 微缩放 |
@@ -61,7 +61,7 @@ flowchart TB
 
 ---
 
-## 全书已发布小节清单（共 64 篇）
+## 全书已发布小节清单（共 65 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -116,6 +116,7 @@ flowchart TB
 | `05.05` | 2026-11-18 | [Pipeline Parallel 怎样调度 microbatch，气泡和激活显存之间如何取舍？](05-distributed-parallelism/05-pipeline-parallel-schedules/README.md) | GPipe／1F1B、microbatch、气泡分母、激活生命周期与一致梯度 | `05.01`、`05.04`、`06.01`—`06.02` |
 | `05.06` | 2026-11-19 | [Context Parallel 怎样切分长序列，Attention 如何在各 rank 间交换 K／V？](05-distributed-parallelism/06-context-parallel-attention/README.md) | Context Parallel、长序列、online softmax、因果布局、K／V 交换与梯度归约 | `02.07`、`05.02`、`05.04`、`06.01` |
 | `05.07` | 2026-11-20 | [MoE 的 token 怎样路由到专家，为什么 Expert Parallel 需要 AllToAll？](05-distributed-parallelism/07-moe-expert-parallel-alltoall/README.md) | MoE、Top-k 门控、Expert Parallel、AllToAll、容量与负载均衡 | `02.04`、`05.01`—`05.02`、`05.04` |
+| `05.08` | 2026-12-04 | [MoE 大规模 EP 的通信计算重叠：DeepEP 分层转发与 DualPipe 双向流水怎样隐藏跨机 AllToAll？](05-distributed-parallelism/08-moe-ep-overlap-deepep-dualpipe/README.md) | DeepEP 分层转发、节点去重、NCCL Gin、DualPipe 双向流水与 `WeightGradStore` | `05.05`、`05.07`、`09.02`、`09.04` |
 
 ### [第 6 章：训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md)
 

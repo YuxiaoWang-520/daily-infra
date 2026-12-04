@@ -1,0 +1,57 @@
+{
+  "hand_example": {
+    "naive_ib_tokens": 4,
+    "direct_ib_tokens": 2,
+    "hybrid_ib_tokens": 1,
+    "hybrid_nvlink_tokens": 2,
+    "hybrid_ib_bytes_bf16": 2048,
+    "hybrid_ib_bytes_fp8": 1056,
+    "rank2_unaligned": [
+      5,
+      2
+    ],
+    "rank2_aligned": [
+      8,
+      4
+    ],
+    "rank2_psum": [
+      5,
+      10
+    ]
+  },
+  "ep64_theoretical_sms": 8,
+  "ep8_autograd_step": {
+    "dispatch_ib_tokens": 22,
+    "dispatch_nvlink_tokens": 50,
+    "combine_ib_tokens": 22,
+    "combine_nvlink_tokens": 50
+  },
+  "dualpipe_pp8_m20_exact": {
+    "makespan": 66.0,
+    "rank0_idle": 6.0,
+    "theoretical_dualpipe_bubble": 6.0,
+    "theoretical_zb1p_bubble": 7.0,
+    "theoretical_1f1b_bubble": 21.0,
+    "peak_activations_per_rank": [
+      9,
+      9,
+      9,
+      9,
+      9,
+      9,
+      9,
+      9
+    ],
+    "max_wg_queue_depth": 4
+  },
+  "dualpipe_pp8_m20_overlap": {
+    "makespan": 57.59999999999998,
+    "rank0_idle": 2.9999999999999787
+  },
+  "overlap_tradeoff": {
+    "balanced_1_to_1_speedup": 1.4007,
+    "balanced_fb_time": 3.7125,
+    "compute_heavy_64sm_speedup": 0.4726
+  }
+}
+Wrote experiment summary to wiki/05-distributed-parallelism/08-moe-ep-overlap-deepep-dualpipe/evidence/runs/cpu/results.json

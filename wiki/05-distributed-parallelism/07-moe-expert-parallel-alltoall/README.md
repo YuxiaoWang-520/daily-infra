@@ -16,7 +16,7 @@ source_checked_at: "2026-11-20T11:16:38.050890+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 5 章：分布式并行与集合通信](../README.md) ｜ 本节编号：`05.07`（原第 30 篇） ｜ 发布日期：`2026-11-20`
-> 上一节：[Context Parallel 长序列切分与 K／V 交换](../06-context-parallel-attention/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[Context Parallel 长序列切分与 K／V 交换](../06-context-parallel-attention/README.md) ｜ 下一节：[MoE 大规模 EP 的通信计算重叠（DeepEP 与 DualPipe）](../08-moe-ep-overlap-deepep-dualpipe/README.md) ｜ [全书总目录](../../index.md)
 
 > 四个 token 各选两个专家，会产生八条“token—expert 分配”，同一个 token 可以出现在多个专家输入中。Expert Parallel（EP，专家并行）把不同专家的参数放在不同设备上，再把这些输入分配送到相应设备，计算后返回原 token 的 owner，按门控权重相加。
 >

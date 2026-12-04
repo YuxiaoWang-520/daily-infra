@@ -1,0 +1,30 @@
+# Source: .cache/upstream/DualPipe/dualpipe/utils.py (lines 8-35)
+
+8: class WeightGradStore:
+9: 
+10:     enabled: bool = False
+11:     cache: List[Callable] = []
+12:     funcs_queue = queue.Queue()
+13: 
+14:     @classmethod
+15:     def put(cls, func: Callable) -> None:
+16:         cls.cache.append(func)
+17: 
+18:     @classmethod
+19:     def flush(cls) -> None:
+20:         cls.funcs_queue.put(cls.cache)
+21:         cls.cache = []
+22: 
+23:     @classmethod
+24:     def pop(cls) -> None:
+25:         assert not cls.funcs_queue.empty(), "Pop empty queue."
+26:         funcs = cls.funcs_queue.get()
+27:         for func in funcs:
+28:             func()
+29: 
+30:     @classmethod
+31:     def clear(cls) -> None:
+32:         cls.cache = []
+33:         cls.funcs_queue = queue.Queue()
+34: 
+35: 

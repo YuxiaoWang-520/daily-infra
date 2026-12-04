@@ -1,0 +1,17 @@
+flowchart LR
+  subgraph SrcNode["源节点 Node s (Scale-out s, Scale-up u)"]
+    NW["Notify Warps<br/>统计去重 rank / 专家计数与对齐前缀和"]
+    SW["Scale-out Warps<br/>TMA Load SMEM -> 节点级去重<br/>仅每目标节点发 1 份 IB gin.put (ncclTeamTagRail)"]
+    NW -. "确定偏移与槽位" .-> SW
+  end
+
+  subgraph DstNode["目标节点 Node d (同轨代理 Scale-up u -> 宿主卡)"]
+    Proxy["同轨代理 GPU (Node d, Scale-up u)<br/>scaleout_recv_buffer 按通道接收<br/>Forward Warps 轮询 signaled_tail"]
+    Owner1["宿主 GPU (Node d, Local a)<br/>NVLink TMA Store (ncclTeamTagLsa)<br/>写入 scaleup_buffer"]
+    Owner2["宿主 GPU (Node d, Local b)<br/>NVLink TMA Store<br/>记录 token_metadata_at_forward"]
+    Proxy -- "NVLink 转发 (3.2x IB 带宽)" --> Owner1
+    Proxy -- "NVLink 转发 (跳过未命中卡)" --> Owner2
+  end
+
+  SW -- "IB 跨机直写 (按节点去重, 跳过本地 Node s)" --> Proxy
+  Owner1 -. "Combine 对称逆流: 本地先归约 -> NVLink -> 代理 -> IB 返回" .-> SW

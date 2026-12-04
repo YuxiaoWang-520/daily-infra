@@ -1,0 +1,191 @@
+# Source: .cache/upstream/DeepEP/deep_ep/include/deep_ep/impls/ep/hybrid_combine.cuh (lines 100-120)
+
+100:     // Adjust register count at certain cases
+101:     // TODO: support more cases, or try to make channel count more aligned
+102:     const bool kAdjustRegisters = (kNumChannelsPerSM == 4 or kNumChannelsPerSM == 8) and not kUseExpandedLayout;
+103:     constexpr int kNumRegistersForScaleupWarps = 40;
+104:     constexpr int kNumRegistersForForwardWarps = 256 - kNumRegistersForScaleupWarps;
+105: 
+106:     // Different warp roles
+107:     if (warp_idx < kNumScaleupWarps) {
+108:         const auto channel_idx = sm_idx * kNumChannelsPerSM + warp_idx;
+109: 
+110:         // Adjust registers
+111:         if constexpr (kAdjustRegisters)
+112:             ptx::warpgroup_reg_realloc<kNumRegistersForScaleupWarps, kNumThreads>();
+113: 
+114:         // Shift into the right buffer if using rank layout
+115:         if constexpr (kUseScaleupRankLayout)
+116:             scaleup_buffer = scaleup_buffer.get_rank_buffer(scaleup_rank_idx);
+117: 
+118:         // Expanding send mode must not be backward
+119:         if constexpr (kDoExpandedSend)
+120:             EP_DEVICE_ASSERT(topk_weights == nullptr);
+
+# Lines 230-395:
+230:                 // 3 cases:
+231:                 //  - no-expand, expand + no-reduce
+232:                 //  - expand + reduce
+233:                 //  - expand + send all
+234:                 auto reduce_valid_mask = ptx::gather(stored_topk_slot_idx >= 0);
+235:                 auto no_local_reduce = not kUseExpandedLayout or (kAllowMultipleReduction and __popc(reduce_valid_mask) == 1);
+236:                 if (no_local_reduce) {
+237:                     int token_idx_in_tensor = token_idx;
+238:                     if constexpr (kUseExpandedLayout)
+239:                         token_idx_in_tensor = ptx::exchange(stored_topk_slot_idx, ptx::get_master_lane_idx(reduce_valid_mask));
+240: 
+241:                     // Directly load
+242:                     if (ptx::elect_one_sync()) {
+243:                         const auto load_ptr =
+244:                             math::advance_ptr(x, static_cast<int64_t>(token_idx_in_tensor) * kNumHiddenBytes);
+245:                         ptx::tma_store_wait();
+246:                         ptx::tma_load_1d(tma_buffer.get_base_ptr(), load_ptr, mbarrier_ptr, kNumHiddenBytes);
+247:                     }
+248:                     __syncwarp();
+249:                 } else if constexpr (kAllowMultipleReduction) {
+250:                     // Do local reduction
+251:                     // Sort valid top-k indices to front
+252:                     int topk_slot_idx[kNumTopk];
+253:                     compute_topk_slots(
+254:                         topk_slot_idx, reduce_valid_mask,
+255:                         [=](const int& idx) {
+256:                             return ptx::exchange(stored_topk_slot_idx, idx);
+257:                         }
+258:                     );
+259: 
+260:                     // Reduce into shared memory
+261:                     constexpr int kUnrollFactor = get_max_unroll_factor<kHiddenVec, 4>();
+262:                     combine_reduce<kHiddenVec, kUnrollFactor, math::constexpr_ceil_div(kNumTopk, kNumRanks), false>(
+263:                         lane_idx, topk_slot_idx, static_cast<combine_vec_t*>(tma_buffer.get_base_ptr()),
+264:                         /* Get source base */ [=](const int& slot_idx) {
+265:                             return math::advance_ptr<combine_vec_t>(
+266:                                 x, slot_idx * static_cast<int64_t>(kNumHiddenBytes));
+267:                         },
+268:                         /* Wait buffer release */ [=]() {
+269:                             ptx::tma_store_wait();
+270:                             __syncwarp();
+271:                         }
+272:                     );
+273:                     ptx::tma_store_fence();
+274:                     __syncwarp();
+275:                 } else {
+276:                     // No local reduction, send all data (expanded send)
+277:                     #pragma unroll
+278:                     for (int k = 0; k < kNumTopk; ++ k) {
+279:                         int topk_slot_idx = ptx::exchange(stored_topk_slot_idx, k);
+280:                         if (topk_slot_idx < 0)
+281:                             continue;
+282: 
+283:                         if (ptx::elect_one_sync()) {
+284:                             // Load
+285:                             const auto load_ptr = math::advance_ptr(x, static_cast<int64_t>(kDoExpandedSend ? topk_slot_idx : token_idx) * kNumHiddenBytes);
+286:                             ptx::tma_store_wait();
+287:                             ptx::tma_load_1d(tma_buffer.get_base_ptr(), load_ptr, mbarrier_ptr, kNumHiddenBytes);
+288:                             ptx::mbarrier_arrive_and_set_tx(mbarrier_ptr, kNumHiddenBytes);
+289:                             ptx::mbarrier_wait_and_flip_phase(mbarrier_ptr, phase);
+290:                             // NOTES: We don't need to care about `topk_weights` since we are in expand mode
+291: 
+292:                             // Store
+293:                             const auto dst_token_buffer = scaleup_buffer
+294:                                 .get_rank_buffer(k)
+295:                                 .get_token_buffer(src_scaleout_rank_idx * kNumMaxTokensPerRank + src_token_idx);
+296:                             ptx::tma_store_1d(
+297:                                 gin.get_sym_ptr<ncclTeamTagLsa>(dst_token_buffer.get_base_ptr(), dst_scaleup_rank_idx),
+298:                                 tma_buffer.get_base_ptr(), token_layout.get_num_bytes<false>());
+299:                             ptx::tma_store_commit();
+300:                         }
+301:                         __syncwarp();
+302:                     }
+303:                 }
+304: 
+305:                 // Write top-k weights (expanded send handled inside the loop above)
+306:                 if (not kDoExpandedSend and topk_weights != nullptr and lane_idx < kNumTopk) {
+307:                     float value = 0;
+308:                     if constexpr (kUseExpandedLayout) {
+309:                         if (stored_topk_slot_idx >= 0)
+310:                             value = __ldg(topk_weights + stored_topk_slot_idx);
+311:                     } else {
+312:                         value = __ldg(topk_weights + (token_idx * kNumTopk + lane_idx));
+313:                     }
+314:                     tma_buffer.get_topk_weights_ptr()[lane_idx] = value;
+315:                     ptx::tma_store_fence();
+316:                 }
+317:                 __syncwarp();
+318: 
+319:                 // Issue TMA stores into remote scale-up buffer
+320:                 // NOTES: `kDoExpandedSend` mode has already issued
+321:                 if (not kDoExpandedSend and ptx::elect_one_sync()) {
+322:                     // Wait TMA arrival (only for non-reduced cases)
+323:                     if (no_local_reduce) {
+324:                         ptx::mbarrier_arrive_and_set_tx(mbarrier_ptr, kNumHiddenBytes);
+325:                         ptx::mbarrier_wait_and_flip_phase(mbarrier_ptr, phase);
+326:                     }
+327: 
+328:                     // Issue stores
+329:                     ptx::tma_store_1d(
+330:                         token_buffer.get_base_ptr(), tma_buffer.get_base_ptr(),
+331:                         token_layout.get_num_bytes<false>());
+332:                     ptx::tma_store_commit();
+333:                 }
+334:                 #pragma unroll
+335:                 for (int j = 0; j < kNumScaleupRanksPerLane; ++ j)
+336:                     stored_num_tokens_sent[j] += (j * 32 + lane_idx) == dst_scaleup_rank_idx;
+337:                 __syncwarp();
+338:             }
+339: 
+340:             // Update the tails together
+341:             // NOTES: TMA wait is inside
+342:             update_tails();
+343: 
+344:             // Move linked list
+345:             #pragma unroll
+346:             for (int i = 0; i < kNumScaleupRanksPerLane; ++ i)
+347:                 stored_ll_idx[i] += (stored_token_idx[i] >= 0);
+348:         }
+349: 
+350:         // Update for the unissued ones
+351:         update_tails(true);
+352:     } else {
+353:         const auto forward_warp_idx = warp_idx - kNumScaleupWarps;
+354:         const auto channel_idx = sm_idx * kNumChannelsPerSM + forward_warp_idx;
+355: 
+356:         // Adjust registers
+357:         if constexpr (kAdjustRegisters)
+358:             ptx::warpgroup_reg_realloc<kNumRegistersForForwardWarps, kNumThreads>();
+359: 
+360:         // Shift into the right buffer
+361:         scaleout_send_buffer = scaleout_send_buffer.get_channel_buffer<kNumScaleoutRanks * kNumMaxTokensPerChannel>(channel_idx);
+362: 
+363:         // Shape of `token_metadata_at_forward`: `[kNumChannels, kNumScaleoutRanks * kNumMaxTokensPerChannel + 1, kNumForwardMetadataDims]`
+364:         constexpr int kNumForwardMetadataDims = 2 + kNumTopk * 2;
+365:         token_metadata_at_forward += channel_idx * ((kNumScaleoutRanks * kNumMaxTokensPerChannel + 1) * kNumForwardMetadataDims);
+366: 
+367:         // Overlap TMA stores and reduction
+368:         int last_src_scaleout_rank_idx = -1;
+369:         int last_is_token_last_in_chunk = 0;
+370:         void* last_recv_token_buffer_ptr = nullptr;
+371:         void* last_send_token_buffer_ptr = nullptr;
+372:         const auto flush_last_tma_and_issue_rdma = [&]() {
+373:             if (last_src_scaleout_rank_idx >= 0 and ptx::elect_one_sync()) {
+374:                 ptx::tma_store_wait();
+375: 
+376:                 // Issue only if not local rank
+377:                 if (last_src_scaleout_rank_idx != scaleout_rank_idx) {
+378:                     gin.put<ncclTeamTagRail>(
+379:                         last_recv_token_buffer_ptr,
+380:                         last_send_token_buffer_ptr,
+381:                         token_layout.get_num_bytes<false>(),
+382:                         last_src_scaleout_rank_idx,
+383:                         last_is_token_last_in_chunk ? 0 : ncclGinOptFlagsAggregateRequests
+384:                     );
+385:                 }
+386:             }
+387:             __syncwarp();
+388:         };
+389: 
+390:         // Replay the dispatch
+391:         int stored_num_tokens_recv[kNumScaleupRanksPerLane] = {}, stored_cached_scaleup_tail[kNumScaleupRanksPerLane] = {};
+392:         for (int i = 0; ; ++ i) {
+393:             const auto src_token_global_idx = __ldg(token_metadata_at_forward + i * kNumForwardMetadataDims);
+394:             const auto is_token_last_in_chunk = __ldg(token_metadata_at_forward + i * kNumForwardMetadataDims + 1);
+395:             const auto src_rank_idx = src_token_global_idx / kNumMaxTokensPerRank;

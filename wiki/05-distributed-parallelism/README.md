@@ -2,7 +2,7 @@
 chapter: "05-distributed-parallelism"
 title: "第 5 章：分布式并行与集合通信"
 status: active
-published_sections: 7
+published_sections: 8
 planned_sections: 0
 ---
 
@@ -26,6 +26,7 @@ flowchart LR
   S4 --> S5["05.05 Pipeline Parallel<br/>GPipe / 1F1B 与气泡"]
   S4 --> S6["05.06 Context Parallel<br/>长序列与 Ring Attention"]
   S4 --> S7["05.07 MoE Expert Parallel<br/>Top-k 路由与 AllToAll"]
+  S7 --> S8["05.08 EP 通信计算重叠<br/>DeepEP 分层转发与 DualPipe"]
 ```
 
 ## 本章小节
@@ -39,6 +40,7 @@ flowchart LR
 | `05.05` | 已发布 | [Pipeline Parallel 怎样调度 microbatch，气泡和激活显存之间如何取舍？](05-pipeline-parallel-schedules/README.md) | 层间切分、P2P 通信、GPipe vs 1F1B 调度、气泡比例分母与激活存活期 | `05.01`、`05.04`、`06.01`、`06.02` |
 | `05.06` | 已发布 | [Context Parallel 怎样切分长序列，Attention 如何在各 rank 间交换 K／V？](06-context-parallel-attention/README.md) | 长序列切分、跨卡 online softmax 合并、Ring Attention 交换与因果负载均衡 | `02.07`、`05.02`、`05.04`、`06.01` |
 | `05.07` | 已发布 | [MoE 的 token 怎样路由到专家，为什么 Expert Parallel 需要 AllToAll？](07-moe-expert-parallel-alltoall/README.md) | Top-k 门控路由、专家并行、前后向 AllToAll、容量因子与负载不均 | `02.04`、`05.01`、`05.02`、`05.04` |
+| `05.08` | 已发布 | [MoE 大规模 EP 的通信计算重叠：DeepEP 分层转发与 DualPipe 双向流水怎样隐藏跨机 AllToAll？](08-moe-ep-overlap-deepep-dualpipe/README.md) | 节点级去重、IB→NVLink 同轨转发、Warp Specialization、NCCL Gin、`DualPipe` 双向流水与 `WeightGradStore` | `05.05`、`05.07`、`09.02`、`09.04` |
 
 ## 本章 5D 并行策略对比总览
 
@@ -50,6 +52,7 @@ flowchart LR
 | PP（`05.05`） | 模型层（深度维） | 点对点 P2P（相邻 stage 激活与梯度） | 按 stage 数切分参数与状态 | 存在流水线气泡；microbatch 越多气泡越小，但需用 1F1B 控制激活显存 |
 | CP（`05.06`） | 序列长度（Token 维） | Ring P2P／AllGather（K、V 及梯度） | 切分长上下文激活显存 | 因果掩码易造成前后卡负载不均，常用首尾对称切分均衡计算 |
 | EP（`05.07`） | MoE 专家参数 | AllToAll（按路由分发与收回 token） | 将稀疏专家参数分摊到多卡 | 路由倾斜会造成热点专家与长尾等待，需要负载均衡与容量控制 |
+| DeepEP + DualPipe（`05.08`） | 跨机 EP 流量与双向流水调度 | 节点去重 IB→NVLink + `F&B` 重叠 + `WeightGradStore` | 将跨机 IB 压至 1 份/命中节点并将气泡减半 | 需要机内高 NVLink/IB 带宽比及节点限制路由；DualPipe 需 `2×` 参数副本与 `PP + 1` 激活 |
 
 ## 跨章衔接
 

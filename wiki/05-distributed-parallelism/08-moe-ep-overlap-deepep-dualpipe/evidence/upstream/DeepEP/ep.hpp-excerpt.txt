@@ -1,0 +1,56 @@
+# Source: .cache/upstream/DeepEP/csrc/buffers/ep.hpp (lines 147-200)
+
+147:     static torch::cuda::CUDAStream stream_control_prologue(const std::optional<EventHandle>& previous_event) {
+148:         const auto compute_stream = at::cuda::getCurrentCUDAStream();
+149:         const auto comm_stream = comm::get_comm_stream();
+150: 
+151:         // Wait previous tasks to finish
+152:         if (previous_event.has_value()) {
+153:             comm::stream_wait(comm_stream, previous_event.value());
+154:         } else {
+155:             comm::stream_wait(comm_stream, compute_stream);
+156:         }
+157:         return compute_stream;
+158:     }
+159: 
+160:     static torch::cuda::CUDAStream stream_control_prologue(const std::optional<EventHandle>& previous_event,
+161:                                                            const bool& allocate_on_comm_stream) {
+162:         // Assertion for safety
+163:         // `previous_event` implicitly means the overlapping computation kernels are launched first,
+164:         // in order not to use the memory on the compute stream, we must allocate on the communication stream.
+165:         // If you launch the communication kernels firstly, then `previous_event` must be unnecessary.
+166:         if (previous_event.has_value())
+167:             EP_HOST_ASSERT(allocate_on_comm_stream);
+168: 
+169:         // Allocate all tensors on communication stream if set
+170:         // NOTES: do not allocate tensors upfront!
+171:         const auto compute_stream = stream_control_prologue(previous_event);
+172:         if (allocate_on_comm_stream)
+173:             at::cuda::setCurrentCUDAStream(comm::get_comm_stream());
+174:         return compute_stream;
+175:     }
+176: 
+177:     static std::optional<EventHandle> stream_control_epilogue(const tensor_list_t& tensors,
+178:                                                               const at::cuda::CUDAStream& compute_stream,
+179:                                                               const bool& allocate_on_comm_stream,
+180:                                                               const bool& async_with_compute_stream) {
+181:         // Ensure memory access safety between two streams
+182:         const auto comm_stream = comm::get_comm_stream();
+183:         std::optional<EventHandle> event;
+184:         if (async_with_compute_stream) {
+185:             event = EventHandle(comm_stream);
+186: 
+187:             // NOTES: this environment only applies to V2 APIs
+188:             if (get_env<int>("EP_AVOID_RECORD_STREAM", 0)) {
+189:                 event->tensors_to_record = tensors;
+190:             } else {
+191:                 for (auto& t: tensors) if (t.has_value()) {
+192:                     t->record_stream(compute_stream);
+193:                     t->record_stream(comm_stream);
+194:                 }
+195:             }
+196:         } else {
+197:             comm::stream_wait(compute_stream, comm_stream);
+198:         }
+199: 
+200:         // Switch back compute stream

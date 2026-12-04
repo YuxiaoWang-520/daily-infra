@@ -1,0 +1,455 @@
+# Source: .cache/upstream/DeepEP/deep_ep/include/deep_ep/impls/ep/hybrid_dispatch.cuh (lines 106-250)
+
+106:     // Different warp roles
+107:     if (warp_idx < kNumNotifyWarps) {
+108:         // Assign shared memory
+109:         constexpr int kNumAlignedElems = kNumSmemBytesForNotify / sizeof(int);
+110:         const auto rank_expert_count = math::advance_ptr<int>(smem, 0);
+111: 
+112:         // Clean initial counts
+113:         // NOTES: if you want to change the order of different warp roles, please take care of the `thread_idx`
+114:         int *rank_count = rank_expert_count, *expert_count = rank_expert_count + kNumRanks;
+115:         #pragma unroll
+116:         for (int i = 0; i < kNumAlignedElems / kNumNotifyThreads; ++ i)
+117:             rank_expert_count[i * kNumNotifyThreads + thread_idx] = 0;
+118:         ptx::named_barrier<kNumNotifyThreads>(kNotifyBarrierIndex);
+119: 
+120:         // Atomic add on shared memory
+121:         EP_STATIC_ASSERT(kNumTopk <= 32, "Insufficient lanes");
+122:         const auto global_warp_idx = sm_idx * kNumNotifyWarps + warp_idx;
+123:         for (int i = global_warp_idx; i < num_tokens; i += kNumNotifyWarps * kNumSMs) {
+124:             // Expert choice can not be redundant
+125:             // NOTES: no assertions here as they are expensive
+126:             const auto dst_expert_idx = lane_idx < kNumTopk ?
+127:                 static_cast<int>(__ldg(topk_idx + i * kNumTopk + lane_idx)) : -1;
+128:             if (dst_expert_idx >= 0)
+129:                 atomicAdd_block(expert_count + dst_expert_idx, 1);
+130: 
+131:             // Rank choice should do deduplication here
+132:             const auto dst_rank_idx = dst_expert_idx >= 0 ? dst_expert_idx / kNumExpertsPerRank : -1;
+133:             if (ptx::deduplicate(dst_rank_idx, lane_idx) and dst_rank_idx >= 0)
+134:                 atomicAdd_block(rank_count + dst_rank_idx, 1);
+135:         }
+136:         ptx::named_barrier<kNumNotifyThreads>(kNotifyBarrierIndex);
+137: 
+138:         // Do full-grid reduction
+139:         #pragma unroll
+140:         for (int i = thread_idx; i < kNumRanks + kNumExperts; i += kNumNotifyThreads) {
+141:             const int64_t counter = (1ll << 32ll) | rank_expert_count[i];
+142:             ptx::red_add(workspace_layout.get_notify_reduction_workspace_ptr() + i, counter);
+143:         }
+144: 
+145:         // Do the remaining work by SM 0
+146:         if (sm_idx == 0) {
+147:             // Reduce all SM's count
+148:             // Wait all SMs' arrival
+149:             #pragma unroll
+150:             for (int i = thread_idx; i < kNumRanks + kNumExperts; i += kNumNotifyThreads) {
+151:                 comm::timeout_while<kNumTimeoutCycles>([=](const bool& is_last_check) {
+152:                     const auto status = ptx::ld_volatile<int64_t>(workspace_layout.get_notify_reduction_workspace_ptr() + i);
+153:                     if ((status >> 32) == kNumSMs) {
+154:                         // Encode and write into the send buffer
+155:                         workspace_layout.get_scaleout_rank_expert_count_ptr<true>()[i] =
+156:                             math::encode_decode_positive<int>(status & 0xffffffffll);
+157: 
+158:                         // Clean for the next usage
+159:                         workspace_layout.get_notify_reduction_workspace_ptr()[i] = 0;
+160:                         return true;
+161:                     }
+162: 
+163:                     if (is_last_check) {
+164:                         printf("DeepEP hybrid notify (GPU reduction) timeout, scale-out: %d/%d, scale-up: %d/%d, "
+165:                                "thread: %d, status: %d | %d, expected: %d\n",
+166:                                scaleout_rank_idx, kNumScaleoutRanks, scaleup_rank_idx, kNumScaleupRanks, thread_idx,
+167:                                static_cast<int>(status >> 32), static_cast<int>(status & 0xffffffff), kNumSMs);
+168:                     }
+169:                     return false;
+170:                 });
+171:             }
+172:             ptx::named_barrier<kNumNotifyThreads>(kNotifyBarrierIndex);
+173: 
+174:             // Issue scaleout writes to peers
+175:             EP_STATIC_ASSERT(kReuseSlotIndices or kNumScaleoutRanks <= kNumNotifyThreads,
+176:                              "kNumScaleoutRanks must be less than kNumNotifyThreads");
+177:             if (thread_idx < kNumScaleoutRanks) {
+178:                 const auto dst_scaleout_rank_idx = thread_idx;
+179:                 gin.put<ncclTeamTagRail>(
+180:                     workspace_layout.get_scaleout_rank_count_ptr<false>(scaleout_rank_idx),
+181:                     workspace_layout.get_scaleout_rank_count_ptr<true>(dst_scaleout_rank_idx),
+182:                     kNumScaleupRanks * sizeof(int), dst_scaleout_rank_idx,
+183:                     ncclGinOptFlagsAggregateRequests);
+184:                 gin.put<ncclTeamTagRail>(
+185:                     workspace_layout.get_scaleout_expert_count_ptr<false>(scaleout_rank_idx),
+186:                     workspace_layout.get_scaleout_expert_count_ptr<true>(dst_scaleout_rank_idx),
+187:                     kNumExpertsPerScaleout * sizeof(int), dst_scaleout_rank_idx);
+188:             }
+189:             __syncwarp();
+190: 
+191:             // Util functions to get metadata from scale-out peers
+192:             // NOTES: this is correct as RDMA operations has a minimum write granularity of 1024 bytes (a whole integer write is atomic)
+193:             const auto recv_and_reduce = [=](const auto& get_ptr_func, const bool& is_expert_reduction = false) -> int {
+194:                 int count = 0;
+195:                 #pragma unroll
+196:                 for (int j = 0; j < kNumScaleoutRanks; ++ j) {
+197:                     const auto ptr = get_ptr_func(j);
+198:                     int decoded;
+199:                     comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check){
+200:                         decoded = math::encode_decode_positive(ptx::ld_acquire_sys<int>(ptr));
+201:                         if (math::is_decoded_positive_ready(decoded))
+202:                             return true;
+203: 
+204:                         if (is_last_check) {
+205:                             printf("DeepEP hybrid notify (scale-out %s reduction) timeout, "
+206:                                    "scale-out: %d, scale-up: %d, "
+207:                                    "thread: %d, wait scale-out: %d, decoded: %d\n",
+208:                                    is_expert_reduction ? "expert" : "rank",
+209:                                    scaleout_rank_idx, scaleup_rank_idx, thread_idx, j,
+210:                                    decoded);
+211:                         }
+212:                         return false;
+213:                     });
+214: 
+215:                     // Add and clean for next usages
+216:                     count += decoded, *ptr = 0;
+217:                 }
+218:                 return count;
+219:             };
+220: 
+221:             // Write into all scale-up peers' rank-level counters
+222:             #pragma unroll
+223:             for (int i = thread_idx; i < kNumScaleupRanks; i += kNumNotifyThreads) {
+224:                 // Wait scale-out arrival and reduce
+225:                 const auto count = recv_and_reduce([=](const int& scaleout_peer_idx) {
+226:                     return workspace_layout.get_scaleout_rank_count_ptr<false>(scaleout_peer_idx, i);
+227:                 });
+228: 
+229:                 // Write into the remote scale-up peer
+230:                 const int64_t counter = (static_cast<int64_t>(kNumScaleupRanks) << 32ll) | count;
+231:                 gin.put_value<ncclTeamTagLsa>(
+232:                     workspace_layout.get_scaleup_rank_count_ptr<false>() + scaleup_rank_idx,
+233:                     counter, i);
+234:             }
+235:             __syncwarp();
+236: 
+237:             // Atomic add into all scale-up peers' expert-level counters
+238:             #pragma unroll
+239:             for (int i = thread_idx; i < kNumExpertsPerScaleout; i += kNumNotifyThreads) {
+240:                 // Wait scale-out arrival and reduce
+241:                 const auto count = recv_and_reduce([=](const int& scaleout_peer_idx) {
+242:                     return workspace_layout.get_scaleout_expert_count_ptr<false>(scaleout_peer_idx, i);
+243:                 }, true);
+244: 
+245:                 // Write into the remote scale-up peer
+246:                 const int64_t counter = (1ll << 32ll) | count;
+247:                 const auto dst_scaleup_rank_idx = i / kNumExpertsPerRank;
+248:                 const auto expert_idx_in_dst_rank = i % kNumExpertsPerRank;
+249:                 gin.red_add_rel<ncclTeamTagLsa>(
+250:                     workspace_layout.get_scaleup_expert_count_ptr<false>() + expert_idx_in_dst_rank,
+
+# Lines 330-635:
+330:         const int scaleout_warp_idx = warp_idx - kNumNotifyWarps;
+331:         const int channel_idx = sm_idx * kNumChannelsPerSM + scaleout_warp_idx;
+332:         scaleout_recv_buffer = scaleout_recv_buffer.get_rank_buffer(scaleout_rank_idx);
+333:         scaleout_recv_buffer = scaleout_recv_buffer.get_channel_buffer<kNumMaxTokensPerChannel>(channel_idx);
+334: 
+335:         // Channel metadata maintenance
+336:         EP_STATIC_ASSERT(kNumScaleoutRanks <= 32, "Invalid number of scale-out ranks");
+337:         int stored_scaleout_tail = 0, stored_old_scaleout_tail = 0;
+338:         const auto update_scaleout_tail = [&](const bool& finish_flag = false) {
+339:             if (lane_idx < kNumScaleoutRanks and
+340:                 (stored_scaleout_tail >= stored_old_scaleout_tail + kScaleoutUpdateInterval or finish_flag)) {
+341:                 const auto signaled_tail = math::pack2<int, int64_t>(finish_flag, stored_scaleout_tail);
+342:                 const auto ptr = workspace_layout.get_scaleout_channel_signaled_tail_ptr(channel_idx, scaleout_rank_idx);
+343:                 const auto old_signaled_tail = math::pack2<int, int64_t>(0, stored_old_scaleout_tail);
+344: 
+345:                 // NOTES: the "release" scope will be `sys` for the local rank (we may involve NVLink so not `gpu`)
+346:                 // For RDMA requests, "release" is ensured by "atomic"
+347:                 gin.red_add_rel<ncclTeamTagRail>(ptr, signaled_tail - old_signaled_tail, lane_idx);
+348:                 stored_old_scaleout_tail = stored_scaleout_tail;
+349:             }
+350:             __syncwarp();
+351:         };
+352: 
+353:         // Preload next token
+354:         const auto preload_next_token = [&](const int& token_idx) {
+355:             if (token_idx >= num_tokens)
+356:                 return;
+357: 
+358:             // Issue TMA load
+359:             const auto token_i64_idx = static_cast<int64_t>(token_idx);
+360:             if (ptx::elect_one_sync()) {
+361:                 ptx::tma_load_1d(tma_buffer.get_hidden_ptr(), math::advance_ptr(x, token_i64_idx * kNumHiddenBytes),
+362:                                  mbarrier_ptr, kNumHiddenBytes);
+363:             }
+364:             __syncwarp();
+365: 
+366:             // Issue SF `cp.async`
+367:             if constexpr (kNumSFPacks > 0) {
+368:                 EP_STATIC_ASSERT(sizeof(sf_pack_t) % 4 == 0, "Unaligned SF element type");
+369:                 const auto gmem_src_ptr = math::advance_ptr<sf_pack_t>(sf, token_i64_idx * sf_token_stride * sizeof(sf_pack_t));
+370:                 const auto smem_dst_ptr = tma_buffer.get_sf_ptr();
+371: 
+372:                 constexpr auto kNumFullIters = kNumSFPacks / 32;
+373:                 #pragma unroll
+374:                 for (int k = 0; k < kNumFullIters; ++ k) {
+375:                     ptx::cp_async_ca(gmem_src_ptr + (k * 32 + lane_idx) * sf_hidden_stride,
+376:                                      smem_dst_ptr + k * 32 + lane_idx);
+377:                 }
+378:                 if (kNumFullIters * 32 + lane_idx < kNumSFPacks) {
+379:                     ptx::cp_async_ca(gmem_src_ptr + (kNumFullIters * 32 + lane_idx) * sf_hidden_stride,
+380:                                      smem_dst_ptr + kNumFullIters * 32 + lane_idx);
+381:                 }
+382:                 ptx::cp_async_mbarrier_arrive(mbarrier_ptr);
+383:                 __syncwarp();
+384:             }
+385:         };
+386: 
+387:         // Iterate all tokens
+388:         preload_next_token(channel_idx);
+389:         for (int token_idx = channel_idx; token_idx < num_tokens; token_idx += kNumChannels) {
+390:             // Load top-k indices and weights
+391:             EP_STATIC_ASSERT(kNumTopk <= 32, "Insufficient lanes for loading top-k indices");
+392:             int stored_dst_scaleout_rank_idx = -1;
+393:             if (lane_idx < kNumTopk) {
+394:                 const auto dst_expert_idx = static_cast<int>(__ldg(topk_idx + token_idx * kNumTopk + lane_idx));
+395:                 stored_dst_scaleout_rank_idx = dst_expert_idx >= 0 ? dst_expert_idx / kNumExpertsPerScaleout : -1;
+396:                 tma_buffer.get_topk_idx_ptr()[lane_idx] = dst_expert_idx;
+397:                 if (topk_weights != nullptr)
+398:                     tma_buffer.get_topk_weights_ptr()[lane_idx] = __ldg(topk_weights + token_idx * kNumTopk + lane_idx);
+399:             }
+400:             __syncwarp();
+401: 
+402:             // Add source metadata (rank index and token index)
+403:             if (ptx::elect_one_sync())
+404:                 *tma_buffer.get_src_token_global_idx_ptr() = rank_idx * kNumMaxTokensPerRank + token_idx;
+405:             ptx::tma_store_fence();
+406:             __syncwarp();
+407: 
+408:             // Deduplicate ranks and assign slots
+409:             int stored_dst_slot_idx = -1;
+410:             const auto stored_old_slot_idx = ptx::exchange(
+411:                 stored_scaleout_tail, stored_dst_scaleout_rank_idx >= 0 ? stored_dst_scaleout_rank_idx : 0);
+412:             if (ptx::deduplicate(stored_dst_scaleout_rank_idx, lane_idx) and stored_dst_scaleout_rank_idx >= 0)
+413:                 stored_dst_slot_idx = stored_old_slot_idx;
+414: 
+415:             // Update scale-out tail
+416:             const auto scaleout_rank_mask = ptx::reduce_or(stored_dst_scaleout_rank_idx >= 0 ? (1u << stored_dst_scaleout_rank_idx) : 0u);
+417:             stored_scaleout_tail += (scaleout_rank_mask >> lane_idx) & 1;
+418: 
+419:             // Wait TMA arrival and issue the TMA store into send buffer
+420:             if (ptx::elect_one_sync()) {
+421:                 ptx::mbarrier_arrive_and_set_tx(mbarrier_ptr, kNumHiddenBytes);
+422:                 ptx::mbarrier_wait_and_flip_phase(mbarrier_ptr, phase);
+423: 
+424:                 // So if no ranks will go by RDMA, we skip the send buffer stores
+425:                 if (scaleout_rank_mask ^ (1 << scaleout_rank_idx)) {
+426:                     ptx::tma_store_1d(scaleout_send_buffer.get_token_buffer(token_idx).get_base_ptr(),
+427:                                       tma_buffer.get_base_ptr(), tma_buffer.get_num_bytes<false>());
+428:                 }
+429:             }
+430:             __syncwarp();
+431: 
+432:             // Local rank can be bypassed
+433:             if (stored_dst_slot_idx >= 0 and stored_dst_scaleout_rank_idx == scaleout_rank_idx) {
+434:                 ptx::tma_store_1d(scaleout_recv_buffer.get_token_buffer(stored_dst_slot_idx).get_base_ptr(),
+435:                                   tma_buffer.get_base_ptr(), tma_buffer.get_num_bytes<false>());
+436:             }
+437:             ptx::tma_store_commit();
+438:             ptx::tma_store_wait();
+439:             __syncwarp();
+440: 
+441:             // Preload the next token (overlapping with the IBGDA issues)
+442:             preload_next_token(token_idx + kNumChannels);
+443: 
+444:             // Issue IBGDA requests
+445:             if (stored_dst_slot_idx >= 0 and stored_dst_scaleout_rank_idx != scaleout_rank_idx) {
+446:                 gin.put<ncclTeamTagRail>(
+447:                         scaleout_recv_buffer.get_token_buffer(stored_dst_slot_idx).get_base_ptr(),
+448:                         scaleout_send_buffer.get_token_buffer(token_idx).get_base_ptr(),
+449:                         tma_buffer.get_num_bytes<false>(),
+450:                         stored_dst_scaleout_rank_idx,
+451:                         ncclGinOptFlagsAggregateRequests);
+452:             }
+453:             __syncwarp();
+454: 
+455:             // Issue scale-out tail update
+456:             update_scaleout_tail();
+457:         }
+458: 
+459:         // Flush unflushed tails
+460:         update_scaleout_tail(true);
+461:     } else {
+462:         const int forward_warp_idx = warp_idx - (kNumNotifyWarps + kNumScaleoutWarps);
+463:         const int channel_idx = sm_idx * kNumChannelsPerSM + forward_warp_idx;
+464:         scaleout_recv_buffer = scaleout_recv_buffer.get_channel_buffer<kNumMaxTokensPerChannel>(channel_idx);
+465:         scaleup_buffer = scaleup_buffer.get_rank_buffer(scaleup_rank_idx);
+466: 
+467:         // Shape of `token_metadata_at_forward`: `[kNumChannels, kNumScaleoutRanks * kNumMaxTokensPerChannel + 1, kNumForwardMetadataDims]`
+468:         constexpr int kNumForwardMetadataDims = 2 + kNumTopk * 2;
+469:         token_metadata_at_forward += channel_idx * ((kNumScaleoutRanks * kNumMaxTokensPerChannel + 1) * kNumForwardMetadataDims);
+470: 
+471:         // Shape of `dst_buffer_slot_idx`: `[kNumChannels, kNumScaleoutRanks, kNumMaxTokensPerChannel, kNumTopk]`
+472:         dst_buffer_slot_idx += channel_idx * (kNumScaleoutRanks * kNumMaxTokensPerChannel * kNumTopk);
+473: 
+474:         // Transform linked list index
+475:         const auto transform_linked_list_idx = [=](const int& idx) {
+476:             constexpr int kNumTokensInLinkedList = kNumMaxTokensPerChannel * kNumScaleoutRanks + 1;
+477:             return channel_idx * (kNumTokensInLinkedList * kNumScaleupRanks) +
+478:                 idx * kNumScaleupRanks + scaleup_rank_idx;
+479:         };
+480: 
+481:         // Forward tokens from scale-out ranks
+482:         EP_STATIC_ASSERT(kNumScaleoutRanks <= 32, "Too many scale-out ranks");
+483:         int num_tokens_processed = 0;
+484:         int stored_scaleout_old_tail_idx = 0;
+485:         int stored_scaleup_send_counters[kNumScaleupRanksPerLane] = {};
+486:         int stored_finish_flag = lane_idx >= kNumScaleoutRanks;
+487:         int stored_scaleout_tail_idx = 0;
+488:         int recv_scaleout_rank_idx = channel_idx % kNumScaleoutRanks;
+489:         uint32_t wip_mask;
+490:         while ((wip_mask = ptx::gather(stored_scaleout_tail_idx > stored_scaleout_old_tail_idx or stored_finish_flag == 0))) {
+491:             // Pick next rank in round-robin
+492:             const auto offset = (recv_scaleout_rank_idx + 1) % kNumScaleoutRanks;
+493:             const auto hi_mask = (wip_mask >> offset) << offset;
+494:             recv_scaleout_rank_idx = hi_mask ? ptx::ffs(hi_mask) : ptx::ffs(wip_mask);
+495: 
+496:             // Wait for this rank to have data (or finish)
+497:             comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+498:                 const uint32_t arrived_or_finished =
+499:                     stored_scaleout_tail_idx > stored_scaleout_old_tail_idx or stored_finish_flag > 0;
+500:                 if (ptx::exchange(arrived_or_finished, recv_scaleout_rank_idx))
+501:                     return true;
+502: 
+503:                 // Timeout
+504:                 if (is_last_check) {
+505:                     if (lane_idx < kNumScaleoutRanks) {
+506:                         printf("DeepEP hybrid dispatch (forwarding) timeout, scale-out: %d, scale-up: %d, "
+507:                                "channel: %d, lane: %d, old scale-out tail: %d, scale-out tail: (%d, %d)\n",
+508:                                scaleout_rank_idx, scaleup_rank_idx,
+509:                                channel_idx, lane_idx, stored_scaleout_old_tail_idx,
+510:                                stored_finish_flag, stored_scaleout_tail_idx);
+511:                     }
+512:                     return false;
+513:                 }
+514: 
+515:                 // Read new signaled tails
+516:                 if (lane_idx < kNumScaleoutRanks) {
+517:                     const auto signaled_tail = ptx::ld_acquire_sys<int64_t>(
+518:                         workspace_layout.get_scaleout_channel_signaled_tail_ptr(channel_idx, lane_idx));
+519:                     math::unpack2<int, int64_t>(signaled_tail, stored_finish_flag, stored_scaleout_tail_idx);
+520:                 }
+521:                 __syncwarp();
+522:                 return false;
+523:             });
+524: 
+525:             // Process one chunk from the current rank
+526:             const auto start_slot_idx = ptx::exchange(stored_scaleout_old_tail_idx, recv_scaleout_rank_idx);
+527:             const auto end_slot_idx = std::min(
+528:                 ptx::exchange(stored_scaleout_tail_idx, recv_scaleout_rank_idx),
+529:                 start_slot_idx + kNumSlotsPerForwardChunk
+530:             );
+531:             if (lane_idx == recv_scaleout_rank_idx)
+532:                 stored_scaleout_old_tail_idx = end_slot_idx;
+533: 
+534:             const auto recv_buffer = scaleout_recv_buffer.get_rank_buffer(recv_scaleout_rank_idx);
+535:             for (int slot_idx = start_slot_idx; slot_idx < end_slot_idx; ++ slot_idx) {
+536:                 const auto token_buffer = recv_buffer.get_token_buffer(slot_idx);
+537: 
+538:                 // Wait TMA arrival
+539:                 ptx::tma_store_wait();
+540:                 __syncwarp();
+541: 
+542:                 // TMA load into shared memory
+543:                 if (ptx::elect_one_sync()) {
+544:                     ptx::tma_load_1d(tma_buffer.get_base_ptr(), token_buffer.get_base_ptr(),
+545:                                      mbarrier_ptr, token_layout.get_num_bytes<false>());
+546:                     ptx::mbarrier_arrive_and_set_tx(mbarrier_ptr, token_layout.get_num_bytes<false>());
+547:                     ptx::mbarrier_wait_and_flip_phase(mbarrier_ptr, phase);
+548:                 }
+549:                 __syncwarp();
+550: 
+551:                 // Read top-k indices
+552:                 EP_STATIC_ASSERT(kNumTopk <= 32, "Too many top-k selections");
+553:                 int stored_dst_scaleup_rank_idx = -1;
+554:                 auto dst_expert_idx = lane_idx < kNumTopk ? tma_buffer.get_topk_idx_ptr()[lane_idx] : -1;
+555:                 dst_expert_idx -= scaleout_rank_idx * kNumExpertsPerScaleout;
+556:                 stored_dst_scaleup_rank_idx = 0 <= dst_expert_idx and dst_expert_idx < kNumExpertsPerScaleout ?
+557:                     dst_expert_idx / kNumExpertsPerRank : -1;
+558: 
+559:                 // Write the per-scaleup channel index for this token
+560:                 int linked_list_idx = -1;
+561:                 #pragma unroll
+562:                 for (int j = 0; j < kNumScaleupRanksPerLane; ++ j) {
+563:                     const auto src_lane_idx = stored_dst_scaleup_rank_idx - j * 32;
+564:                     const bool valid = 0 <= src_lane_idx and src_lane_idx < 32;
+565:                     const auto exchanged = ptx::exchange(
+566:                         stored_scaleup_send_counters[j], valid ? src_lane_idx : 0);
+567:                     linked_list_idx = valid ? exchanged : linked_list_idx;
+568:                 }
+569:                 if (not kReuseSlotIndices and lane_idx < kNumTopk) {
+570:                     tma_buffer.get_linked_list_idx_ptr()[lane_idx] = transform_linked_list_idx(linked_list_idx);
+571:                     ptx::tma_store_fence();
+572:                 }
+573:                 __syncwarp();
+574: 
+575:                 // Deduplicate for scale-up ranks
+576:                 int stored_dst_slot_idx = -1;
+577:                 const auto dst_slot_idx_ptr = dst_buffer_slot_idx +
+578:                     recv_scaleout_rank_idx * (kNumMaxTokensPerChannel * kNumTopk) + slot_idx * kNumTopk;
+579:                 if constexpr (kReuseSlotIndices) {
+580:                     if (lane_idx < kNumTopk)
+581:                         stored_dst_slot_idx = __ldg(dst_slot_idx_ptr + lane_idx);
+582:                 } else {
+583:                     // Deduplicate for NVLink ranks
+584:                     if (ptx::deduplicate(stored_dst_scaleup_rank_idx, lane_idx) and stored_dst_scaleup_rank_idx >= 0)
+585:                         stored_dst_slot_idx = atomicAdd(workspace_layout.get_scaleup_atomic_sender_counter() + stored_dst_scaleup_rank_idx, 1);
+586:                 }
+587:                 __syncwarp();
+588: 
+589:                 // Issue TMAs
+590:                 if (stored_dst_slot_idx >= 0) {
+591:                     const auto dst_ptr = gin.get_sym_ptr<ncclTeamTagLsa>(
+592:                         scaleup_buffer.get_token_buffer(stored_dst_slot_idx).get_base_ptr(),
+593:                         stored_dst_scaleup_rank_idx);
+594:                     ptx::tma_store_1d(dst_ptr, tma_buffer.get_base_ptr(), tma_buffer.get_num_bytes<false>());
+595:                     ptx::tma_store_commit();
+596:                 }
+597:                 __syncwarp();
+598: 
+599:                 // Add per-scale-up counter
+600:                 EP_STATIC_ASSERT(kNumScaleupRanks <= 64, "Invalid number of scale-up peers");
+601:                 using mask_t = std::conditional_t<kNumScaleupRanks <= 32, unsigned, unsigned long long>;
+602:                 const auto scaleup_send_mask = ptx::reduce_or(
+603:                     stored_dst_scaleup_rank_idx >= 0 ?
+604:                     (mask_t(1) << stored_dst_scaleup_rank_idx) : mask_t(0));
+605:                 #pragma unroll
+606:                 for (int j = 0; j < kNumScaleupRanksPerLane; ++ j)
+607:                     stored_scaleup_send_counters[j] += (scaleup_send_mask >> (j * 32 + lane_idx)) & 1;
+608: 
+609:                 // Record metadata at forward
+610:                 if constexpr (not kReuseSlotIndices) {
+611:                     EP_STATIC_ASSERT(kNumTopk <= 32, "Invalid number of selections");
+612:                     const auto metadata_ptr = token_metadata_at_forward +
+613:                         num_tokens_processed * kNumForwardMetadataDims;
+614: 
+615:                     // Source token index and last token index flag
+616:                     if (ptx::elect_one_sync()) {
+617:                         metadata_ptr[0] = tma_buffer.get_src_token_global_idx_ptr()[0];
+618:                         metadata_ptr[1] = slot_idx == (end_slot_idx - 1);
+619:                     }
+620: 
+621:                     // Second, original top-k indices and destination slots
+622:                     if (lane_idx < kNumTopk) {
+623:                         metadata_ptr[2 + lane_idx] = stored_dst_scaleup_rank_idx;
+624:                         metadata_ptr[2 + kNumTopk + lane_idx] = stored_dst_slot_idx;
+625:                         dst_slot_idx_ptr[lane_idx] = stored_dst_slot_idx;
+626:                     }
+627:                 }
+628:                 num_tokens_processed += 1;
+629:                 __syncwarp();
+630:             }
+631:         }
+632: 
+633:         // Assign the source token index part of the metadata into `-1` as an ending mark
+634:         if (not kReuseSlotIndices and ptx::elect_one_sync())
+635:             token_metadata_at_forward[num_tokens_processed * kNumForwardMetadataDims] = -1;

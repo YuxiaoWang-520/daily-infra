@@ -1,0 +1,8 @@
+{
+  "repo": "https://github.com/deepseek-ai/DeepEP.git",
+  "branch": "main",
+  "commit": "091d508330867de3e77c00c2c1afda14bb6e1219",
+  "retrieved_at": "2026-12-04T11:02:18+08:00",
+  "license": "MIT",
+  "notes": "V2.6 on main; uses NCCL Gin backend and unified EPBuffer instead of V1 NVSHMEM."
+}

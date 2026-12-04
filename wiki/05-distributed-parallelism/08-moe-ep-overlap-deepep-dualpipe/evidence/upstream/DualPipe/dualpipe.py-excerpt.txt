@@ -1,0 +1,166 @@
+# Source: .cache/upstream/DualPipe/dualpipe/dualpipe.py (lines 121-184)
+
+121:     def _forward_backward_compute_chunk(self, phase0: int, phase1: int) -> None:
+122:         if self.forward_only:
+123:             self._forward_compute_chunk(phase0)
+124:             return
+125: 
+126:         if not self.overlapped_forward_backward:
+127:             self._forward_compute_chunk(phase0)
+128:             self._backward_compute_chunk(phase1)
+129:             return
+130: 
+131:         # pre-forward
+132:         phase0 ^= self.is_in_second_half
+133:         chunk_id0 = self.current_f_chunk_id[phase0]
+134:         self.current_f_chunk_id[phase0] += 1
+135:         module0 = self.module[phase0]
+136:         inputs0 = self.input_chunks[phase0][chunk_id0]
+137:         is_last_stage0 = (self.is_first_rank and phase0 == 1) or (self.is_last_rank and phase0 == 0)
+138: 
+139:         if is_last_stage0 and self.criterion is not None:
+140:             labels0 = self.labels[phase0][chunk_id0]
+141:             criterion0 = self.criterion
+142:         else:
+143:             labels0 = []
+144:             criterion0 = None
+145: 
+146:         # pre-backward
+147:         phase1 ^= self.is_in_second_half
+148:         chunk_id1 = self.current_b_chunk_id[phase1]
+149:         self.current_b_chunk_id[phase1] += 1
+150:         module1 = self.module[phase1]
+151:         is_last_stage1 = (self.is_first_rank and phase1 == 1) or (self.is_last_rank and phase1 == 0)
+152: 
+153:         if is_last_stage1:
+154:             loss1 = self.loss_chunks[chunk_id1]
+155:             outputs1 = []
+156:             output_grads1 = []
+157:         else:
+158:             loss1 = None
+159:             outputs1 = self.output_chunks[phase1][chunk_id1]
+160:             if not self.return_outputs:
+161:                 self.output_chunks[phase1][chunk_id1] = None
+162:             output_grads1 = self.output_grad_chunks[phase1][chunk_id1]
+163:             self.output_grad_chunks[phase1][chunk_id1] = None
+164:             non_empty = [(t, g) for t, g in zip(outputs1, output_grads1) if g is not None]
+165:             outputs1, output_grads1 = list(zip(*non_empty))
+166: 
+167:         # forward & backward
+168:         outputs0, loss0 = type(module0).overlapped_forward_backward(
+169:             module0, inputs0, criterion0, labels0,
+170:             module1, loss1, outputs1, output_grads1,
+171:         )
+172: 
+173:         # post-forward
+174:         if (not is_last_stage0) or self.return_outputs:
+175:             self.output_chunks[phase0].append(outputs0)
+176:         if is_last_stage0 and self.criterion is not None:
+177:             self.loss_chunks.append(loss0)
+178: 
+179:         # post-backward
+180:         inputs = self.input_chunks[phase1][chunk_id1]
+181:         self.input_chunks[phase1][chunk_id1] = None
+182:         input_grads1 = [t.grad for t in inputs]
+183:         self.input_grad_chunks[phase1].append(input_grads1)
+184: 
+
+# Lines 330-427:
+330:         rank = self.rank
+331:         num_ranks = self.num_ranks
+332:         assert num_ranks % 2 == 0
+333:         assert num_chunks > 0 and num_chunks % 2 == 0 and num_chunks >= num_ranks * 2, f"{num_chunks=}, {num_ranks=}"
+334:         num_half_ranks = num_ranks // 2
+335:         half_rank = min(rank, num_ranks - 1 - rank)
+336:         half_num_chunks = num_chunks // 2
+337:         self.num_half_ranks = num_half_ranks
+338:         self.half_rank = half_rank
+339: 
+340:         if not self.forward_only and (self.is_first_rank or self.is_last_rank):
+341:             assert criterion is not None
+342: 
+343:         self._reset_states()
+344: 
+345:         inputs = scatter(inputs, half_num_chunks, self.batch_dim)
+346:         labels = scatter(labels, half_num_chunks, self.batch_dim)
+347:         if self.is_first_rank:
+348:             self.input_chunks = (inputs, [])
+349:             self.labels = ([], labels)
+350:         elif self.is_last_rank:
+351:             self.input_chunks = ([], inputs)
+352:             self.labels = (labels, [])
+353:         self.criterion = criterion
+354: 
+355:         # For the first half of the ranks: phase 0 means forward direction, phase 1 means reverse direction.
+356:         # For the second half of the ranks: phase 0 means reverse direction, phase 1 means forward direction.
+357: 
+358:         # Step 1: nF0
+359:         step_1 = (num_half_ranks - half_rank - 1) * 2
+360:         for i in range(step_1):
+361:             self._forward_chunk(0)
+362: 
+363:         # Step 2: nF0F1
+364:         step_2 = half_rank + 1
+365:         self._recv_forward(0)
+366:         for i in range(step_2):
+367:             self._forward_chunk(0, recv=False, send=self.is_middle_rank)
+368:             self._recv_forward(0)
+369:             self._forward_chunk(1, send=(not self.is_middle_rank) or (i < step_2 - 1))
+370:             if not self.is_middle_rank:
+371:                 self._send_forward(0)
+372: 
+373:         # Step 3: nB1W1F1 (Use zero bubble)
+374:         step_3 = num_half_ranks - half_rank - 1
+375:         for i in range(step_3):
+376:             self._backward_chunk(1, enable_zb=True)
+377:             self._recv_forward(1)
+378:             self._weight_chunk()
+379:             self._forward_chunk(1, recv=False)
+380: 
+381:         # Step 4 (Main step): nF0B1F1B0
+382:         step_4 = half_num_chunks - num_ranks + half_rank + 1
+383:         for i in range(step_4):
+384:             if i == 0:
+385:                 if self.is_middle_rank:
+386:                     # NOTE: We don't overlap these two chunks to further reduce bubble size.
+387:                     self._forward_chunk(0, recv=False, send=False)
+388:                     self._send_forward(1)
+389:                     self._backward_chunk(1, send=False)
+390:                     self._send_forward(0)
+391:                     self._send_backward(1)
+392:                 else:
+393:                     self._forward_backward_chunk(0, 1, recv0=False)
+394:             else:
+395:                 self._forward_backward_chunk(0, 1)
+396:             self._forward_backward_chunk(1, 0)
+397: 
+398:         # Step 5: nB1F1B0
+399:         step_5 = num_half_ranks - half_rank - 1
+400:         for i in range(step_5):
+401:             self._backward_chunk(1)
+402:             self._forward_backward_chunk(1, 0)
+403: 
+404:         # Step 6: nB1B0 (The second half of the chunks use zero bubble)
+405:         step_6 = half_rank + 1
+406:         enable_zb = False
+407:         for i in range(step_6):
+408:             if i == step_6 // 2 and half_rank % 2 == 1:
+409:                 enable_zb = True
+410:             self._backward_chunk(1, enable_zb=enable_zb)
+411:             if i == step_6 // 2 and half_rank % 2 == 0:
+412:                 enable_zb = True
+413:             self._backward_chunk(0, enable_zb=enable_zb)
+414: 
+415:         # Step 7: nWB0 (Use zero bubble)
+416:         step_7 = num_half_ranks - half_rank - 1
+417:         for i in range(step_7):
+418:             self._weight_chunk()
+419:             self._backward_chunk(0, enable_zb=True)
+420: 
+421:         # Step 8: nW
+422:         step_8 = half_rank + 1
+423:         for i in range(step_8):
+424:             self._weight_chunk()
+425:         assert WeightGradStore.funcs_queue.empty()
+426: 
+427:         self._commit_and_wait_comm()

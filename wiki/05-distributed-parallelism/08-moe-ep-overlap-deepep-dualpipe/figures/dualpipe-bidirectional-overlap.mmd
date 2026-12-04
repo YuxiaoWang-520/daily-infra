@@ -1,0 +1,22 @@
+flowchart TB
+  subgraph ChunkPair["DualPipe 稳态单个 F&B 重叠单元（同卡同时执行 F0 与 B1）"]
+    direction LR
+    S1["1. Attention(F) ‖ Combine(B)<br/>计算 Stream 跑 Attention<br/>通信 Stream 跑 B 的 EP Combine"]
+    S2["2. Dispatch(F) ‖ MLP_B_in(B)<br/>通信 Stream 跑 F 的 EP Dispatch<br/>计算 Stream 跑 B 对输入求导"]
+    S3["3. MLP(F) ‖ Dispatch_B(B)<br/>计算 Stream 跑 F 的 MoE MLP<br/>通信 Stream 跑 B 的梯度 Dispatch"]
+    S4["4. Combine(F) ‖ Attn_B(B) + W<br/>通信 Stream 跑 F 的 EP Combine<br/>计算 Stream 跑 B 的 Attn + 延迟队列 W"]
+    S1 --> S2 --> S3 --> S4
+  end
+
+  subgraph Schedule8["DualPipe 8 阶段全流程状态机（dualpipe/dualpipe.py）"]
+    direction LR
+    P1["1: nF0<br/>预热前向"] --> P2["2: nF0F1<br/>双端汇合"]
+    P2 --> P3["3: nB1W1F1<br/>启用 ZB 拆 W"]
+    P3 --> P4["4: nF0B1F1B0<br/>稳态全重叠"]
+    P4 --> P5["5: nB1F1B0<br/>尾段过渡"]
+    P5 --> P6["6: nB1B0<br/>后半开启 ZB"]
+    P6 --> P7["7: nWB0<br/>排空反向"]
+    P7 --> P8["8: nW<br/>清空权重梯度队列"]
+  end
+
+  ChunkPair -. "支撑 Step 4/5 核心重叠块" .-> P4

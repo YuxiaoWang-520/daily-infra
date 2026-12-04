@@ -1,0 +1,25 @@
+test_empty_rank_and_all_dropped_experts (test_answers.TestDeepEPHybrid.test_empty_rank_and_all_dropped_experts)
+Handle 0-token ranks and all -1 routing without runtime crashes. ... ok
+test_hand_example_dedup_and_local_bypass (test_answers.TestDeepEPHybrid.test_hand_example_dedup_and_local_bypass)
+Token hitting 4 experts on 2 GPUs of node 1 sends 1 IB and 1 NVLink. ... ok
+test_hybrid_dispatch_combine_matches_dense_autograd (test_answers.TestDeepEPHybrid.test_hybrid_dispatch_combine_matches_dense_autograd)
+Compare 2-hop dispatch/combine outputs and grads vs dense reference. ... ok
+test_notify_alignment_and_psum_invariant (test_answers.TestDeepEPHybrid.test_notify_alignment_and_psum_invariant)
+Verify EPHandle psum: psum[i] - align(psum[i-1]) == unaligned[i]. ... ok
+test_single_node_zero_ib (test_answers.TestDeepEPHybrid.test_single_node_zero_ib)
+Single-node EP (num_scaleout_ranks == 1) must incur zero IB traffic. ... ok
+test_theoretical_sm_estimation_and_validation (test_answers.TestDeepEPHybrid.test_theoretical_sm_estimation_and_validation)
+Verify analytical SM budget and invalid-input guards. ... ok
+test_dualpipe_matches_table2_bubble_and_activation_bound (test_answers.TestDualPipeSchedule.test_dualpipe_matches_table2_bubble_and_activation_bound)
+Check bubble == (PP/2-1)*(FB+B-3W) and peak activation == PP + 1. ... ok
+test_dualpipe_overlap_and_p2p_comm_delay (test_answers.TestDualPipeSchedule.test_dualpipe_overlap_and_p2p_comm_delay)
+Check FB overlap speedup and non-zero P2P latency without deadlock. ... ok
+test_invalid_dualpipe_and_overlap_configs_raise (test_answers.TestDualPipeSchedule.test_invalid_dualpipe_and_overlap_configs_raise)
+Odd PP, small num_chunks, b_time < w_time, and zero-time overlap raise. ... ok
+test_overlap_model_crossover_and_sm_contention (test_answers.TestDualPipeSchedule.test_overlap_model_crossover_and_sm_contention)
+Verify 1:1 comm-to-compute speedup and heavy-SM contention loss. ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.028s
+
+OK

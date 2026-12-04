@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—12 章，截至 `2026-12-03` 共 64 篇已发布）
+## 全书主干与已发布总览（第 1—12 章，截至 `2026-12-04` 共 65 篇已发布）
 
-截至 `2026-12-03`，AI Infra 教科书全书 12 章（含 `08.07` 共 64 篇完整小节）已全部通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
+截至 `2026-12-04`，AI Infra 教科书全书 12 章（含 `05.08` 与 `08.07` 共 65 篇完整小节）已全部通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@
 | 第 2 章 | [GPU 执行模型与核心算子](wiki/02-gpu-and-kernels/README.md) | 7／7 | Roofline → SIMT 映射 → 异步计时 → GEMM 分块 → Tensor Core → 算子融合 → FlashAttention |
 | 第 3 章 | [编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) | 3／3 | CUDA Graph → `torch.compile` guards → CUDA caching allocator（衔接[训练代码到芯片全景](knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)） |
 | 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 9／9 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 |
-| 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 7／7 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll |
+| 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 8／8 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll → DeepEP／DualPipe 重叠 |
 | 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 5／5 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](wiki/07-training-data-and-optimization/README.md) | 7／7 | DataLoader → 分片 Shuffle → Sequence Packing → AMP 跳步 → AdamW → 全局梯度裁剪 → LR 时钟 |
 | 第 8 章 | [模型量化原理、算法与工程落地](wiki/08-quantization/README.md) | 7／7 | 量化基础与粒度 → 离群值与 SmoothQuant／旋转 → W4A16（GPTQ／AWQ）→ FP8 与缩放 → 量化 GEMM 布局 → KV Cache 量化 → Blackwell FP4 微缩放 |
@@ -35,9 +35,9 @@
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 多模态与长视频 VLM 推理与训练系统 | 新开第 13 章或第 4／7 章进阶 | 视觉 Encoder 与 LLM 异构流水、动态分辨率 Token 打包与多模态 KV Cache 管理 | 第 4、7、10 章 |
-| MoE 大规模 EP 通信计算重叠（DeepEP／DualPipe） | 第 5／9 章进阶 | 低延迟 Decode Dispatch／Combine 与 Prefill 双向流水怎样隐藏跨机 AllToAll？ | `05.07`、`09.02`—`09.04` |
 | 存储系统与分级 KV Offload（NVMe／CXL／分布式缓存） | 新开第 13 章 | 多层 KV Cache 卸载（LMCache／Mooncake）与大规模训练数据集分布式缓存设计 | `04.06`、`04.08`、`07.01`、`12.04` |
+| 多模态与长视频 VLM 推理与训练系统 | 新开第 13／14 章或第 4／7 章进阶 | 视觉 Encoder 与 LLM 异构流水、动态分辨率 Token 打包与多模态 KV Cache 管理 | 第 4、7、10 章 |
+| 投机解码与异步 Agentic 长上下文调度扩展 | 第 4 章进阶 | 多分支树状校验（Medusa／EAGLE-3）与工具调用等待期间 KV 抢占／卸载协同 | `04.04`、`04.09` |
 
 ---
 
