@@ -2,8 +2,8 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**65 篇**（覆盖全书第 1—12 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
-- 全书进度：12 章核心教科书主干已全部成形闭环，后续按工作日日更节奏持续补充前沿进阶小节与版本演进勘误（见 [选题路线](../ROADMAP.md)）。
+- 已发布小节：**66 篇**（覆盖全书第 1—13 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 全书进度：第 1—12 章核心主干已全部成形闭环，**第 13 章（AI 存储系统与分级 KV Offload）已开启连载**（详见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
 
@@ -33,12 +33,16 @@ flowchart TB
   C6 -. "容错与时间轴观测" .-> C12["第 12 章：大规模集群调度、故障自愈与可靠性<br/>12.01—12.04（4 节）"]
   C9 -. "网络与 NCCL 排障" .-> C12
   C4 -. "多机推理路由与成本" .-> C12
+  C4 -. "长上下文 KV 卸载" .-> C13["第 13 章：AI 存储系统与分级 KV Offload<br/>13.01（已发布 1／规划 4 节）"]
+  C7 -. "训练数据集缓存" .-> C13
+  C6 -. "Checkpoint 并行落盘" .-> C13
+  C12 -. "多机路由与存储经济性" .-> C13
 ```
 
 ## 推荐学习路线
 
-- **全栈通读（从零到一）**：按第 1 章 → 第 2 章 → 第 3 章 → 第 4 章 → 第 5 章 → 第 6 章 → 第 7 章 → 第 8 章 → 第 9 章 → 第 10 章 → 第 11 章 → 第 12 章顺序推进。
-- **推理引擎、量化与服务经济路线**：第 1 章 → 第 2 章（重点 `02.01`、`02.04`、`02.05`、`02.07`）→ 第 3 章（`03.01`、`03.03`）→ 第 4 章 → 第 8 章 → 第 9 章（`09.02`—`09.04`）→ 第 12 章（`12.04`）。
+- **全栈通读（从零到一）**：按第 1 章 → 第 2 章 → 第 3 章 → 第 4 章 → 第 5 章 → 第 6 章 → 第 7 章 → 第 8 章 → 第 9 章 → 第 10 章 → 第 11 章 → 第 12 章 → 第 13 章顺序推进。
+- **推理引擎、量化与服务经济路线**：第 1 章 → 第 2 章（重点 `02.01`、`02.04`、`02.05`、`02.07`）→ 第 3 章（`03.01`、`03.03`）→ 第 4 章 → 第 8 章 → 第 9 章（`09.02`—`09.04`）→ 第 12 章（`12.04`）→ 第 13 章（`13.01`）。
 - **大规模分布式训练、后训练 RL 与可靠性路线**：第 1 章 → 第 2 章 → 第 3 章 → 第 5 章 → 第 6 章 → 第 7 章 → 第 9 章 → 第 10 章 → 第 12 章（`12.01`—`12.03`）。
 - **单卡算子、Triton 与底层性能路线**：第 1 章 → 第 2 章 → 第 3 章（含[一段训练代码怎样落到芯片](../knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)）→ 第 8 章（`08.04`、`08.05`）→ 第 11 章 → 第 12 章（`12.01`）。
 
@@ -58,10 +62,11 @@ flowchart TB
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](10-post-training-and-rl-infra/README.md) | 已成形 | 4／4 | SFT／DPO／PPO／GRPO 多角色架构、Colocate／分离与 VMM 卸载、跨引擎权重同步、长尾 Rollout 与异步流水线 |
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](11-kernel-engineering-and-triton/README.md) | 已成形 | 4／4 | Triton Block 编程与 IR、RMSNorm／RoPE／Fused CrossEntropy、软件流水线／TMA／Warp 分工、数值验收与 NCU 剖析 |
 | 第 12 章 | [大规模集群调度、故障自愈与可靠性](12-cluster-reliability-and-scheduling/README.md) | 已成形 | 4／4 | 集群筛卡与静默计算错误 SDC、慢卡与 NCCL Hang（Flight Recorder）、弹性容错与 ETTR／Goodput、KV 路由／扩缩容与成本建模 |
+| 第 13 章 | [AI 存储系统与分级 KV Offload](13-storage-and-kv-offload/README.md) | 连载中 | 1／4 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）、分布式 KV 池、训练数据分布式缓存与并行文件系统 Checkpoint I/O |
 
 ---
 
-## 全书已发布小节清单（共 65 篇）
+## 全书已发布小节清单（共 66 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -187,6 +192,12 @@ flowchart TB
 | `12.02` | 2026-12-02 | [训练慢卡（Straggler）与集体通信 Hang 怎样用 NCCL Watchdog、Flight Recorder 与时间轴精准定位？](12-cluster-reliability-and-scheduling/02-straggler-detection-nccl-hang-flight-recorder/README.md) | 慢卡极值放大、首报者幻觉、Flight Recorder 四类 Hang、NCCL RAS 与 MAD 慢卡归因 | `05.02`、`06.05`、`09.04`、`12.01` |
 | `12.03` | 2026-12-02 | [大规模训练故障频发时，弹性容错、热备节点与快速重启怎样决定有效训练时间（ETTR／Goodput）？](12-cluster-reliability-and-scheduling/03-elastic-training-fault-recovery-goodput/README.md) | 集群 MTBF、Poisson 更新过程 ETTR、Young-Daly 周期、Erlang-B 热备池与弹性 DP 缩容 | `05.05`、`06.03`—`06.04`、`07.07`、`12.02` |
 | `12.04` | 2026-12-02 | [多机推理集群怎样结合 KV 感知路由、冷启动与 SLO 指标做自动扩缩容和单百万 Token 成本建模？](12-cluster-reliability-and-scheduling/04-inference-autoscaling-routing-and-cost-modeling/README.md) | vLLM `kv_events` 路由、叶先于根 LRU、冷启动／优雅排空扩缩容与 `$/1M tokens` 成本建模 | `03.01`、`04.03`、`04.06`—`04.08`、`08.04`、`12.03` |
+
+### [第 13 章：AI 存储系统与分级 KV Offload](13-storage-and-kv-offload/README.md)
+
+| 节号 | 发布日期 | 核心问题与正文 | 关键领域 | 前置阅读 |
+| --- | --- | --- | --- | --- |
+| `13.01` | 2026-12-07 | [分级 KV Cache 卸载：GPU HBM 装不下长上下文时，怎样跨 Host DRAM、NVMe 与 GDS 分层存储，带宽拐点和重算边界在哪里？](13-storage-and-kv-offload/01-tiered-kv-cache-offloading/README.md) | 存储金字塔、`2LTD` 分块聚散、滚动前缀哈希、L1／L2 前缀保序 LRU、GDS／`O_DIRECT`、懒卸载与重算拐点 $N^*$ | `04.01`—`04.03`、`04.06`、`04.08` |
 
 ---
 

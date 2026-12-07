@@ -1,0 +1,52 @@
+---
+chapter: "13-storage-and-kv-offload"
+title: "第 13 章：AI 存储系统与分级 KV Offload"
+status: active
+published_sections: 1
+planned_sections: 3
+---
+
+# 第 13 章：AI 存储系统与分级 KV Offload
+
+> 上一章：[第 12 章：大规模集群调度、故障自愈与可靠性](../12-cluster-reliability-and-scheduling/README.md) ｜ [返回全书总目录](../index.md)
+
+## 本章核心问题
+
+大模型训练与长上下文推理不仅受算力和网络约束，越来越多场景的吞吐、首字延迟（TTFT）与恢复时间直接卡在**存储系统与分级缓存**上：
+
+- 在线多轮问答、RAG 与 Agent 工作流中，历史 KV Cache 工作集迅速膨胀到 TB 级，远超单机 `80–141 GB` GPU HBM；把 KV 卸载到 Host DRAM、CXL、本地 NVMe 或分布式缓存池时，如果传输粒度过小、没有算传流水掩盖，或者前缀驱逐把“头块”先踢掉，卸载反而比重新算一遍更慢；
+- 分布式推理集群里，跨节点的 KV 池化（如 Mooncake Store 与 LMCache P2P）必须在网卡拥塞、热点副本复制、异步预取与前缀路由之间取得平衡；
+- 大规模训练侧，千万级样本小文件元数据风暴、本地 NVMe 缓存命中与并行文件系统（Lustre／CPFS／3FS／对象存储）上的 Checkpoint 并发写入尾延迟，同样决定着集群有效训练时间（ETTR）。
+
+本章承接第 4 章推理缓存调度与第 7 章训练数据流水线，沿着**“单机分级 KV 卸载（HBM → DRAM／NVMe／GDS）→ 分布式 KV Cache 池与跨机传输 → 大规模训练数据分布式缓存 → Checkpoint 并行文件系统 I/O 建模”**展开完整 AI 存储体系。
+
+## 知识地图与学习顺序
+
+```mermaid
+flowchart LR
+  S1["13.01 分级 KV Cache 卸载<br/>HBM/DRAM/NVMe/GDS 与拐点"] --> S2["13.02 分布式 KV Cache 池<br/>Mooncake Store / LMCache P2P"]
+  S2 --> S3["13.03 训练数据集分布式缓存<br/>元数据、预热与共享读"]
+  S3 --> S4["13.04 Checkpoint 并行存储 I/O<br/>条带对齐与写放大建模"]
+```
+
+## 本章小节
+
+| 节号 | 状态 | 核心问题与正文 | 关键主题 | 前置要求 |
+| --- | --- | --- | --- | --- |
+| `13.01` | 已发布 | [分级 KV Cache 卸载：GPU HBM 装不下长上下文时，怎样跨 Host DRAM、NVMe 与 GDS 分层存储，带宽拐点和重算边界在哪里？](01-tiered-kv-cache-offloading/README.md) | 存储金字塔、`2LTD` 分块聚散、滚动前缀哈希、L1/L2 前缀保序 LRU、GDS/`O_DIRECT`、懒卸载与重算拐点 $N^*$ | `04.01`—`04.03`、`04.06`、`04.08` |
+| `13.02` | 规划中 | 分布式 KV Cache 池（Mooncake Store／LMCache P2P）：跨节点 RDMA 拉取、热点复制与前缀路由怎样协同？ | 分布式 KV 池、RDMA `TransferEngine`、热点迁移与跨节点一致性 | `13.01`、`04.08`、`09.02`、`12.04` |
+| `13.03` | 规划中 | 大规模训练数据集分布式缓存：千万级小文件元数据、本地 NVMe 缓存与多机共享读怎样消除 I/O 抖动？ | 样本分片打包、元数据缓存、NVMe 预取与分布式缓存一致性 | `07.01`、`07.02`、`13.01` |
+| `13.04` | 规划中 | 大规模 Checkpoint 与并行文件系统（Lustre／CPFS／3FS／对象存储）：条带对齐、异步刷盘与尾延迟怎样建模？ | 并行文件系统条带、多机并发写放大、NVMe/OSS 分级落盘与尾延迟 | `06.03`、`06.04`、`12.03`、`13.01` |
+
+## 本章核心机制与工程取舍对照
+
+| 存储层级／机制 | 解决的核心瓶颈 | 成立前提 | 代价与失效边界 | 对应小节 |
+| --- | --- | --- | --- | --- |
+| **Pinned Host DRAM + `2LTD` 大块卸载** | 突破单卡 HBM 容量上限并消除 `16-token` 散页造成的 PCIe 带宽塌陷 | 锁页内存容量充足、PCIe 通道未跨 NUMA 降速、连续 Chunk（如 `256` tokens）聚散 | 锁页内存不可换出易挤占宿主机 RAM；左端滑动截断会摧毁前缀哈希链 | `13.01` |
+| **NVMe `O_DIRECT`／GPUDirect Storage (GDS)** | 以 TB 级低成本介质保留长上下文冷／温 KV | 设备逻辑块与缓冲地址对齐；GDS 需 GPU 与 NVMe 同 Root Complex／PCIe P2P | 低速盘／短序列下加载可能慢于重算，须结合 `KVLoadPolicy` 与层间流水线 | `13.01` |
+| **驱逐感知懒卸载（`EvictionAwarePolicy`）** | 消除“刚算完就在 GPU 原地复用”造成的无效 D2H 写放大 | 能观测引擎空闲页队列消耗速度并及时在危险深度内完成 Pin 与拷贝 | 突发流量暴涨且 `max_drain_per_step` 偏小时出现 `dropped_evicted` 丢块 | `13.01` |
+
+## 跨章衔接
+
+- **前置准备**：建议先阅读 [第 4 章：大模型推理引擎与服务调度](../04-inference-serving/README.md)（重点 `04.03`、`04.06`、`04.08`）、[第 6 章：`06.04` 异步 Checkpoint](../06-training-memory-and-reliability/04-async-checkpoint-staging/README.md) 与 [第 7 章：`07.01` DataLoader 输入流水线](../07-training-data-and-optimization/01-dataloader-input-pipeline/README.md)。
+- **后续延伸**：分布式多机 KV 路由与推理集群成本建模可结合 [第 12 章：`12.04` 多机推理路由、扩缩容与成本建模](../12-cluster-reliability-and-scheduling/04-inference-autoscaling-routing-and-cost-modeling/README.md) 阅读。

@@ -1,0 +1,8 @@
+{
+  "repo": "https://github.com/kvcache-ai/Mooncake.git",
+  "branch": "main",
+  "commit": "2e4f2c8fbf63d78d2f9594e59e4504b3d5f488af",
+  "retrieved_at": "2026-12-07T11:03:47+08:00",
+  "license": "Apache-2.0",
+  "notes": "Default branch main; mooncake-store includes BucketStorageBackend with inflight read/scan pins and SsdPrefetcher for out-of-band SSD -> DRAM promotion."
+}

@@ -1,0 +1,20 @@
+flowchart LR
+  subgraph FreeQueue["vLLM GPU BlockPool 空闲队列（LRU 驱逐方向：头 → 尾）"]
+    direction LR
+    H["驱逐头部 Eviction Head<br/>（最先被新请求回收）"] --> W1["危险窗口 Danger Window<br/>深度 = horizon_steps × ema_consumption"]
+    W1 --> Safe["安全区 Safe Region<br/>近期仍可能被 GPU Prefix 复用"]
+  end
+
+  subgraph Policy["EvictionAwarePolicy 懒卸载状态机"]
+    P1["1. 请求 Prefill 完成<br/>挂入 PendingStoreOp（不立刻 D2H）"] --> P2{"块是否进入危险窗口<br/>或超过 max_deferral_seconds？"}
+    P2 -- "否：仍在安全区" --> P3["保持延迟，避免无谓 PCIe 写放大"]
+    P2 -- "是：即将被回收" --> P4["Pin 住 GPU 块并下发 D2H Store<br/>Worker 回执后 unpin 释放"]
+    P2 -- "来不及卸载已被回收<br/>（hash 不匹配）" --> P5["丢弃该块及后续前缀链<br/>（dropped_evicted）"]
+  end
+
+  subgraph L1LRU["L1 前缀保序 LRU（LRUEvictionPolicy）"]
+    K3["最老（最先驱逐）：Chunk 3"] --> K2["较新：Chunk 2"] --> K1["最新（最后驱逐）：Chunk 1"]
+  end
+
+  W1 -. "触发 Drain" .-> P2
+  P4 -. "for key in reversed(keys)" .-> K1

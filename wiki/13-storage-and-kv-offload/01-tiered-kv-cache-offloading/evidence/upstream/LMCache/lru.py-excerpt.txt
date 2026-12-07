@@ -1,0 +1,106 @@
+    20	class LRUEvictionPolicy(EvictionPolicy):
+    21	    """
+    22	    LRU (Least Recently Used) eviction policy.
+    23	
+    24	    This policy tracks the order of key accesses and evicts the least recently
+    25	    used keys first when eviction is needed.
+    26	
+    27	    Thread Safety:
+    28	        This class is thread-safe. All operations are protected by a global lock
+    29	        to ensure eventual consistency without corrupted states.
+    30	
+    31	    Attributes:
+    32	        _lock: Threading lock for thread-safe operations
+    33	        _order: OrderedDict maintaining LRU order (most recent at end)
+    34	        _destinations: List of registered eviction destinations
+    35	        _default_destination: The default destination for eviction actions
+    36	    """
+    37	
+    38	    def __init__(
+    39	        self,
+    40	        default_destination: EvictionDestination = EvictionDestination.DISCARD,
+    41	    ):
+    42	        """
+    43	        Initialize the LRU eviction policy.
+    44	
+    45	        Args:
+    46	            default_destination: The default destination for evicted objects.
+    47	                Defaults to DISCARD.
+    48	        """
+    49	        # Lock for thread-safe operations
+    50	        self._lock = threading.Lock()
+    51	
+    52	        # OrderedDict to maintain LRU order - keys at the beginning are oldest
+    53	        self._order: OrderedDict[ObjectKey, None] = OrderedDict()
+    54	
+    55	        # List of registered eviction destinations
+    56	        self._destinations: list[EvictionDestination] = []
+    57	
+    58	        # Default destination for eviction
+    59	        self._default_destination = default_destination
+    60	
+    61	    def register_eviction_destination(self, destination: EvictionDestination):
+    62	        """
+    63	        Register an eviction destination for the eviction policy to use.
+    64	
+    65	        Args:
+    66	            destination (EvictionDestination): The eviction destination to register
+    67	        """
+    68	        with self._lock:
+    69	            if destination not in self._destinations:
+    70	                self._destinations.append(destination)
+    71	
+    72	    def on_keys_created(self, keys: list[ObjectKey]):
+    73	        """
+    74	        Notify the eviction policy that new keys have been created.
+    75	        New keys are added as most recently used.
+    76	
+    77	        Args:
+    78	            keys (list[ObjectKey]): The keys that have been created
+    79	        """
+    80	        if not keys:
+    81	            return
+    82	        with self._lock:
+    83	            # NOTE: for the request, the later keys should be evicted first.
+    84	            # For example, the request has (key1, key2, key3), if we first
+    85	            # evict key1, due to prefix match, key2 and key3 will not be hit.
+    86	            for key in reversed(keys):
+    87	                # If key already exists, move it to the end (most recently used)
+    88	                if key in self._order:
+    89	                    self._order.move_to_end(key)
+    90	                else:
+    91	                    # Add new key at the end (most recently used)
+    92	                    self._order[key] = None
+    93	
+    94	    def on_keys_touched(self, keys: list[ObjectKey]):
+    95	        """
+    96	        Notify the eviction policy that keys have been accessed.
+    97	        Touched keys are moved to the most recently used position.
+    98	
+    99	        Args:
+   100	            keys (list[ObjectKey]): The keys that have been accessed
+   101	        """
+   102	        if not keys:
+   103	            return
+   104	        with self._lock:
+   105	            # NOTE: for the request, the later keys should be evicted first.
+   106	            # The example is the same as `on_keys_created`.
+   107	            for key in reversed(keys):
+   108	                if key in self._order:
+   109	                    # Move to end (most recently used)
+   110	                    self._order.move_to_end(key)
+   111	
+   112	    def on_keys_removed(self, keys: list[ObjectKey]):
+   113	        """
+   114	        Notify the eviction policy that keys have been deleted.
+   115	        Deleted keys are removed from tracking.
+   116	
+   117	        Args:
+   118	            keys (list[ObjectKey]): The keys that have been deleted
+   119	        """
+   120	        if not keys:
+   121	            return
+   122	        with self._lock:
+   123	            for key in keys:
+   124	                # Remove from LRU order tracking
+   125	                if key in self._order:

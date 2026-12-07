@@ -1,0 +1,145 @@
+     1	# SPDX-License-Identifier: Apache-2.0
+     2	"""Per-request decision between serving LMCache KV and letting the engine
+     3	recompute it.
+     4	
+     5	``LookupModule.lookup`` consults a ``KVLoadPolicy`` before it submits the
+     6	prefetch. When the policy declines, the lookup reports zero hit chunks without
+     7	touching L1 or L2: no L2 fetch, no L1 read locks. The engine sees a miss and
+     8	prefills the prompt itself.
+     9	
+    10	The policy runs before the prefetch, so it does not know how many chunks would
+    11	hit. It sees the request (lookup length, model, ``request_configs``) and the
+    12	hints the engine connector attaches to ``request_configs``.
+    13	
+    14	The module is pure policy: no I/O. It runs on the server's lookup handler
+    15	thread.
+    16	"""
+    17	
+    18	# Standard
+    19	from abc import ABC, abstractmethod
+    20	from collections.abc import Mapping
+    21	from dataclasses import dataclass
+    22	from typing import Any
+    23	import importlib
+    24	
+    25	# First Party
+    26	from lmcache.v1.common.logging import init_logger
+    27	
+    28	logger = init_logger(__name__)
+    29	
+    30	
+    31	@dataclass(frozen=True)
+    32	class KVLoadContext:
+    33	    """What the server knows about one lookup when it decides.
+    34	
+    35	    Attributes:
+    36	        request_id: The engine request id.
+    37	        model_name: The model the lookup is for.
+    38	        chunk_size: Tokens per LMCache chunk.
+    39	        num_lookup_tokens: Chunk-aligned tokens the lookup covers, counted
+    40	            from token zero. This is an upper bound on the hit, not the hit.
+    41	        request_configs: The request's ``lmcache.*`` entries as the engine
+    42	            sent them, or None when it carries none. Engine integrations may
+    43	            add ``lmcache.hint.engine_computed_tokens``, the tokens the engine
+    44	            already holds in its own prefix cache.
+    45	    """
+    46	
+    47	    request_id: str
+    48	    model_name: str
+    49	    chunk_size: int
+    50	    num_lookup_tokens: int
+    51	    request_configs: Mapping[str, Any] | None
+    52	
+    53	
+    54	class KVLoadPolicy(ABC):
+    55	    """Decides, per lookup, whether to serve KV from LMCache or let the engine
+    56	    recompute it.
+    57	
+    58	    Subclasses are constructed with the server's runtime-plugin extra config
+    59	    (``--runtime-plugin-config``) and may read their own tunables from it.
+    60	    Each lookup is decided once; the engine re-polls the result, not the
+    61	    policy.
+    62	    """
+    63	
+    64	    def __init__(self, configs: Mapping[str, Any]) -> None:
+    65	        """Create the policy.
+    66	
+    67	        Args:
+    68	            configs: The server's runtime-plugin extra config, kept as
+    69	                ``self.configs`` for subclasses to read tunables from.
+    70	        """
+    71	        self.configs = configs
+    72	
+    73	    @abstractmethod
+    74	    def should_load(self, ctx: KVLoadContext) -> bool:
+    75	        """Return whether the server should serve this lookup.
+    76	
+    77	        Args:
+    78	            ctx: The lookup being decided.
+    79	
+    80	        Returns:
+    81	            True to prefetch and report hits as usual, False to report zero
+    82	            hit chunks so the engine recomputes the prompt.
+    83	        """
+    84	
+    85	
+    86	class DefaultKVLoadPolicy(KVLoadPolicy):
+    87	    """Serves every lookup unless the request sets ``lmcache.skip_load``.
+    88	
+    89	    The engine integration forwards the flag from the client request, e.g.
+    90	    ``{"lmcache.skip_load": true}`` in the request's transfer params.
+    91	    """
+    92	
+    93	    def should_load(self, ctx: KVLoadContext) -> bool:
+    94	        """Return False only when the request asked to skip loading.
+    95	
+    96	        Args:
+    97	            ctx: The lookup being decided.
+    98	
+    99	        Returns:
+   100	            Whether the request did not set ``lmcache.skip_load``.
+   101	        """
+   102	        return not (ctx.request_configs or {}).get("lmcache.skip_load", False)
+   103	
+   104	
+   105	_BUILTIN_POLICIES: dict[str, type[KVLoadPolicy]] = {
+   106	    "DEFAULT": DefaultKVLoadPolicy,
+   107	}
+   108	
+   109	
+   110	def create_kv_load_policy(name: str, configs: Mapping[str, Any]) -> KVLoadPolicy:
+   111	    """Build the policy ``name`` refers to.
+   112	
+   113	    ``name`` is either a built-in name (``DEFAULT``) or a
+   114	    ``"package.module:ClassName"`` path to a ``KVLoadPolicy`` subclass, e.g.
+   115	    ``"my_pkg.policies:ShortPromptsRecompute"``. The module must be importable
+   116	    in the server process.
+   117	
+   118	    Args:
+   119	        name: Policy name or ``module:ClassName`` path.
+   120	        configs: Passed on to the policy's constructor.
+   121	
+   122	    Returns:
+   123	        The constructed policy.
+   124	
+   125	    Raises:
+   126	        ValueError: If the name is neither a built-in nor a
+   127	            ``module:ClassName`` path, or the class is not a
+   128	            ``KVLoadPolicy`` subclass.
+   129	        ImportError: If the module of a ``module:ClassName`` path cannot be
+   130	            imported.
+   131	        AttributeError: If the module has no attribute named ``ClassName``.
+   132	    """
+   133	    policy_cls = _BUILTIN_POLICIES.get(name)
+   134	    if policy_cls is None:
+   135	        module_path, sep, class_name = name.partition(":")
+   136	        if not sep or not module_path or not class_name:
+   137	            raise ValueError(
+   138	                f"Unknown KV load policy {name!r}: expected one of "
+   139	                f"{sorted(_BUILTIN_POLICIES)} or 'package.module:ClassName'"
+   140	            )
+   141	        policy_cls = getattr(importlib.import_module(module_path), class_name)
+   142	        if not (isinstance(policy_cls, type) and issubclass(policy_cls, KVLoadPolicy)):
+   143	            raise ValueError(f"{name!r} is not a KVLoadPolicy subclass")
+   144	    logger.info("LMCache KV load policy: %s", name)
+   145	    return policy_cls(configs)

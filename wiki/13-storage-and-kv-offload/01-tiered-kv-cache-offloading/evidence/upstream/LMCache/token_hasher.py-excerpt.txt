@@ -1,0 +1,122 @@
+    85	    logic needed by the multiprocess server to convert token IDs into
+    86	    chunk hashes compatible with IPCCacheServerKey (hash mode).
+    87	    """
+    88	
+    89	    def __init__(self, chunk_size: int = 256, hash_algorithm: str = "blake3"):
+    90	        self.chunk_size = chunk_size
+    91	        self.hash_algorithm_name = hash_algorithm
+    92	        self.hash_func = self._get_hash_func(hash_algorithm)
+    93	        #: blake3 hashes the packed layout directly; every other algorithm
+    94	        #: unpacks first and so only saves the transport cost.
+    95	        self._packed_hash_func: Callable[[bytes, Any], Any] = (
+    96	            _make_blake3_packed_hash_func()
+    97	            if hash_algorithm == "blake3"
+    98	            else self._hash_by_unpacking
+    99	        )
+   100	        self.none_hash = self._init_none_hash()
+   101	        logger.info(
+   102	            "TokenHasher initialized: chunk_size=%d, hash_algorithm=%s",
+   103	            chunk_size,
+   104	            hash_algorithm,
+   105	        )
+   106	
+   107	    def _get_hash_func(self, hash_algorithm: str) -> Callable:
+   108	        """Load hash function with vLLM version compatibility.
+   109	
+   110	        Adapted from TokenDatabase._get_vllm_hash_func (token_database.py:97-168).
+   111	        """
+   112	        if hash_algorithm == "blake3":
+   113	            logger.info("Using blake3 hash function")
+   114	            return _make_blake3_hash_func()
+   115	
+   265	            List of ``bytes`` hash values for chunks in ``[start, end)``.
+   266	        """
+   267	        hashes: list[bytes] = []
+   268	        prefix_hash = self.none_hash if prefix_hash is None else prefix_hash
+   269	        num_tokens = num_packed_tokens(packed)
+   270	        effective_len = min(num_tokens, end) if end is not None else num_tokens
+   271	        num_complete = effective_len - effective_len % self.chunk_size
+   272	        view = memoryview(packed)
+   273	        stride = self.chunk_size * TOKEN_STRIDE
+   274	        for i in range(0, num_complete, self.chunk_size):
+   275	            offset = i * TOKEN_STRIDE
+   276	            prefix_hash = self.hash_packed_chunk(
+   277	                view[offset : offset + stride], prefix_hash
+   278	            )
+   279	            if i >= start:
+   280	                hashes.append(self.hash_to_bytes(prefix_hash))
+   281	        return hashes
+   282	
+   283	    def client_chunk_hashes(self, key: "IPCCacheServerKey") -> list[bytes]:
+   284	        """Return the chunk hashes a client computed for ``key``.
+   285	
+   286	        Clients compute them with ``TokenHasher(chunk_size, "blake3")``, the
+   287	        same code as here, so they match only when this hasher is blake3.
+   288	
+   289	        Args:
+   290	            key: A key carrying the hashes of its prompt's complete chunks
+   291	                from chunk 0 (up to ``key.end`` when the client built it;
+   292	                range-narrowed copies of a key keep all of them).
+   293	
+   294	        Returns:
+   295	            The key's chunk hashes, from chunk 0.
+   296	
+   297	        Raises:
+   298	            ValueError: If this server hashes with another algorithm.
+   299	        """
+   300	        if self.hash_algorithm_name != "blake3":
+   301	            raise ValueError(
+   302	                "Client-computed chunk hashes are blake3; this server hashes "
+   303	                f"tokens with {self.hash_algorithm_name!r}"
+   304	            )
+   305	        return key.split_chunk_hashes()
+   306	
+   307	    def compute_chunk_hashes(
+   308	        self,
+   309	        token_ids: list[int],
+   310	        prefix_hash: Any = None,
+   311	        start: int = 0,
+   312	        end: int | None = None,
+   313	    ) -> list[bytes]:
+   314	        """Compute rolling prefix hashes for complete chunks in a token range.
+   315	
+   316	        The rolling hash is always computed from the beginning of
+   317	        ``token_ids`` (since each chunk's hash depends on all previous
+   318	        chunks), but only hashes for chunks within ``[start, end)`` are
+   319	        returned, and hashing stops at ``end`` to avoid unnecessary work.
+   320	
+   321	        ``start`` and ``end`` are token-level indices and must be
+   322	        multiples of ``chunk_size``. Partial chunks are discarded.
+   323	
+   324	        Args:
+   325	            token_ids: Full token sequence.
+   326	            prefix_hash: Optional initial prefix hash (defaults to none_hash).
+   327	            start: Token-level start index (must be chunk-aligned).
+   328	                Chunks before this index are computed but not returned.
+   329	            end: Token-level end index (must be chunk-aligned). When
+   330	                provided, hashing stops at this index.
+   331	
+   332	        Returns:
+   333	            List of ``bytes`` hash values for chunks in ``[start, end)``.
+   334	        """
+   335	        hashes: list[bytes] = []
+   336	        prefix_hash = self.none_hash if prefix_hash is None else prefix_hash
+   337	        effective_len = min(len(token_ids), end) if end is not None else len(token_ids)
+   338	        num_complete = effective_len - effective_len % self.chunk_size
+   339	        for i in range(0, num_complete, self.chunk_size):
+   340	            prefix_hash = self.hash_tokens(
+   341	                token_ids[i : i + self.chunk_size], prefix_hash
+   342	            )
+   343	            if i >= start:
+   344	                hashes.append(self.hash_to_bytes(prefix_hash))
+   345	        return hashes
+   346	
+   347	    @staticmethod
+   348	    def hash_to_bytes(hash_val: Any) -> bytes:
+   349	        """Convert hash value to bytes for ObjectKey.chunk_hash.
+   350	
+   351	        Handles both bytes (sha256_cbor) and int (builtin hash) return types.
+   352	        """
+   353	        if isinstance(hash_val, bytes):
+   354	            return hash_val  # sha256_cbor already returns bytes
+   355	        return hash_val.to_bytes(8, byteorder="big", signed=True)

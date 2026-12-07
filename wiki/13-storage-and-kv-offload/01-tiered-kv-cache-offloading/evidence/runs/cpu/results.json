@@ -1,0 +1,81 @@
+{
+  "exercise_1": {
+    "chunk_2ltd_shape": [
+      2,
+      4,
+      256,
+      128
+    ],
+    "bit_exact_roundtrip": true,
+    "complete_chunks": 4,
+    "truncation_prefix_hits": 0,
+    "l1_after_admit_4_chunks_lru_to_mru": [
+      "d36db516",
+      "57f286b7",
+      "a41df36b",
+      "686f742d"
+    ],
+    "l2_after_admit_4_chunks": [
+      "51ef9644"
+    ],
+    "lookup_after_promotion": {
+      "hit_chunks": 4,
+      "l1_hit_chunks": 3,
+      "l2_hit_chunks": 1,
+      "promoted_chunks": 1
+    }
+  },
+  "exercise_2": {
+    "32k_page_64KiB_offload": {
+      "prefix_tokens": 32768,
+      "suffix_tokens": 0,
+      "kv_bytes": 4294967296,
+      "num_transfers": 65536,
+      "transfer_unit_bytes": 65536,
+      "effective_bandwidth_bps": 10384868921.454287,
+      "recompute_time_s": 1.4961969743176218,
+      "blocking_load_time_s": 0.41357934592,
+      "layerwise_load_time_s": 0.41357934592,
+      "should_load_blocking": true,
+      "should_load_layerwise": true
+    },
+    "32k_chunk_32MiB_offload": {
+      "prefix_tokens": 32768,
+      "suffix_tokens": 0,
+      "kv_bytes": 4294967296,
+      "num_transfers": 128,
+      "transfer_unit_bytes": 33554432,
+      "effective_bandwidth_bps": 49630226001.135,
+      "recompute_time_s": 1.4961969743176218,
+      "blocking_load_time_s": 0.08653934592,
+      "layerwise_load_time_s": 0.08653934592,
+      "should_load_blocking": true,
+      "should_load_layerwise": true
+    },
+    "32k_prefix_plus_4k_suffix_layerwise": {
+      "prefix_tokens": 32768,
+      "suffix_tokens": 4096,
+      "kv_bytes": 4294967296,
+      "num_transfers": 128,
+      "transfer_unit_bytes": 33554432,
+      "effective_bandwidth_bps": 49630226001.135,
+      "recompute_time_s": 1.7630169320020384,
+      "blocking_load_time_s": 0.3553593036044166,
+      "layerwise_load_time_s": 0.2715243122444166,
+      "should_load_blocking": true,
+      "should_load_layerwise": true
+    },
+    "crossover_tokens_32gbps": 9216,
+    "crossover_tokens_7GBps_nvme": 1024,
+    "lazy_vs_eager_offload": {
+      "block_bytes": 2097152,
+      "eager_offloaded_blocks": 24,
+      "eager_offloaded_bytes": 50331648,
+      "lazy_offloaded_blocks": 17,
+      "lazy_offloaded_bytes": 35651584,
+      "lazy_dropped_evicted": 0,
+      "lazy_reused_before_offload": 24,
+      "d2h_traffic_reduction_ratio": 0.2916666666666667
+    }
+  }
+}

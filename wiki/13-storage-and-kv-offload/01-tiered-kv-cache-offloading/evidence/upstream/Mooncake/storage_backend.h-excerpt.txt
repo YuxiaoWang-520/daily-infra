@@ -1,0 +1,131 @@
+    30	
+    31	namespace mooncake {
+    32	struct FileRecord {
+    33	    std::string path;
+    34	    uint64_t size;
+    35	    std::string key;  // Associated object key for eviction tracking
+    36	};
+    37	
+    38	struct BucketObjectMetadata {
+    39	    int64_t offset;
+    40	    int64_t key_size;
+    41	    int64_t data_size;
+    42	};
+    43	YLT_REFL(BucketObjectMetadata, offset, key_size, data_size);
+    44	
+    45	struct BucketMetadata {
+    46	    int64_t meta_size;
+    47	    int64_t data_size;
+    48	    std::vector<std::string> keys;
+    49	    std::vector<BucketObjectMetadata> metadatas;
+    50	
+    51	    // Runtime-only fields (not serialized) for safe deletion support
+    52	    // Tracks number of in-flight reads to enable safe bucket deletion
+    53	    mutable std::atomic<int32_t> inflight_reads_{0};
+    54	    // Number of scan batches (ScanMeta -> NotifyOffloadSuccess) that have
+    55	    // copied this bucket's keys and are still registering them with the
+    56	    // master. Eviction skips a pinned bucket: deleting it before the
+    57	    // registration lands would notify the master about a key it does not know
+    58	    // yet, and the late NotifyOffloadSuccess would then re-create the object
+    59	    // pointing at bytes that were just deleted. Reset to 0 in copy/move, like
+    60	    // inflight_reads_.
+    61	    mutable std::atomic<int32_t> scan_pins_{0};
+    62	    // Last access timestamp in nanoseconds; used by LRU eviction policy.
+    63	    // Updated on every read with relaxed ordering (approximate is sufficient).
+    64	    mutable std::atomic<int64_t> last_access_ns_{0};
+    65	    // Guarded by BucketStorageBackend::mutex_; not serialized.
+    66	    bool offload_notification_pending_ = false;
+    67	    // Index into BucketStorageBackend::disks_ identifying which disk holds
+    68	    // this bucket's files. Not serialized: Init() re-derives it from the disk
+    69	    // the .meta file was found on.
+    70	    int disk_index = 0;
+    71	
+    72	    // Default constructor
+    73	    BucketMetadata() = default;
+    74	
+    75	    // Copy constructor (atomics not copyable, so reset to 0)
+    76	    BucketMetadata(const BucketMetadata& other)
+    77	        : meta_size(other.meta_size),
+    78	          data_size(other.data_size),
+    79	          keys(other.keys),
+    80	          metadatas(other.metadatas),
+    81	          inflight_reads_(0),
+    82	          scan_pins_(0),
+    83	          last_access_ns_(0),
+    84	          disk_index(other.disk_index) {}
+    85	
+    86	    // Move constructor
+    87	    BucketMetadata(BucketMetadata&& other) noexcept
+    88	        : meta_size(other.meta_size),
+    89	          data_size(other.data_size),
+    90	          keys(std::move(other.keys)),
+    91	          metadatas(std::move(other.metadatas)),
+    92	          inflight_reads_(0),
+    93	          scan_pins_(0),
+    94	          last_access_ns_(0),
+    95	          disk_index(other.disk_index) {}
+    96	
+    97	    // Copy assignment
+    98	    BucketMetadata& operator=(const BucketMetadata& other) {
+    99	        if (this != &other) {
+   100	            meta_size = other.meta_size;
+   101	            data_size = other.data_size;
+   102	            keys = other.keys;
+   103	            metadatas = other.metadatas;
+   104	            // disk_index routes file paths, so it is part of the bucket's
+   105	            // identity rather than ephemeral runtime state: it must be copied.
+   106	            disk_index = other.disk_index;
+   107	            // Don't copy runtime state
+   108	        }
+   109	        return *this;
+   110	    }
+   111	
+   112	    // Move assignment
+   113	    BucketMetadata& operator=(BucketMetadata&& other) noexcept {
+   114	        if (this != &other) {
+   115	            meta_size = other.meta_size;
+   116	            data_size = other.data_size;
+   117	            keys = std::move(other.keys);
+   118	            metadatas = std::move(other.metadatas);
+   119	            disk_index = other.disk_index;
+   120	            // Don't move runtime state
+   121	        }
+   122	        return *this;
+   123	    }
+   124	};
+   125	YLT_REFL(BucketMetadata, data_size, keys, metadatas);
+   126	
+   127	/**
+   128	 * @brief RAII guard for tracking in-flight bucket reads.
+   129	 *
+   130	 * Increments inflight_reads_ on construction, decrements on destruction.
+   131	 * This enables safe bucket deletion by waiting for all in-flight reads
+   132	 * to complete before deleting bucket files.
+   133	 *
+   134	 * Usage:
+   135	 *   auto guard = BucketReadGuard(bucket_metadata_ptr);
+   136	 *   // ... perform IO ...
+   137	 *   // guard destructor decrements counter
+   138	 */
+   139	class BucketReadGuard {
+   140	   public:
+   141	    explicit BucketReadGuard(std::shared_ptr<BucketMetadata> bucket)
+   142	        : bucket_(std::move(bucket)) {
+   143	        if (bucket_) {
+   144	            bucket_->inflight_reads_.fetch_add(1, std::memory_order_relaxed);
+   145	        }
+   146	    }
+   147	
+   148	    ~BucketReadGuard() {
+   149	        if (bucket_) {
+   150	            bucket_->inflight_reads_.fetch_sub(1, std::memory_order_release);
+   151	        }
+   152	    }
+   153	
+   154	    // Non-copyable
+   155	    BucketReadGuard(const BucketReadGuard&) = delete;
+   156	    BucketReadGuard& operator=(const BucketReadGuard&) = delete;
+   157	
+   158	    // Movable
+   159	    BucketReadGuard(BucketReadGuard&& other) noexcept
+   160	        : bucket_(std::move(other.bucket_)) {

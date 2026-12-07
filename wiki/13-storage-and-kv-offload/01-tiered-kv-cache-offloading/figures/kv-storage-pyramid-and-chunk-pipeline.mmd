@@ -1,0 +1,21 @@
+flowchart TB
+  subgraph Tier0["GPU HBM（约 3.35 TB/s，80–141 GB）"]
+    Paged["引擎 Paged KV 块池<br/>NL × 2 × NB × BS(16) × NH_kv × HS<br/>（每页 ~64 KiB，物理地址离散）"]
+    Stage["固定单层／Chunk GPU Streaming Buffer<br/>2LTD 连续布局：[2, L, 256, NH_kv × HS]"]
+    Paged <-- "multi_layer_block_kv_transfer<br/>CUDA Kernel 聚散重排" --> Stage
+  end
+
+  subgraph Tier1["L1 节点内高带宽缓冲（数十至百 GB/s，数百 GB—TB）"]
+    DRAM["Pinned Host DRAM / Hugepages<br/>（MixedMemoryAllocator / DramL1Manager）<br/>PCIe Gen5 x16 实测 ~50 GB/s (400 Gbps)"]
+    CXL["CXL DevDAX 扩展内存池<br/>（DevDaxL1Manager）"]
+  end
+
+  subgraph Tier2["L2 本地持久层与直通路径（数 GB/s—数十 GB/s，TB 级）"]
+    GDS["GPUDirect Storage (GDS) NVMe Slab<br/>（GdsL1Manager / cuFileReadAsync）<br/>绕过 CPU Bounce Buffer"]
+    NVMe["本地 NVMe SSD 文件后端<br/>（fs_l2_adapter / O_DIRECT 块对齐）<br/>Mooncake BucketStorageBackend"]
+  end
+
+  Stage <-- "异步 DMA (H2D / D2H)<br/>大 Chunk 256 tokens 吃满 PCIe" --> DRAM
+  Stage <-- "CXL / PCIe 映射" --> CXL
+  Stage <-- "P2P PCIe Direct DMA<br/>cuFile 异步流" --> GDS
+  DRAM <-- "StoreController / PrefetchController<br/>eventfd + 读锁 Pin 保护" --> NVMe

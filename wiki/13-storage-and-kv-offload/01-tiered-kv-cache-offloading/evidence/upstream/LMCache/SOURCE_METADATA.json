@@ -1,0 +1,8 @@
+{
+  "repo": "https://github.com/LMCache/LMCache.git",
+  "branch": "dev",
+  "commit": "092ab75b1375563df425c02ca46b4531eb2b0d69",
+  "retrieved_at": "2026-12-07T11:02:14+08:00",
+  "license": "Apache-2.0",
+  "notes": "Default branch is dev; v1/distributed implements L1 (DRAM/DevDAX/GDS) and L2 (fs/native_fs/hf3fs/mooncake/valkey/s3) tiering, plus eviction-aware lazy offload and per-request KVLoadPolicy."
+}

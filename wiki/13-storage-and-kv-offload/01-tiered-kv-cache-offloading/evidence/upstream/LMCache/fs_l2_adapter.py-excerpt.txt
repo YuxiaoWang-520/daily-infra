@@ -1,0 +1,96 @@
+    55	)
+    56	from lmcache.v1.platform import create_event_notifier
+    57	
+    58	logger = init_logger(__name__)
+    59	
+    60	# errnos with which a filesystem or device refuses O_DIRECT, at open() or
+    61	# at the transfer itself. Any of these means "use buffered I/O instead",
+    62	# not "this key is lost". (ENOTSUP equals EOPNOTSUPP on Linux.)
+    63	_DIRECT_IO_REFUSED_ERRNOS = frozenset({errno.EINVAL, errno.EOPNOTSUPP})
+    64	
+    65	
+    66	def _device_logical_block_size(path: Path) -> int:
+    67	    """Return the logical block size of the block device holding *path*.
+    68	
+    69	    O_DIRECT alignment is set by the device's logical block size, not by
+    70	    ``statvfs().f_bsize``, which is the filesystem's preferred I/O size and
+    71	    is often larger (4096 on a disk whose logical block size is 512).
+    72	
+    73	    Returns 0 when it cannot be determined, for example on a filesystem
+    74	    without a backing block device or on a platform without sysfs.
+    75	    """
+    76	    try:
+    77	        st = os.stat(path)
+    78	    except OSError:
+    79	        return 0
+    80	    dev = Path(f"/sys/dev/block/{os.major(st.st_dev)}:{os.minor(st.st_dev)}")
+    81	    # A partition has no queue/ of its own; its parent disk does.
+    82	    for queue in (dev / "queue", dev / ".." / "queue"):
+    83	        try:
+    84	            return int((queue / "logical_block_size").read_text())
+    85	        except (OSError, ValueError):
+    86	            continue
+    87	    return 0
+    88	
+    89	
+    90	def _buffer_is_aligned(
+    91	    buf: Union[bytearray, memoryview, bytes],
+    92	    align: int,
+    93	) -> bool:
+    94	    """Whether *buf*'s start address is a multiple of *align*.
+    95	
+    96	    O_DIRECT needs the buffer address aligned as well as the offset and
+    97	    length. A read-only or empty buffer exposes no address to check, so it
+    98	    counts as unaligned and takes the buffered path.
+    99	    """
+   100	    if align <= 0:
+   101	        return False
+   102	    try:
+   103	        ptr = ctypes.addressof((ctypes.c_byte * 1).from_buffer(buf))
+   104	    except (TypeError, ValueError, BufferError):
+   105	        return False
+   106	    return ptr % align == 0
+   107	
+   108	
+   109	def _write_full(fd: int, buf: Union[bytearray, memoryview, bytes]) -> None:
+   110	    """Loop ``os.write`` until all of *buf* is written.
+   111	
+   112	    A single ``os.write`` may write fewer bytes than asked for. Ignoring
+   113	    that would publish a truncated file under the key's final name.
+   114	    """
+   115	    mv = memoryview(buf).cast("B")
+   116	    total = 0
+   117	    while total < len(mv):
+   118	        n = os.write(fd, mv[total:])
+   119	        if n <= 0:
+   120	            raise OSError(errno.EIO, "write returned no progress")
+   121	        total += n
+   122	
+   123	
+   124	def _readinto_full(
+   125	    f,  # typing: IO[bytes]
+   126	    buf: Union[bytearray, memoryview, bytes],
+   127	) -> int:
+   128	    """Loop readinto() until *buf* is full or EOF.
+   129	
+   130	    A single ``readinto()`` may return fewer bytes than
+   131	    *len(buf)* even when more data is available.  This
+   132	    helper keeps reading until the buffer is completely
+   133	    filled or the file reaches EOF.
+   134	
+   135	    Returns:
+   136	        Total number of bytes read.
+   137	    """
+   138	    mv = memoryview(buf) if not isinstance(buf, memoryview) else buf
+   139	    total = 0
+   140	    while total < len(mv):
+   141	        n = f.readinto(mv[total:])
+   142	        if n is None or n == 0:
+   143	            break
+   144	        total += n
+   145	    return total
+   146	
+   147	
+   148	async def _async_readinto_full(
+   149	    f,  # aiofiles async file handle
+   150	    buf: Union[bytearray, memoryview, bytes],

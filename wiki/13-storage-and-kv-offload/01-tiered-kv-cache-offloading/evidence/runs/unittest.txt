@@ -1,0 +1,21 @@
+test_invalid_inputs_raise (test_answers.TestTieredKVOffload.test_invalid_inputs_raise)
+Validation guards reject malformed shapes, NaN/Inf configs, bad unpins. ... ok
+test_lazy_offload_vs_eager_traffic_drops_and_overdue (test_answers.TestTieredKVOffload.test_lazy_offload_vs_eager_traffic_drops_and_overdue)
+Lazy offload cuts D2H traffic, drains overdue blocks, handles reuse. ... ok
+test_offload_granularity_and_bandwidth_crossover (test_answers.TestTieredKVOffload.test_offload_granularity_and_bandwidth_crossover)
+Small 64 KiB pages collapse bandwidth; slow link yields crossover N*. ... ok
+test_pack_and_unpack_2ltd_bit_exact (test_answers.TestTieredKVOffload.test_pack_and_unpack_2ltd_bit_exact)
+Scattered physical blocks round-trip bit-exactly via 2LTD chunk layout. ... ok
+test_prefix_lookup_stops_at_first_hole (test_answers.TestTieredKVOffload.test_prefix_lookup_stops_at_first_hole)
+Causal attention prefix lookup must stop at the first missing chunk. ... ok
+test_prefix_preserving_lru_and_pinning (test_answers.TestTieredKVOffload.test_prefix_preserving_lru_and_pinning)
+Eviction drops suffix chunks before prefix chunks and skips pinned keys. ... ok
+test_readmit_from_l2_and_promote_false_recency (test_answers.TestTieredKVOffload.test_readmit_from_l2_and_promote_false_recency)
+Re-admitting L2 keys clears L2 copy; skipped promotion updates L2. ... ok
+test_rolling_prefix_hash_and_sliding_window_trap (test_answers.TestTieredKVOffload.test_rolling_prefix_hash_and_sliding_window_trap)
+Modifying or truncating left prefix invalidates all downstream hashes. ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.011s
+
+OK

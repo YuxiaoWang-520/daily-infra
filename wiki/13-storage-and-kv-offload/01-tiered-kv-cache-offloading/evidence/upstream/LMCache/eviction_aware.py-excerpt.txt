@@ -1,0 +1,165 @@
+     1	# SPDX-License-Identifier: Apache-2.0
+     2	# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+     3	"""Eviction-aware lazy offload policy.
+     4	
+     5	Store operations are buffered and released when the GPU blocks holding their
+     6	data approach the free queue's eviction head, or when they hit the deferral
+     7	deadline. Pure policy: it decides, ``LazyOffloadManager`` acts. See
+     8	``docs/design/integration/vllm/lazy_offload_policy/eviction_aware.md``.
+     9	"""
+    10	
+    11	# Standard
+    12	from dataclasses import asdict, dataclass, replace
+    13	from typing import TYPE_CHECKING, cast
+    14	import math
+    15	import time
+    16	
+    17	# First Party
+    18	from lmcache.integration.vllm.lazy_offload_policy.base import (
+    19	    BlockHashes,
+    20	    ConfigValue,
+    21	    DrainSignals,
+    22	    LazyOffloadDrain,
+    23	    OffloadPolicy,
+    24	    PendingStoreItem,
+    25	)
+    26	from lmcache.v1.common.logging import init_logger
+    27	
+    28	if TYPE_CHECKING:
+    29	    # Third Party
+    30	    from vllm.v1.core.block_pool import BlockPool
+    31	
+    32	    # First Party
+    33	    from lmcache.integration.vllm.lmcache_mp_metadata import (
+    34	        LMCacheMPRequestMetadata,
+    35	    )
+    36	
+    37	logger = init_logger(__name__)
+    38	
+    39	DEFAULT_HORIZON_STEPS = 2.5
+    40	
+    41	# Smooths the per-step block-consumption EMA; the horizon is the tunable.
+    42	_EMA_ALPHA = 0.3
+    43	
+    44	# Rank of a request released only by the deferral deadline. Sorts behind
+    45	# every real rank (free-queue positions, bounded by the queue length), so a
+    46	# deadline that has passed still makes the request due on a step whose danger
+    47	# depth is zero, but never at the expense of a block about to be recycled:
+    48	# missing the deadline costs latency, missing an eviction costs the data.
+    49	_OVERDUE_RANK = 1 << 62
+    50	
+    51	_STATS_LOG_INTERVAL_S = 5.0  # Minimum seconds between ledger log lines.
+    52	_DROP_LOG_SAMPLE_REQUESTS = 8  # Dropped requests named in the drop line.
+    53	
+    54	
+    55	@dataclass
+    56	class PendingStoreOp:
+    57	    """A deferred store operation with the state needed to validate it.
+    58	
+    59	    Attributes:
+    60	        store_metadata: The operation itself, handed back unchanged when it
+    61	            is emitted: the token range and the GPU blocks holding its KV.
+    62	        block_hashes: Prefix-cache hash of every block the range covers,
+    63	            snapshotted at admission. It never holds a None -- an unhashed
+    64	            operation is rejected rather than buffered -- so a later
+    65	            mismatch means the block was recycled and the data is gone.
+    66	        admitted_at_time: Monotonic clock read when the operation was
+    67	            buffered, against which ``max_deferral_seconds`` is measured.
+    68	    """
+    69	
+    70	    store_metadata: "LMCacheMPRequestMetadata"
+    71	    block_hashes: BlockHashes
+    72	    admitted_at_time: float = 0.0
+    73	
+    74	
+    75	@dataclass(frozen=True)
+    76	class EvictionAwarePolicyConfig:
+    77	    """Tunables of the eviction-aware drain policy.
+    78	
+    79	    Attributes:
+    80	        horizon_steps: Scheduler steps of block consumption treated as
+    81	            imminent eviction. It sets the danger depth: the free-queue
+    82	            prefix the engine is expected to consume that soon.
+    83	        max_drain_per_step: Upper bound on the operations one drain emits,
+    84	            which caps the store work a single step can trigger.
+    85	        max_deferral_seconds: How long an operation may stay buffered before
+    86	            it is emitted regardless of eviction pressure. Zero leaves
+    87	            emission entirely to the danger window.
+    88	
+    89	    The effect of raising each is documented for users in
+    90	    ``docs/source/mp/configuration.rst``.
+    91	    """
+    92	
+    93	    horizon_steps: float = DEFAULT_HORIZON_STEPS
+    94	    max_drain_per_step: int = 64
+    95	    max_deferral_seconds: float = 0.0
+    96	
+    97	    @classmethod
+    98	    def from_configs(
+    99	        cls, configs: dict[str, ConfigValue]
+   100	    ) -> "EvictionAwarePolicyConfig":
+   101	        """Read the tunables from ``lmcache.mp.lazy_offload_<field name>``.
+   102	
+   103	        Args:
+   104	            configs: The connector's ``kv_connector_extra_config``. Only the
+   105	                ``lmcache.mp.lazy_offload_*`` keys are read; a missing key
+   106	                keeps the field default.
+   107	
+   108	        Returns:
+   109	            The validated config.
+   110	
+   111	        Raises:
+   112	            ValueError: If a value is outside its documented range.
+   113	        """
+   114	
+   115	        def number(name: str, default: float) -> float:
+   116	            """Read one tunable as a float, falling back to ``default``."""
+   117	            key = f"lmcache.mp.lazy_offload_{name}"
+   118	            return float(cast("str | int | float", configs.get(key, default)))
+   119	
+   120	        return cls(
+   121	            horizon_steps=number("horizon_steps", DEFAULT_HORIZON_STEPS),
+   122	            max_drain_per_step=int(number("max_drain_per_step", 64)),
+   123	            max_deferral_seconds=number("max_deferral_seconds", 0.0),
+   124	        )
+   125	
+   126	    def __post_init__(self) -> None:
+   127	        """Validate field ranges, raising ValueError on any out of range."""
+   128	        if self.horizon_steps <= 0:
+   129	            raise ValueError(f"horizon_steps must be > 0, got {self.horizon_steps}")
+   130	        if self.max_drain_per_step < 1:
+   131	            raise ValueError(
+   132	                f"max_drain_per_step must be >= 1, got {self.max_drain_per_step}"
+   133	            )
+   134	        if self.max_deferral_seconds < 0.0:
+   135	            raise ValueError(
+   136	                f"max_deferral_seconds must be >= 0.0, got {self.max_deferral_seconds}"
+   137	            )
+   138	
+   139	
+   140	@dataclass
+   141	class LazyOffloadCounters:
+   142	    """Cumulative policy counters for observability.
+   143	
+   144	    The counts close as a ledger: ``admitted`` equals the pending depth plus
+   145	    ``emitted`` plus every ``dropped_*`` counter. ``emitted_overdue`` is a
+   146	    weight beside the equation, not a term in it.
+   147	
+   148	    Attributes:
+   149	        admitted: Operations taken into the buffer.
+   150	        emitted: Operations released to the manager for submission.
+   151	        emitted_overdue: Of those, the ones released by the deferral
+   152	            deadline rather than by eviction pressure.
+   153	        dropped_evicted: Operations dropped because a covered block was
+   154	            recycled before they were emitted, plus the later operations of
+   155	            the same request that the loss made unreachable.
+   156	        rejected_unhashed: Operations refused at admission because a covered
+   157	            block carried no prefix-cache hash.
+   158	        rejected_prefix_broken: Operations refused at admission because the
+   159	            request's prefix chain was already broken.
+   160	        dropped_on_request_drop: Buffered operations discarded when vLLM
+   161	            preempted the request and freed its blocks.
+   162	        dropped_failed_store: Buffered operations discarded when a submitted
+   163	            store of the same request failed.
+   164	        dropped_id_reuse: Buffered operations of a finished request
+   165	            discarded when a new request took over its id.

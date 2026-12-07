@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—12 章，截至 `2026-12-04` 共 65 篇已发布）
+## 全书主干与已发布总览（第 1—13 章，截至 `2026-12-07` 共 66 篇已发布）
 
-截至 `2026-12-04`，AI Infra 教科书全书 12 章（含 `05.08` 与 `08.07` 共 65 篇完整小节）已全部通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
+截至 `2026-12-07`，AI Infra 教科书第 1—12 章已全部成形闭环，**当前活跃连载章为第 13 章（[AI 存储系统与分级 KV Offload](wiki/13-storage-and-kv-offload/README.md)）**，全书共 66 篇完整小节通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -26,16 +26,18 @@
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](wiki/10-post-training-and-rl-infra/README.md) | 4／4 | SFT／DPO／PPO／GRPO 多角色架构 → Colocate／分离与 VMM 卸载 → 跨引擎权重同步 → 长尾 Rollout 与异步流水线 |
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 4／4 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU |
 | 第 12 章 | [大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) | 4／4 | 集群筛卡与静默计算错误 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 路由、自动扩缩容与成本建模 |
+| **第 13 章（当前活跃）** | [AI 存储系统与分级 KV Offload](wiki/13-storage-and-kv-offload/README.md) | 1／4 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）→ 分布式 KV 池（待推进）→ 训练数据分布式缓存（待推进）→ 并行存储 Checkpoint I/O（待推进） |
 
 ---
 
-## 后续工作日日更扩展方向（第 13 章及既有章节进阶）
+## 当前活跃章推进队列与后续扩展方向
 
-日常工作日定时任务将继续严格遵循每工作日最多一篇，在以下前沿方向立纲推进或向既有章节追加进阶小节：
+- **当前活跃章（第 13 章）下一节候选**：`13.02` 分布式 KV Cache 池与跨机传输（Mooncake Store／LMCache P2P）：跨节点 RDMA 拉取、热点复制与前缀路由怎样协同？
+- 后续扩展候选方向：
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 存储系统与分级 KV Offload（NVMe／CXL／分布式缓存） | 新开第 13 章 | 多层 KV Cache 卸载（LMCache／Mooncake）与大规模训练数据集分布式缓存设计 | `04.06`、`04.08`、`07.01`、`12.04` |
+| 分布式 KV Cache 池、训练数据分布式缓存与并行存储 I/O | 第 13 章 `13.02`—`13.04` | Mooncake Store／LMCache P2P 跨机池化、千万级小文件缓存与 Lustre／CPFS／3FS Checkpoint 写入建模 | `13.01`、`04.08`、`06.04`、`07.01`、`12.04` |
 | 多模态与长视频 VLM 推理与训练系统 | 新开第 13／14 章或第 4／7 章进阶 | 视觉 Encoder 与 LLM 异构流水、动态分辨率 Token 打包与多模态 KV Cache 管理 | 第 4、7、10 章 |
 | 投机解码与异步 Agentic 长上下文调度扩展 | 第 4 章进阶 | 多分支树状校验（Medusa／EAGLE-3）与工具调用等待期间 KV 抢占／卸载协同 | `04.04`、`04.09` |
 
