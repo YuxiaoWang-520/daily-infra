@@ -1,0 +1,120 @@
+# Source: LMCache/lmcache/v1/distributed/storage_controllers/prefetch_policy.py @ 7e3161c9c9e12d6546576188b1fb8c95447d3d0d
+
+## Lines 68-95
+   68: def _plan_tier(
+   69:     needed: Bitmap2D,
+   70:     locked_keys: MapState,
+   71:     indices: list[int],
+   72: ) -> tuple[MapState, Bitmap2D]:
+   73:     """Assign still-needed cells to the given indices, first index wins.
+   74: 
+   75:     Args:
+   76:         needed: The cells not yet planned.
+   77:         locked_keys: Index -> grid of the cells locked there.
+   78:         indices: The indices to consider, in priority order.
+   79: 
+   80:     Returns:
+   81:         The per-index plan and the cells that remain unplanned afterwards.
+   82:         An index that contributes no cell is left out of the plan.
+   83:     """
+   84:     plan = MapState()
+   85:     remaining = needed
+   86:     for index in indices:
+   87:         if index not in locked_keys:
+   88:             continue
+   89:         local = remaining & locked_keys[index]
+   90:         if local.popcount() == 0:
+   91:             continue
+   92:         plan[index] = local
+   93:         remaining = remaining - local
+   94:     return plan, remaining
+   95: 
+
+## Lines 197-283
+  197: class DefaultPrefetchPolicy(PrefetchPolicy):
+  198:     """Serve every needed cell from the lowest-indexed tier that holds it.
+  199: 
+  200:     L1 managers are considered before L2 adapters, and within a tier lower
+  201:     indices win. Everything loaded from L2 is retained in L1, like keys kept
+  202:     by the default store policy.
+  203:     """
+  204: 
+  205:     def plan_load(
+  206:         self,
+  207:         key_groups: list[GroupedObjectKeys],
+  208:         l1_locked_keys: MapState,
+  209:         l2_locked_keys: MapState,
+  210:         l1_manager_descs: dict[int, L1ManagerDescriptor],
+  211:         l2_adapter_descs: dict[int, L2AdapterDescriptor],
+  212:         fetching_policy: FetchingPolicy,
+  213:     ) -> PrefetchPlan:
+  214:         """Plan the needed cells, L1 first, then L2, lowest index first.
+  215: 
+  216:         For ``prefix``, it will consider the sliding window. For ``full``
+  217:         and ``whole_chunk``, it will require all sliding windows being negative
+  218:         (i.e., no sliding window), otherwise it will return an empty plan.
+  219:         ``full`` needs every found cell; ``whole_chunk`` only the columns found
+  220:         in every row, so a chunk some row misses is never loaded.
+  221: 
+  222:         Args:
+  223:             key_groups: The original object keys in the request, grouped by
+  224:                 different (object_group_id, kv_rank) tuples.
+  225:             l1_locked_keys: L1 manager index -> per-group bitmaps indicating
+  226:                 which keys are read-locked in L1 managers.
+  227:             l2_locked_keys: L2 adapter index -> per-row bitmaps indicating
+  228:                 which keys are locked in the specific l2 adapter.
+  229:             l1_manager_descs: L1 manager index -> descriptor, for every L1
+  230:                 manager that may appear in ``l1_locked_keys``.
+  231:             l2_adapter_descs: L2 adapter index -> descriptor, for every L2
+  232:                 adapter that may appear in ``l2_locked_keys``.
+  233:             fetching_policy: See :data:`FetchingPolicy`.
+  234: 
+  235:         Returns:
+  236:             The plan. Every cell in it is locked in the tier it is planned
+  237:             from, and no cell appears twice.
+  238: 
+  239:         Note:
+  240:             This function does not raise. Invalid input yields an empty plan
+  241:             and an error log line.
+  242:         """
+  243:         empty = PrefetchPlan(MapState(), MapState())
+  244:         if not key_groups:
+  245:             logger.error("plan_load: request has no key groups")
+  246:             return empty
+  247:         sliding_windows = [group.sliding_window_size for group in key_groups]
+  248: 
+  249:         l1_found = _merged_or_zeros(l1_locked_keys, key_groups)
+  250:         l2_found = _merged_or_zeros(l2_locked_keys, key_groups)
+  251:         if not _grid_matches_groups(l1_found, key_groups) or not _grid_matches_groups(
+  252:             l2_found, key_groups
+  253:         ):
+  254:             logger.error("plan_load: locked-key layout does not match key groups")
+  255:             return empty
+  256:         found = l1_found + l2_found
+  257: 
+  258:         if fetching_policy != "prefix":
+  259:             if any(w > FULL_ATTENTION_WINDOW_CHUNKS for w in sliding_windows):
+  260:                 logger.error(
+  261:                     "plan_load: %r fetching does not support sliding-window "
+  262:                     "key groups (windows=%s)",
+  263:                     fetching_policy,
+  264:                     sliding_windows,
+  265:                 )
+  266:                 return empty
+  267:             needed = found
+  268:             if fetching_policy == "whole_chunk":
+  269:                 needed = Bitmap2D(all_grouped(found.to_list()))
+  270:         else:
+  271:             try:
+  272:                 _hit_length, retain = fold_unfold_grouped(
+  273:                     found.to_list(), sliding_windows
+  274:                 )
+  275:             except ValueError:
+  276:                 logger.exception("plan_load: prefix fold failed")
+  277:                 return empty
+  278:             needed = Bitmap2D(retain) & found
+  279: 
+  280:         l1_plan, needed = _plan_tier(needed, l1_locked_keys, sorted(l1_manager_descs))
+  281:         l2_plan, _needed = _plan_tier(needed, l2_locked_keys, sorted(l2_adapter_descs))
+  282:         return PrefetchPlan(l1_planned_keys=l1_plan, l2_planned_keys=l2_plan)
+  283: 

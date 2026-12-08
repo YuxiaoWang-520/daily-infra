@@ -1,0 +1,248 @@
+# Source: LMCache/lmcache/v1/multiprocess/modules/p2p_controller.py @ 7e3161c9c9e12d6546576188b1fb8c95447d3d0d
+
+## Lines 171-268
+  171: class P2PController(DiscoverableModule):
+  172:     """Serves peers' lookup and write requests and keeps one L2 adapter per peer.
+  173: 
+  174:     P2P is enabled when ``p2p_config`` carries an advertise URL; otherwise the
+  175:     controller only answers the peer RPCs.
+  176: 
+  177:     Args:
+  178:         ctx: Shared engine context providing the storage manager and friends.
+  179:         p2p_config: Peer-to-peer configuration; inert when its advertise URL is
+  180:             empty.
+  181:         coordinator_config: Coordinator connection used for peer discovery.
+  182:         instance_id: Stable id of this instance, used to exclude itself from the
+  183:             discovered peer set.
+  184:     """
+  185: 
+  186:     module_name = "p2p_controller"
+  187:     rpc_service = "p2p"
+  188: 
+  189:     @classmethod
+  190:     def create(cls, build_ctx: ModuleBuildContext) -> EngineModule | None:
+  191:         """Build the controller; it applies to every configuration."""
+  192:         return cls(
+  193:             build_ctx.engine_context,
+  194:             build_ctx.mp_config.p2p_config,
+  195:             build_ctx.coordinator_config,
+  196:             build_ctx.mp_config.instance_id,
+  197:         )
+  198: 
+  199:     def __init__(
+  200:         self,
+  201:         ctx: MPCacheServerContext,
+  202:         p2p_config: P2PConfig,
+  203:         coordinator_config: CoordinatorConfig,
+  204:         instance_id: str,
+  205:     ) -> None:
+  206:         self._ctx = ctx
+  207:         self._p2p_config = p2p_config
+  208:         self._instance_id = instance_id
+  209:         self._next_task_id = 0
+  210:         self._jobs: dict[int, _P2PLookupJob] = {}
+  211:         self._job_lock = threading.Lock()
+  212:         # Last abandoned-job scan time; unlocked, as a race only adds a scan.
+  213:         self._last_drop_time = time.monotonic()
+  214: 
+  215:         # Orchestration state (guarded by _orch_lock; written only by the poll
+  216:         # thread, read by report_status).
+  217:         self._orch_lock = threading.Lock()
+  218:         self._state = _P2PState.UNREGISTERED
+  219:         self._adapters: dict[str, _PeerAdapter] = {}
+  220: 
+  221:         self._instances_url = ""
+  222:         self._http_client: httpx.Client | None = None
+  223:         self._poll_thread: PeriodicThread | None = None
+  224: 
+  225:         if p2p_config.enabled:
+  226:             self._start_orchestration(coordinator_config)
+  227: 
+  228:         self._setup_metrics()
+  229: 
+  230:     def _start_orchestration(self, coordinator_config: CoordinatorConfig) -> None:
+  231:         """Initialize the transfer channel and start the peer-poll thread.
+  232: 
+  233:         Args:
+  234:             coordinator_config: Coordinator connection used for peer discovery.
+  235: 
+  236:         Raises:
+  237:             ValueError: There is not exactly one local DRAM L1, or it exposes
+  238:                 no registerable memory buffer.
+  239:         """
+  240:         # Peers read the L1 registered with the transfer channel: the one
+  241:         # local DRAM L1.
+  242:         try:
+  243:             l1_manager = self._ctx.storage_manager.get_l1_manager_by_tags(_P2P_L1_TAGS)
+  244:         except ValueError as e:
+  245:             raise ValueError(f"P2P requires exactly one local DRAM L1: {e}") from e
+  246:         l1_memory_desc = l1_manager.get_l1_memory_desc()
+  247:         if l1_memory_desc is None:
+  248:             raise ValueError(
+  249:                 f"P2P requires a registerable L1 buffer; L1 "
+  250:                 f"{l1_manager.config.tag!r} exposes none"
+  251:             )
+  252:         initialize_transfer_channel_context(
+  253:             self._p2p_config.transfer_engine,
+  254:             l1_memory_desc,
+  255:             listen_url=self._p2p_config.effective_listen_url,
+  256:             advertise_url=self._p2p_config.advertise_url,
+  257:         )
+  258:         self._instances_url = coordinator_config.url.rstrip("/") + "/instances"
+  259:         timeout = max(1.0, coordinator_config.heartbeat_interval)
+  260:         self._http_client = httpx.Client(timeout=timeout)
+  261:         self._poll_thread = create_periodic_thread(
+  262:             name="p2p-controller-thread",
+  263:             interval=coordinator_config.heartbeat_interval,
+  264:             execute_fn=self._poll_cycle,
+  265:             level=ThreadLevel.MEDIUM,
+  266:         )
+  267:         self._poll_thread.start()
+  268: 
+
+## Lines 312-360
+  312:     @request_handler(HandlerType.BLOCKING)
+  313:     def p2p_lookup_and_lock(
+  314:         self,
+  315:         keys: list[ObjectKey],
+  316:         group_layout_descs: dict[int, MemoryLayoutDesc],
+  317:     ) -> int:
+  318:         """Submit a lookup and lock.
+  319: 
+  320:         Read-locks every L1-resident key (sparse; gaps allowed), not only
+  321:         the contiguous prefix.
+  322: 
+  323:         Args:
+  324:             keys: the list of object keys to look up and lock.
+  325:             group_layout_descs: memory layout of the objects, per object
+  326:                 group.
+  327: 
+  328:         Returns:
+  329:             A unique task id (int) for querying the lookup status later
+  330:         """
+  331:         # Scan at most once per lookup timeout; abandoned jobs live <= 2 timeouts.
+  332:         now = time.monotonic()
+  333:         if now - self._last_drop_time >= self._p2p_config.lookup_timeout:
+  334:             self._last_drop_time = now
+  335:             self._drop_abandoned_jobs(now)
+  336:         with self._job_lock:
+  337:             task_id = self._next_task_id
+  338:             self._next_task_id += 1
+  339: 
+  340:         key_groups = _group_keys_by_object_group_and_rank(keys, group_layout_descs)
+  341:         if key_groups:
+  342:             # NOTE: only objects already resident in the local DRAM L1 (the L1
+  343:             # registered with the transfer channel) are locked, from no other
+  344:             # L1 and no L2; "full" keeps every resident key, gaps allowed.
+  345:             handle = self._ctx.storage_manager.submit_prefetch_task(
+  346:                 PrefetchTaskSpec(
+  347:                     key_groups=key_groups,
+  348:                     fetching_policy="full",
+  349:                     allowed_l1_memory_tags=frozenset({_P2P_L1_TAGS}),
+  350:                     allowed_l2_memory_tags=frozenset(),
+  351:                 ),
+  352:                 external_request_id=f"p2p-{task_id}",
+  353:             )
+  354:         else:
+  355:             # Nothing to look up: an already-complete empty handle.
+  356:             handle = PrefetchHandle(
+  357:                 prefetch_request_id=-1,
+  358:                 external_request_id=f"p2p-{task_id}",
+  359:                 total_requested_keys=0,
+  360:                 submit_time=time.monotonic(),
+
+## Lines 470-518
+  470:             addresses.append(
+  471:                 TransferChannelAddress(offset=obj.shm_offset, size=obj.shm_byte_length)
+  472:             )
+  473:         if oom_keys:
+  474:             get_event_bus().publish(
+  475:                 Event(
+  476:                     event_type=EventType.L1_ALLOCATION_FAILED,
+  477:                     metadata={"during": "p2p_store", "keys": oom_keys},
+  478:                 )
+  479:             )
+  480:         return addresses
+  481: 
+  482:     @request_handler(HandlerType.BLOCKING)
+  483:     def p2p_finish_write(
+  484:         self,
+  485:         keys: list[ObjectKey],
+  486:         succeeded: list[bool],
+  487:     ) -> list[bool]:
+  488:         """Commit or discard reservations made by ``p2p_reserve_write``.
+  489: 
+  490:         Args:
+  491:             keys: Keys that got a valid address from ``p2p_reserve_write``.
+  492:             succeeded: Parallel to ``keys``: whether the requester's write of
+  493:                 that key completed. ``True`` commits the reservation, so the
+  494:                 object becomes readable here. ``False`` discards it and frees
+  495:                 its memory; the object never becomes readable.
+  496: 
+  497:         Returns:
+  498:             Exactly one flag per key, in request order: ``True`` iff the key
+  499:             was committed, so it is resident here when this call returns. It
+  500:             is ``False`` for every key passed with ``succeeded=False``, and
+  501:             for a key passed with ``succeeded=True`` that has no live
+  502:             reservation (never reserved, or expired with the L1 write TTL).
+  503: 
+  504:         Raises:
+  505:             ValueError: If ``keys`` and ``succeeded`` differ in length.
+  506:         """
+  507:         written: list[ObjectKey] = []
+  508:         failed: list[ObjectKey] = []
+  509:         for key, ok in zip(keys, succeeded, strict=True):
+  510:             (written if ok else failed).append(key)
+  511: 
+  512:         l1_manager = self._p2p_write_l1()
+  513:         commit_results = l1_manager.finish_write(written, tag=_P2P_WRITE_TAG)
+  514:         l1_manager.finish_write_and_delete(failed, tag=_P2P_WRITE_TAG)
+  515:         return [
+  516:             ok and commit_results[key] == L1Error.SUCCESS
+  517:             for key, ok in zip(keys, succeeded, strict=True)
+  518:         ]
+
+## Lines 568-610
+  568:     def _build_addresses(
+  569:         self,
+  570:         job: _P2PLookupJob,
+  571:         found_rows: list[Bitmap],
+  572:     ) -> list[TransferChannelAddress]:
+  573:         """Build the per-key transfer addresses for a completed lookup.
+  574: 
+  575:         ``found_rows`` is parallel to ``job.key_groups``; the keys at its set
+  576:         bits are the locked L1 hits, whose addresses are read via
+  577:         ``unsafe_read``. Every other key gets an invalid address. Addresses
+  578:         are returned in ``job.keys`` (request) order.
+  579:         """
+  580:         addresses = [_INVALID_ADDRESS] * len(job.keys)
+  581:         if not job.key_groups:
+  582:             return addresses
+  583:         found_keys = [
+  584:             key
+  585:             for row, found in zip(job.key_groups, found_rows, strict=True)
+  586:             for key in found.gather(row.keys)
+  587:         ]
+  588:         if not found_keys:
+  589:             return addresses
+  590: 
+  591:         good_keys, good_objs = self._ctx.storage_manager.unsafe_read(found_keys)
+  592:         obj_by_key = dict(zip(good_keys, good_objs, strict=True))
+  593: 
+  594:         positions: dict[ObjectKey, list[int]] = {}
+  595:         for i, key in enumerate(job.keys):
+  596:             positions.setdefault(key, []).append(i)
+  597:         for key in found_keys:
+  598:             obj = obj_by_key.get(key)
+  599:             if obj is None:
+  600:                 # Locked but unreadable (e.g. evicted under a race); leave it
+  601:                 # marked invalid so the peer skips it.
+  602:                 continue
+  603:             address = TransferChannelAddress(
+  604:                 offset=obj.shm_offset,
+  605:                 size=obj.shm_byte_length,
+  606:             )
+  607:             for i in positions.get(key, ()):
+  608:                 addresses[i] = address
+  609:         return addresses
+  610: 

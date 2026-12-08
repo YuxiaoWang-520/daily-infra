@@ -1,0 +1,125 @@
+# Source: LMCache/lmcache/v1/distributed/transfer_channel/impl/mooncake_te_impl.py @ 7e3161c9c9e12d6546576188b1fb8c95447d3d0d
+
+## Lines 135-186
+  135: class MooncakeTeTransferChannelClient(TransferChannelClient):
+  136:     def __init__(
+  137:         self,
+  138:         context: "MooncakeTeTransferChannelContext",
+  139:         remote_session_id: str,
+  140:         remote_buffer_ptr: int,
+  141:     ):
+  142:         self._ctx = context
+  143:         self._remote_session_id = remote_session_id
+  144:         self._remote_buffer_ptr = remote_buffer_ptr
+  145: 
+  146:         self._task_counter = 0
+  147:         self._tasks: dict[int, _PendingTransferTask] = {}
+  148:         self._lock = threading.Lock()
+  149:         self._warned_legacy_split = False
+  150: 
+  151:     def submit_read(
+  152:         self,
+  153:         local_addresses: list[TransferChannelAddress],
+  154:         remote_addresses: list[TransferChannelAddress],
+  155:         local_region: int | None = None,
+  156:     ) -> int:
+  157:         """Submit a read transfer from the remote addresses to the local addresses.
+  158: 
+  159:         Args:
+  160:             local_addresses: The local addresses to read into.
+  161:             remote_addresses: The remote addresses to read from.
+  162:             local_region: Must be None (L1).
+  163: 
+  164:         Returns:
+  165:             A unique task ID for this transfer.
+  166:         """
+  167:         if local_region is not None:
+  168:             raise ValueError("mooncake_te only reads into the L1 buffer")
+  169:         return self._submit_transfer("READ", local_addresses, remote_addresses)
+  170: 
+  171:     def submit_write(
+  172:         self,
+  173:         local_addresses: list[TransferChannelAddress],
+  174:         remote_addresses: list[TransferChannelAddress],
+  175:     ) -> int:
+  176:         """Submit a write transfer from the local addresses to the remote addresses.
+  177: 
+  178:         Args:
+  179:             local_addresses: The local addresses to send from.
+  180:             remote_addresses: The remote addresses to write into.
+  181: 
+  182:         Returns:
+  183:             A unique task ID for this transfer.
+  184:         """
+  185:         return self._submit_transfer("WRITE", local_addresses, remote_addresses)
+  186: 
+
+## Lines 311-378
+  311:         self,
+  312:         operation: str,
+  313:         local_addresses: list[TransferChannelAddress],
+  314:         remote_addresses: list[TransferChannelAddress],
+  315:     ) -> int:
+  316:         """Submit one batched transfer and return its task id.
+  317: 
+  318:         Args:
+  319:             operation: ``"READ"`` (remote to local) or ``"WRITE"`` (local to
+  320:                 remote).
+  321:             local_addresses: The local addresses of the transfer.
+  322:             remote_addresses: The remote addresses of the transfer.
+  323: 
+  324:         Raises:
+  325:             ValueError: The two address lists differ in length, or an object
+  326:                 has different sizes on the two sides.
+  327:             RuntimeError: The engine refused the first batch, so nothing is in
+  328:                 flight. If a later per-buffer batch is refused, the task is
+  329:                 still returned and reports the unsubmitted buffers as failed
+  330:                 once the submitted ones finish.
+  331:         """
+  332:         if len(local_addresses) != len(remote_addresses):
+  333:             raise ValueError(
+  334:                 "local_addresses and remote_addresses must have equal length "
+  335:                 f"({len(local_addresses)} != {len(remote_addresses)})"
+  336:             )
+  337:         local_ptrs = []
+  338:         remote_ptrs = []
+  339:         data_lengths = []
+  340:         for a in zip(local_addresses, remote_addresses, strict=True):
+  341:             local_ptrs.append(a[0].offset + self._ctx.l1_memory_desc.ptr)
+  342:             remote_ptrs.append(a[1].offset + self._remote_buffer_ptr)
+  343:             if a[0].size != a[1].size:
+  344:                 raise ValueError("local and remote sizes must match")
+  345:             data_lengths.append(a[0].size)
+  346: 
+  347:         object_count = len(remote_addresses)
+  348:         if object_count == 0:
+  349:             task = _PendingTransferTask(
+  350:                 object_count=0,
+  351:                 pending_batches={},
+  352:                 succeeded_mask=[],
+  353:                 undrained_mask=[],
+  354:             )
+  355:             with self._lock:
+  356:                 task_id = self._task_counter
+  357:                 self._task_counter += 1
+  358:                 self._tasks[task_id] = task
+  359:             return task_id
+  360: 
+  361:         engine = self._ctx.mooncake_te_engine
+  362:         submit = (
+  363:             engine.batch_transfer_async_write
+  364:             if operation == "WRITE"
+  365:             else engine.batch_transfer_async_read
+  366:         )
+  367: 
+  368:         pending_batches: dict[int, int | None] = {}
+  369:         if _supports_whole_batch_status_check(engine) or object_count == 1:
+  370:             batch_id = submit(
+  371:                 self._remote_session_id,
+  372:                 local_ptrs,
+  373:                 remote_ptrs,
+  374:                 data_lengths,
+  375:             )
+  376:             self._validate_batch_id(batch_id, operation)
+  377:             pending_batches[batch_id] = None
+  378:         else:

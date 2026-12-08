@@ -1,0 +1,438 @@
+# Source: LMCache/lmcache/v1/distributed/l2_adapters/p2p_l2_adapter.py @ 7e3161c9c9e12d6546576188b1fb8c95447d3d0d
+
+## Lines 131-166
+  131: class P2PL2AdapterConfig(PeerL2AdapterConfigBase):
+  132:     """Config for the P2P L2 adapter.
+  133: 
+  134:     Fields:
+  135:     - peer_mq_server_url: Peer request server URL (lookup/unlock RPCs).
+  136:     - peer_transfer_channel_server_url: the peer's transfer-channel server url.
+  137:     - lookup_timeout_s: deadline for a lookup result before it counts as a miss.
+  138:     - load_timeout_s: deadline for a load before it counts as a failure.
+  139:     - write_enabled: store objects into the peer's L1; off makes stores no-ops.
+  140:     - store_timeout_s: deadline for a store before it counts as a failure.
+  141:     - write_l1_usage_threshold: used fraction of the local DRAM L1 at which
+  142:       the ``p2p`` store policy starts storing objects into this peer.
+  143:     - read_ttl_s: the L1 read-lock TTL, the same on every node; how long the
+  144:       peer keeps a looked-up object locked. The P2P controller sets it from
+  145:       the local L1.
+  146:     """
+  147: 
+  148:     def __init__(
+  149:         self,
+  150:         peer_mq_server_url: str,
+  151:         peer_transfer_channel_server_url: str,
+  152:         lookup_timeout_s: float = 10.0,
+  153:         load_timeout_s: float = 10.0,
+  154:         write_enabled: bool = False,
+  155:         store_timeout_s: float = 10.0,
+  156:         write_l1_usage_threshold: float = 0.7,
+  157:         read_ttl_s: float = 300.0,
+  158:     ) -> None:
+  159:         super().__init__(peer_mq_server_url, lookup_timeout_s)
+  160:         self.read_ttl_s = read_ttl_s
+  161:         self.peer_transfer_channel_server_url = peer_transfer_channel_server_url
+  162:         self.load_timeout_s = load_timeout_s
+  163:         self.write_enabled = write_enabled
+  164:         self.store_timeout_s = store_timeout_s
+  165:         self.write_l1_usage_threshold = write_l1_usage_threshold
+  166: 
+
+## Lines 468-542
+  468:     def submit_lookup_and_lock_task(
+  469:         self,
+  470:         keys: list[ObjectKey],
+  471:         group_layout_descs: dict[int, MemoryLayoutDesc],
+  472:     ) -> L2TaskId:
+  473:         task_id = self._next_task_id
+  474:         self._next_task_id += 1
+  475:         now = time.monotonic()
+  476:         task = _LookupTask(
+  477:             keys=keys,
+  478:             deadline=now + self._config.lookup_timeout_s,
+  479:             ack_deadline=now + LOOKUP_RPC_TIMEOUT_S,
+  480:             # The owner's read-lock TTL starts when it handles the lookup;
+  481:             # this earlier timestamp bounds it from the borrower's side.
+  482:             started_at=now,
+  483:         )
+  484:         with self._lookup_lock:
+  485:             self._lookup_tasks[task_id] = task
+  486:             if self._closed:
+  487:                 task.failed = True
+  488:                 return task_id
+  489:             if not self._health.check_health():
+  490:                 task.failed = True
+  491:                 self._lookup_efd.notify()
+  492:                 return task_id
+  493:             future = self._req_client.p2p_lookup_and_lock(keys, group_layout_descs)
+  494:             # Before _on_lookup_ack, which logs a failure only while healthy.
+  495:             future.add_done_callback(self._health.observe)
+  496:             future.add_done_callback(lambda fut: self._on_lookup_ack(task_id, fut))
+  497:         return task_id
+  498: 
+  499:     def query_lookup_and_lock_result(self, task_id: L2TaskId) -> Bitmap | None:
+  500:         with self._lookup_lock:
+  501:             task = self._lookup_tasks.get(task_id)
+  502:             if task is None:
+  503:                 return None
+  504:             now = time.monotonic()
+  505:             # A landed result wins over an expired deadline: the peer already
+  506:             # holds read locks for it, which the prefetch controller releases.
+  507:             done = task.failed or task.addresses is not None
+  508:             expired = now > task.deadline or (
+  509:                 task.remote_task_id is None and now > task.ack_deadline
+  510:             )
+  511:             if not (done or expired):
+  512:                 # The peer had no result yet: ask again. The answer signals
+  513:                 # the fd, or is already here if it completed synchronously.
+  514:                 # An unanswered query is not re-sent: a gRPC call fails on
+  515:                 # its own when cut off, and the lookup deadline bounds one
+  516:                 # stuck behind an unready channel.
+  517:                 if (
+  518:                     task.remote_task_id is not None
+  519:                     and not task.query_in_flight
+  520:                     and not self._closed
+  521:                 ):
+  522:                     task.query_in_flight = True
+  523:                     self._submit_query(task_id, task.remote_task_id)
+  524:                 if not (task.failed or task.addresses is not None):
+  525:                     return None
+  526:             del self._lookup_tasks[task_id]
+  527: 
+  528:         # The task left the table under the lock, so no completion can change
+  529:         # it any more.
+  530:         if task.addresses is not None:
+  531:             return self._process_lookup_result(
+  532:                 task.keys, task.addresses, task.started_at
+  533:             )
+  534:         if not task.failed:
+  535:             logger.warning("P2P lookup task %d timed out; treating as a miss", task_id)
+  536:         return Bitmap(len(task.keys))
+  537: 
+  538:     def submit_unlock(self, keys: list[ObjectKey]) -> None:
+  539:         if not keys:
+  540:             return
+  541:         self._req_client.p2p_unlock_objects(keys)
+  542: 
+
+## Lines 965-1005
+  965:     def _process_lookup_result(
+  966:         self,
+  967:         keys: list[ObjectKey],
+  968:         addresses: list[TransferChannelAddress],
+  969:         started_at: float,
+  970:     ) -> Bitmap:
+  971:         """Keep one reservation per hit with a locally bounded expiry."""
+  972:         result = Bitmap(len(keys))
+  973:         for i, (key, address) in enumerate(zip(keys, addresses, strict=True)):
+  974:             if not address.is_valid():
+  975:                 continue
+  976:             ttl = self._owner_read_ttl_s
+  977:             expires = started_at + ttl - min(_OWNER_TTL_MARGIN_S, ttl / 10)
+  978:             # An expired hit is left to the owner's TTL.
+  979:             if self._lease_open(expires):
+  980:                 result.set(i)
+  981:                 self._reservations.setdefault(key, deque()).append((address, expires))
+  982:         return result
+  983: 
+  984:     def _pop_reservation(self, key: ObjectKey) -> float:
+  985:         """Drop the oldest reservation of ``key`` and return its expiry."""
+  986:         held = self._reservations[key]
+  987:         _, expires = held.popleft()
+  988:         if not held:
+  989:             del self._reservations[key]
+  990:         return expires
+  991: 
+  992:     def _lease_open(self, expires: float) -> bool:
+  993:         """Whether a read starting now finishes before the owner's lock may."""
+  994:         return time.monotonic() + self._read_window_s < expires
+  995: 
+  996:     def _lease_is_valid(self, lease: _Lease) -> bool:
+  997:         """Whether the lease is unreleased and still open."""
+  998:         return not lease.ended and self._lease_open(lease.expires)
+  999: 
+ 1000:     def _end_lease(self, lease: _Lease) -> None:
+ 1001:         # Runs under the L1 manager's lock: flag and queue the unlock, and
+ 1002:         # send the queue unless an unlock RPC is already in flight, never
+ 1003:         # waiting for the answer. Idempotent.
+ 1004:         with self._borrow_lock:
+ 1005:             if lease.ended:
+
+## Lines 1113-1285
+ 1113:     def submit_store_task(
+ 1114:         self,
+ 1115:         keys: list[ObjectKey],
+ 1116:         objects: list[MemoryObj],
+ 1117:     ) -> L2TaskId:
+ 1118:         """Start storing the objects into the peer's L1.
+ 1119: 
+ 1120:         Only asks the peer to reserve buffers. The transfer starts as soon
+ 1121:         as the peer answers, and the commit follows the transfer. With
+ 1122:         writes disabled the task completes at once as a 0-byte success.
+ 1123: 
+ 1124:         Args:
+ 1125:             keys: Keys to store.
+ 1126:             objects: The objects to store, parallel to ``keys``, all with
+ 1127:                 the same memory layout.
+ 1128: 
+ 1129:         Returns:
+ 1130:             The id of the store task.
+ 1131: 
+ 1132:         Note:
+ 1133:             Never waits for the peer.
+ 1134:         """
+ 1135:         if not self._config.write_enabled:
+ 1136:             return super().submit_store_task(keys, objects)
+ 1137: 
+ 1138:         with self._store_lock:
+ 1139:             task_id = self._next_store_task_id
+ 1140:             self._next_store_task_id += 1
+ 1141:             if self._closed:
+ 1142:                 self._completed_store_tasks[task_id] = L2StoreResult(False, 0)
+ 1143:                 return task_id
+ 1144: 
+ 1145:             layout_desc = MemoryLayoutDesc(
+ 1146:                 shapes=objects[0].get_shapes(), dtypes=objects[0].get_dtypes()
+ 1147:             )
+ 1148:             reserve_future = self._req_client.p2p_reserve_write(keys, layout_desc)
+ 1149:             self._store_tasks[task_id] = _StoreTask(
+ 1150:                 keys=keys,
+ 1151:                 objects=objects,
+ 1152:                 deadline=time.monotonic() + self._config.store_timeout_s,
+ 1153:                 reserve_future=reserve_future,
+ 1154:             )
+ 1155:         # Registered outside the lock: an already answered request runs the
+ 1156:         # callback right here, and the callback takes the lock.
+ 1157:         reserve_future.add_done_callback(
+ 1158:             functools.partial(self._on_reservation_answered, task_id, keys)
+ 1159:         )
+ 1160:         return task_id
+ 1161: 
+ 1162:     def pop_completed_store_tasks(self) -> dict[L2TaskId, L2StoreResult]:
+ 1163:         """Advance the stores in flight and return the ones that finished.
+ 1164: 
+ 1165:         Returns:
+ 1166:             The result per finished task. A task succeeds only when every
+ 1167:             one of its keys is resident on the peer; any other outcome is a
+ 1168:             failure with 0 bytes.
+ 1169: 
+ 1170:         Note:
+ 1171:             Never waits: a store whose next step is not ready stays in
+ 1172:             flight until a later call.
+ 1173:         """
+ 1174:         with self._store_lock:
+ 1175:             completed = super().pop_completed_store_tasks()
+ 1176:             now = time.monotonic()
+ 1177:             for task_id, task in list(self._store_tasks.items()):
+ 1178:                 result = self._advance_store_task(task, now)
+ 1179:                 if result is not None:
+ 1180:                     del self._store_tasks[task_id]
+ 1181:                     completed[task_id] = result
+ 1182:         return completed
+ 1183: 
+ 1184:     # --------------------
+ 1185:     # Load Interface
+ 1186:     # --------------------
+ 1187: 
+ 1188:     def _quarantine_objects(
+ 1189:         self,
+ 1190:         task_id: L2TaskId,
+ 1191:         objects: list[MemoryObj],
+ 1192:         reason: str,
+ 1193:     ) -> None:
+ 1194:         """Pin and retain destination buffers so L1 does not free them mid-DMA."""
+ 1195:         if not objects:
+ 1196:             return
+ 1197:         added_bytes = 0
+ 1198:         for obj in objects:
+ 1199:             obj.pin()
+ 1200:             self._quarantined_objects.append(obj)
+ 1201:             added_bytes += obj.shm_byte_length
+ 1202:         self._quarantined_bytes += added_bytes
+ 1203:         logger.error(
+ 1204:             "P2P load task %d %s; quarantining %d destination buffer(s) "
+ 1205:             "(%d bytes) out of the L1 allocator "
+ 1206:             "(total quarantined: %d buffer(s), %d bytes)",
+ 1207:             task_id,
+ 1208:             reason,
+ 1209:             len(objects),
+ 1210:             added_bytes,
+ 1211:             len(self._quarantined_objects),
+ 1212:             self._quarantined_bytes,
+ 1213:         )
+ 1214: 
+ 1215:     def submit_load_task(
+ 1216:         self,
+ 1217:         keys: list[ObjectKey],
+ 1218:         objects: list[MemoryObj],
+ 1219:     ) -> L2TaskId:
+ 1220:         task_id = self._next_task_id
+ 1221:         self._next_task_id += 1
+ 1222: 
+ 1223:         remote_addresses: list[TransferChannelAddress] = []
+ 1224:         for key in keys:
+ 1225:             addr = self._remote_addresses.get(key)
+ 1226:             if addr is None or not addr.is_valid():
+ 1227:                 logger.warning(
+ 1228:                     "P2P load task %d has a missing/invalid remote address; "
+ 1229:                     "treating as a failure",
+ 1230:                     task_id,
+ 1231:                 )
+ 1232:                 self._load_tasks[task_id] = _LoadTask(
+ 1233:                     keys=keys, read_task_id=-1, deadline=0.0, failed=True
+ 1234:                 )
+ 1235:                 return task_id
+ 1236:             remote_addresses.append(addr)
+ 1237: 
+ 1238:         local_addresses = self._tc_context.get_transfer_channel_address(
+ 1239:             [(obj.shm_offset, obj.shm_byte_length) for obj in objects]
+ 1240:         )
+ 1241:         read_task_id = self._tc_client.submit_read(
+ 1242:             local_addresses,
+ 1243:             remote_addresses,  # type: ignore
+ 1244:         )
+ 1245: 
+ 1246:         self._load_tasks[task_id] = _LoadTask(
+ 1247:             keys=keys,
+ 1248:             read_task_id=read_task_id,
+ 1249:             deadline=time.monotonic() + self._config.load_timeout_s,
+ 1250:             objects=list(objects),
+ 1251:         )
+ 1252:         return task_id
+ 1253: 
+ 1254:     def query_load_result(self, task_id: L2TaskId) -> Bitmap | None:
+ 1255:         task = self._load_tasks.get(task_id)
+ 1256:         if task is None:
+ 1257:             return None
+ 1258:         if task.failed:
+ 1259:             del self._load_tasks[task_id]
+ 1260:             return Bitmap(len(task.keys))
+ 1261:         if time.monotonic() > task.deadline:
+ 1262:             self._quarantine_objects(task_id, task.objects, "timed out")
+ 1263:             del self._load_tasks[task_id]
+ 1264:             logger.warning("P2P load task %d timed out; treating as a failure", task_id)
+ 1265:             return Bitmap(len(task.keys))
+ 1266: 
+ 1267:         result = self._tc_client.query_status(task.read_task_id)
+ 1268:         if not result.is_finished():
+ 1269:             return None
+ 1270: 
+ 1271:         undrained_mask = getattr(result, "undrained_mask", None)
+ 1272:         if isinstance(undrained_mask, (list, tuple)) and undrained_mask:
+ 1273:             undrained = [
+ 1274:                 obj
+ 1275:                 for obj, is_undrained in zip(task.objects, undrained_mask, strict=True)
+ 1276:                 if is_undrained
+ 1277:             ]
+ 1278:             self._quarantine_objects(task_id, undrained, "left DMA undrained")
+ 1279: 
+ 1280:         bitmap = Bitmap(len(task.keys))
+ 1281:         for i, succeeded in enumerate(result.succeeded_mask):
+ 1282:             if succeeded:
+ 1283:                 bitmap.set(i)
+ 1284:         del self._load_tasks[task_id]
+ 1285:         return bitmap
+
+## Lines 1398-1499
+ 1398:     def _start_transfer(
+ 1399:         self,
+ 1400:         task: _StoreTask,
+ 1401:         reserve_future: MessagingFuture[list[TransferChannelAddress]],
+ 1402:     ) -> L2StoreResult | None:
+ 1403:         """Write the task's objects into the buffers the peer reserved.
+ 1404: 
+ 1405:         Args:
+ 1406:             task: The store whose reservation was answered.
+ 1407:             reserve_future: The answered reservation request.
+ 1408: 
+ 1409:         Returns:
+ 1410:             A failure when the request failed or the peer reserved nothing,
+ 1411:             else None: the transfer is in flight.
+ 1412:         """
+ 1413:         try:
+ 1414:             addresses = reserve_future.result()
+ 1415:         except REQUEST_FAILURES:
+ 1416:             logger.exception(
+ 1417:                 "P2P store to %s failed: the reservation request failed",
+ 1418:                 self._config.peer_mq_server_url,
+ 1419:             )
+ 1420:             return L2StoreResult(False, 0)
+ 1421: 
+ 1422:         local_extents: list[tuple[int, int]] = []
+ 1423:         remote_addresses: list[TransferChannelAddress] = []
+ 1424:         for key, obj, addr in zip(task.keys, task.objects, addresses, strict=True):
+ 1425:             if addr.is_valid():
+ 1426:                 task.reserved_keys.append(key)
+ 1427:                 local_extents.append((obj.shm_offset, obj.shm_byte_length))
+ 1428:                 remote_addresses.append(addr)
+ 1429:         if not task.reserved_keys:
+ 1430:             logger.debug(
+ 1431:                 "P2P store to %s failed: the peer reserved none of %d keys",
+ 1432:                 self._config.peer_mq_server_url,
+ 1433:                 len(task.keys),
+ 1434:             )
+ 1435:             return L2StoreResult(False, 0)
+ 1436: 
+ 1437:         task.write_task_id = self._tc_client.submit_write(
+ 1438:             self._tc_context.get_transfer_channel_address(local_extents),
+ 1439:             remote_addresses,
+ 1440:         )
+ 1441:         return None
+ 1442: 
+ 1443:     def _check_write(
+ 1444:         self, task: _StoreTask, write_task_id: int, now: float
+ 1445:     ) -> L2StoreResult | None:
+ 1446:         """Once the transfer finished, tell the peer what to commit."""
+ 1447:         result = self._tc_client.query_status(write_task_id)
+ 1448:         if not result.is_finished():
+ 1449:             expired = self._fail_store_if_expired(task, now, "transfer")
+ 1450:             if expired is not None:
+ 1451:                 self._req_client.p2p_finish_write(
+ 1452:                     task.reserved_keys, [False] * len(task.reserved_keys)
+ 1453:                 )
+ 1454:             return expired
+ 1455: 
+ 1456:         # The peer keeps the keys that were written and drops the rest, but
+ 1457:         # the task only succeeds if every one of its keys made it.
+ 1458:         future = self._req_client.p2p_finish_write(
+ 1459:             task.reserved_keys, result.succeeded_mask
+ 1460:         )
+ 1461:         if len(task.reserved_keys) < len(task.keys) or not all(result.succeeded_mask):
+ 1462:             logger.debug(
+ 1463:                 "P2P store to %s failed: %d of %d keys were written",
+ 1464:                 self._config.peer_mq_server_url,
+ 1465:                 sum(result.succeeded_mask),
+ 1466:                 len(task.keys),
+ 1467:             )
+ 1468:             return L2StoreResult(False, 0)
+ 1469:         task.commit_future = future
+ 1470:         future.add_done_callback(self._on_commit_answered)
+ 1471:         return None
+ 1472: 
+ 1473:     def _check_commit(
+ 1474:         self,
+ 1475:         task: _StoreTask,
+ 1476:         commit_future: MessagingFuture[list[bool]],
+ 1477:         now: float,
+ 1478:     ) -> L2StoreResult | None:
+ 1479:         """Once the peer answered the commit, report the store's result."""
+ 1480:         if not commit_future.query():
+ 1481:             return self._fail_store_if_expired(task, now, "commit")
+ 1482:         try:
+ 1483:             committed = commit_future.result()
+ 1484:         except REQUEST_FAILURES:
+ 1485:             logger.exception(
+ 1486:                 "P2P store to %s failed: the commit request failed",
+ 1487:                 self._config.peer_mq_server_url,
+ 1488:             )
+ 1489:             return L2StoreResult(False, 0)
+ 1490:         if not all(committed):
+ 1491:             logger.warning(
+ 1492:                 "P2P store to %s failed: the peer committed %d of %d keys",
+ 1493:                 self._config.peer_mq_server_url,
+ 1494:                 sum(committed),
+ 1495:                 len(task.keys),
+ 1496:             )
+ 1497:             return L2StoreResult(False, 0)
+ 1498:         return L2StoreResult(True, sum(obj.shm_byte_length for obj in task.objects))
+ 1499: 

@@ -2,8 +2,8 @@
 chapter: "13-storage-and-kv-offload"
 title: "第 13 章：AI 存储系统与分级 KV Offload"
 status: active
-published_sections: 1
-planned_sections: 3
+published_sections: 2
+planned_sections: 2
 ---
 
 # 第 13 章：AI 存储系统与分级 KV Offload
@@ -34,7 +34,7 @@ flowchart LR
 | 节号 | 状态 | 核心问题与正文 | 关键主题 | 前置要求 |
 | --- | --- | --- | --- | --- |
 | `13.01` | 已发布 | [分级 KV Cache 卸载：GPU HBM 装不下长上下文时，怎样跨 Host DRAM、NVMe 与 GDS 分层存储，带宽拐点和重算边界在哪里？](01-tiered-kv-cache-offloading/README.md) | 存储金字塔、`2LTD` 分块聚散、滚动前缀哈希、L1/L2 前缀保序 LRU、GDS/`O_DIRECT`、懒卸载与重算拐点 $N^*$ | `04.01`—`04.03`、`04.06`、`04.08` |
-| `13.02` | 规划中 | 分布式 KV Cache 池（Mooncake Store／LMCache P2P）：跨节点 RDMA 拉取、热点复制与前缀路由怎样协同？ | 分布式 KV 池、RDMA `TransferEngine`、热点迁移与跨节点一致性 | `13.01`、`04.08`、`09.02`、`12.04` |
+| `13.02` | 已发布 | [分布式 KV Cache 池（Mooncake Store／LMCache P2P）：跨节点 RDMA 拉取、热点复制与前缀路由怎样协同？](02-distributed-kv-cache-pool/README.md) | 分布式 KV 池、RDMA `TransferEngine`、读租约隔离、热点动态复制与 `Algorithm 1` 前缀路由 | `13.01`、`04.08`、`09.02`、`12.04` |
 | `13.03` | 规划中 | 大规模训练数据集分布式缓存：千万级小文件元数据、本地 NVMe 缓存与多机共享读怎样消除 I/O 抖动？ | 样本分片打包、元数据缓存、NVMe 预取与分布式缓存一致性 | `07.01`、`07.02`、`13.01` |
 | `13.04` | 规划中 | 大规模 Checkpoint 与并行文件系统（Lustre／CPFS／3FS／对象存储）：条带对齐、异步刷盘与尾延迟怎样建模？ | 并行文件系统条带、多机并发写放大、NVMe/OSS 分级落盘与尾延迟 | `06.03`、`06.04`、`12.03`、`13.01` |
 
@@ -45,6 +45,8 @@ flowchart LR
 | **Pinned Host DRAM + `2LTD` 大块卸载** | 突破单卡 HBM 容量上限并消除 `16-token` 散页造成的 PCIe 带宽塌陷 | 锁页内存容量充足、PCIe 通道未跨 NUMA 降速、连续 Chunk（如 `256` tokens）聚散 | 锁页内存不可换出易挤占宿主机 RAM；左端滑动截断会摧毁前缀哈希链 | `13.01` |
 | **NVMe `O_DIRECT`／GPUDirect Storage (GDS)** | 以 TB 级低成本介质保留长上下文冷／温 KV | 设备逻辑块与缓冲地址对齐；GDS 需 GPU 与 NVMe 同 Root Complex／PCIe P2P | 低速盘／短序列下加载可能慢于重算，须结合 `KVLoadPolicy` 与层间流水线 | `13.01` |
 | **驱逐感知懒卸载（`EvictionAwarePolicy`）** | 消除“刚算完就在 GPU 原地复用”造成的无效 D2H 写放大 | 能观测引擎空闲页队列消耗速度并及时在危险深度内完成 Pin 与拷贝 | 突发流量暴涨且 `max_drain_per_step` 偏小时出现 `dropped_evicted` 丢块 | `13.01` |
+| **Mooncake Store（中心 Master + `Lease` + 动态复制）** | 大规模集群全局内存/SSD 池化，消解热点单源扇出拥塞与跨主机失衡 | 内存预先注册至 RDMA `TransferEngine`；热点开启 `dynamic_replication_mode="enforce"` | 中心 Master 元数据依赖 HA 主从；跨 NUMA 选卡需显式开启 `MC_STORE_REPLICA_SCORING=1` | `13.02` |
+| **LMCache P2P（`P2PController` + `P2PStorePolicy`）** | 无中心目录即插即用共享多实例 DRAM L1，超水位向邻机借用空间 | Coordinator `/instances` 发现与同节点唯一本地 DRAM L1 预注册 | 广播查锁随实例数 $O(N)$ 膨胀；超时未排干 DMA 触发 `quarantine` 永久扣减 L1 | `13.02` |
 
 ## 跨章衔接
 

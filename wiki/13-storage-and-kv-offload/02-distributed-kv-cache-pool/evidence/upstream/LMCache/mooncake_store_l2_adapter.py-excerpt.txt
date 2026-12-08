@@ -1,0 +1,119 @@
+# Source: LMCache/lmcache/v1/distributed/l2_adapters/mooncake_store_l2_adapter.py @ 7e3161c9c9e12d6546576188b1fb8c95447d3d0d
+
+## Lines 46-81
+   46: class MooncakeStoreL2AdapterConfig(L2AdapterConfigBase):
+   47:     """Config for an L2 adapter backed by the native
+   48:     C++ Mooncake Store connector.
+   49: 
+   50:     ``setup_config`` is a string-to-string dict forwarded
+   51:     **as-is** to mooncake's
+   52:     ``RealClient::setup_internal(ConfigDict)``.
+   53:     LMCache does NOT interpret, validate, or fill in
+   54:     defaults for any mooncake keys — that is mooncake's
+   55:     responsibility.
+   56: 
+   57:     Fields:
+   58:         setup_config: Mooncake SDK configuration forwarded
+   59:             as-is to ``RealClient::setup_internal()``.
+   60:         num_workers: Shared worker thread count (default 4,
+   61:             must be > 0).  Used for any op whose lane key
+   62:             is not present in ``per_op_workers``.
+   63:         per_op_workers: Optional dict mapping lane keys
+   64:             (``"lookup"``, ``"retrieve"``, ``"store"``,
+   65:             ``"delete"``) to dedicated worker counts.  Ops
+   66:             not mentioned use the shared ``num_workers`` pool.
+   67:     """
+   68: 
+   69:     def __init__(
+   70:         self,
+   71:         setup_config: dict[str, str],
+   72:         num_workers: int = 4,
+   73:         per_op_workers: dict[str, int] | None = None,
+   74:     ):
+   75:         super().__init__()
+   76:         self.num_workers = L2AdapterConfigBase._validate_num_workers(num_workers)
+   77:         self.per_op_workers = L2AdapterConfigBase._validate_per_op_workers(
+   78:             per_op_workers
+   79:         )
+   80:         self.setup_config: dict[str, str] = dict(setup_config)
+   81: 
+
+## Lines 141-218
+  141: def _create_mooncake_store_l2_adapter(
+  142:     config: L2AdapterConfigBase,
+  143:     l1_memory_desc: "L1MemoryDesc | None" = None,
+  144: ) -> L2AdapterInterface:
+  145:     """Create a NativeConnectorL2Adapter backed by the
+  146:     C++ Mooncake Store connector.
+  147: 
+  148:     When ``config.setup_config["protocol"] == "rdma"``,
+  149:     a valid ``l1_memory_desc`` must be provided so the
+  150:     native Mooncake client can preregister the L1 memory
+  151:     region for RDMA access.
+  152: 
+  153:     Raises:
+  154:         RuntimeError: If the native C++ Mooncake extension
+  155:             is unavailable.
+  156:         ValueError: If RDMA protocol is requested but
+  157:             ``l1_memory_desc`` is missing or invalid.
+  158:     """
+  159:     try:
+  160:         # First Party
+  161:         from lmcache.lmcache_mooncake import (
+  162:             L1RegistrationConfig,
+  163:             LMCacheMooncakeClient,
+  164:         )
+  165:     except ImportError as e:
+  166:         raise RuntimeError(
+  167:             "Mooncake Store L2 adapter requires the "
+  168:             "C++ Mooncake extension. Build with: "
+  169:             "MOONCAKE_INCLUDE_DIR=/path/to/mooncake-"
+  170:             "store/include pip install -e ."
+  171:         ) from e
+  172: 
+  173:     # First Party
+  174:     from lmcache.v1.distributed.l2_adapters.native_connector_l2_adapter import (  # noqa: E501
+  175:         NativeConnectorL2Adapter,
+  176:     )
+  177: 
+  178:     if not isinstance(config, MooncakeStoreL2AdapterConfig):
+  179:         raise ValueError(f"Expected MooncakeStoreL2AdapterConfig, got {type(config)}")
+  180:     l1_registration = L1RegistrationConfig()
+  181:     if config.setup_config.get("protocol") == "rdma":
+  182:         if l1_memory_desc is None:
+  183:             raise ValueError(
+  184:                 "RDMA protocol is enabled, but no L1 memory descriptor "
+  185:                 "was provided; cannot create Mooncake Store L2 adapter."
+  186:             )
+  187:         elif l1_memory_desc.ptr == 0 or l1_memory_desc.size <= 0:
+  188:             raise ValueError(
+  189:                 "RDMA protocol is enabled, but the L1 memory descriptor "
+  190:                 "is invalid (ptr=%d, size=%d); cannot create Mooncake Store L2 adapter."
+  191:                 % (l1_memory_desc.ptr, l1_memory_desc.size)
+  192:             )
+  193:         else:
+  194:             l1_registration.enabled = True
+  195:             l1_registration.base = l1_memory_desc.ptr
+  196:             l1_registration.size = l1_memory_desc.size
+  197: 
+  198:     native_client = LMCacheMooncakeClient(
+  199:         config=config.setup_config,
+  200:         num_workers=config.num_workers,
+  201:         l1_registration=l1_registration,
+  202:         per_op_workers=config.per_op_workers,
+  203:     )
+  204:     logger.info(
+  205:         "Created Mooncake Store L2 adapter "
+  206:         "(workers=%d, per_op_workers=%s, preregister_l1_memory=%s)",
+  207:         config.num_workers,
+  208:         config.per_op_workers,
+  209:         l1_registration.enabled and l1_registration.size > 0,
+  210:     )
+  211:     return NativeConnectorL2Adapter(
+  212:         native_client, MemoryTags(MemorySegment.STORAGE, MemoryResidency.REMOTE)
+  213:     )
+  214: 
+  215: 
+  216: # Self-register config type and adapter factory
+  217: register_l2_adapter_type("mooncake_store", MooncakeStoreL2AdapterConfig)
+  218: register_l2_adapter_factory("mooncake_store", _create_mooncake_store_l2_adapter)

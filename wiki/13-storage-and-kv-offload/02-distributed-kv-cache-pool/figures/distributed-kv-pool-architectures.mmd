@@ -1,0 +1,23 @@
+flowchart TB
+  subgraph MC["范式 A：Mooncake Store（中心化 Master + 全局池化 Segment）"]
+    direction TB
+    M["MasterService<br/>元数据／分配／读租约／DynamicReplicationController"]
+    MC1["Client / P1<br/>PutStart -> PutEnd<br/>GetReplicaList + SelectBestReplica"]
+    MC2["Client / P2<br/>本地 MemorySegment<br/>RDMA 注册区（源副本 1）"]
+    MC3["Client / P3<br/>动态副本目标 Segment<br/>（HCA 亲和／低水位跨机）"]
+    MC1 -- "1. PutStart/GetReplicaList<br/>授予 ReadLease (10s TTL)" --> M
+    M -. "2. 热点 QPS 达标<br/>下发 REPLICA_COPY 租约" .-> MC2
+    MC2 -- "3. 单边 RDMA 扩散<br/>避开源节点单口拥塞" --> MC3
+    MC1 <-- "4. TransferEngine 单边 RDMA Read<br/>按 HCA 亲和与协议评分择优" --> MC2
+  end
+
+  subgraph LM["范式 B：LMCache P2P（去中心化实例互助 + P2PStorePolicy 溢出）"]
+    direction TB
+    Coord["Coordinator (/instances)<br/>仅做实例列表与心跳发现"]
+    L1A["Instance A (L1 DRAM)<br/>P2PController + P2PL2Adapter<br/>PrefetchController"]
+    L1B["Instance B (L1 DRAM)<br/>本地 L1 注册至 TransferChannel"]
+    Coord -. "周期轮询 /instances<br/>建删 Peer 适配器" .-> L1A
+    L1A -- "1. gRPC: p2p_lookup_and_lock<br/>返回锁住的 shm_offset 与 TTL" --> L1B
+    L1A <-- "2. Mooncake TE / NIXL<br/>单边 RDMA batch_transfer_async_read" --> L1B
+    L1A -- "3. L1 使用率 >= 0.7 (P2PStorePolicy)<br/>p2p_reserve_write -> RDMA Write -> finish_write" --> L1B
+  end

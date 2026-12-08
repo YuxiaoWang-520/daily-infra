@@ -1,0 +1,51 @@
+# Source: Mooncake/mooncake-store/include/allocation_strategy.h @ a2d8a51ebe3bbbd1cf405439054830a8097e6182
+
+## Lines 738-785
+  738: class FreeRatioFirstAllocationStrategy final : public RankedAllocationStrategy {
+  739:    public:
+  740:     tl::expected<std::vector<Replica>, ErrorCode> Allocate(
+  741:         const AllocatorManager& allocator_manager, const size_t slice_length,
+  742:         const size_t replica_num = 1,
+  743:         const std::vector<std::string>& preferred_segments =
+  744:             std::vector<std::string>(),
+  745:         const std::set<std::string>& excluded_segments =
+  746:             std::set<std::string>(),
+  747:         const ReplicaType replica_type = ReplicaType::MEMORY) override {
+  748:         return AllocateRanked(
+  749:             allocator_manager, slice_length, replica_num, preferred_segments,
+  750:             excluded_segments, replica_type, [&](const std::string& name) {
+  751:                 return GetSegmentFreeRatio(allocator_manager, name);
+  752:             });
+  753:     }
+  754: 
+  755:    private:
+  756:     static double GetSegmentFreeRatio(const AllocatorManager& allocator_manager,
+  757:                                       const std::string& name) {
+  758:         const auto* allocators = allocator_manager.getAllocators(name);
+  759:         if (!allocators || allocators->empty()) {
+  760:             return 0.0;
+  761:         }
+  762: 
+  763:         uint64_t total_capacity = 0;
+  764:         uint64_t total_free = 0;
+  765:         for (const auto& registration : *allocators) {
+  766:             if (!registration->IsAllocatable()) {
+  767:                 continue;
+  768:             }
+  769:             const auto& buffer_allocator = registration->GetAllocator();
+  770:             if (!buffer_allocator) {
+  771:                 continue;
+  772:             }
+  773:             const auto capacity =
+  774:                 static_cast<uint64_t>(buffer_allocator->capacity());
+  775:             total_capacity += capacity;
+  776:             total_free +=
+  777:                 capacity - static_cast<uint64_t>(buffer_allocator->size());
+  778:         }
+  779:         if (total_capacity == 0) {
+  780:             return 0.0;
+  781:         }
+  782:         return static_cast<double>(total_free) /
+  783:                static_cast<double>(total_capacity);
+  784:     }
+  785: };

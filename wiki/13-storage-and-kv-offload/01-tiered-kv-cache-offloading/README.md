@@ -15,7 +15,7 @@ source_checked_at: "2026-12-07T11:02:14+08:00，固定 LMCache (092ab75b)、Moon
 
 <!-- textbook-nav -->
 > 所属章节：[第 13 章：AI 存储系统与分级 KV Offload](../README.md) ｜ 本节编号：`13.01` ｜ 发布日期：`2026-12-07`
-> 上一节：无（本章首节） ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：无（本章首节） ｜ 下一节：[13.02 分布式 KV Cache 池](../02-distributed-kv-cache-pool/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：在多轮对话、文档问答与 Agent 长上下文服务中，需要跨请求保留的 KV Cache 工作集迅速膨大到 TB 级，单靠每卡 `80–141 GB` 的 GPU HBM 根本装不下。把冷或温 KV 卸载（Offload）到 **Host Pinned DRAM / CXL / 本地 NVMe（`O_DIRECT` 或 GPUDirect Storage `cuFile`）** 能以低得多的单位容量成本守住前缀命中率，但能否真正压低首字延迟（TTFT）取决于三道硬门槛：**① 传输粒度墙**——引擎原生 `16-token` 分页（约 `64 KiB`）直接透传会引发小 I/O 带宽塌陷，必须借助 `multi_layer_block_kv_transfer` 把离散物理页聚合为跨层连续 `256-token` Chunk（`2LTD` 布局）吃满总线；**② 加载 vs 重算拐点（$B^*$ 与 $N^*$）**——当传输时间 $T_{\text{load}}(N)$ 低于 Prefill 重算时间 $T_{\text{prefill}}(N)$ 时卸载才合算，再配合层间流水线把加载掩盖在增量计算之下；**③ 前缀保序与懒卸载闭环**——LRU 驱逐必须逆序入队防止首块先被淘汰导致整条前缀失配，而 `EvictionAwarePolicy` 则把卸载推迟到 GPU 块濒临回收窗口时才触发，避免把“很快就在 GPU 复用”的热块白白写过 PCIe。
 

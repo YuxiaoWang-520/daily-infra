@@ -1,0 +1,45 @@
+# Source: Mooncake/mooncake-store/include/lease.h @ a2d8a51ebe3bbbd1cf405439054830a8097e6182
+
+## Lines 14-55
+   14: class Lease {
+   15:    public:
+   16:     // Extend the deadline (monotonic max) to now + ttl. The read path
+   17:     // advertises the full ttl to clients, so the server must honor now + ttl
+   18:     // rather than keeping an earlier existing deadline (which would let the
+   19:     // server evict before the client-held lease expires).
+   20:     void GrantReadLease(std::chrono::milliseconds ttl) {
+   21:         const auto ttl_ns =
+   22:             std::chrono::duration_cast<std::chrono::nanoseconds>(ttl).count();
+   23:         const int64_t now = NowNs();
+   24:         const int64_t new_deadline = now + ttl_ns;
+   25:         int64_t cur = deadline_ns_.load(std::memory_order_relaxed);
+   26:         while (cur < new_deadline &&
+   27:                !deadline_ns_.compare_exchange_weak(cur, new_deadline,
+   28:                                                    std::memory_order_relaxed)) {
+   29:         }
+   30:     }
+   31: 
+   32:     // Merge an externally-derived deadline (used when rebuilding a group's
+   33:     // lease from a snapshot so the group TTL is the max of member deadlines).
+   34:     void ExtendTo(const std::chrono::system_clock::time_point deadline) {
+   35:         const int64_t d = std::chrono::duration_cast<std::chrono::nanoseconds>(
+   36:                               deadline.time_since_epoch())
+   37:                               .count();
+   38:         int64_t cur = deadline_ns_.load(std::memory_order_relaxed);
+   39:         while (cur < d && !deadline_ns_.compare_exchange_weak(
+   40:                               cur, d, std::memory_order_relaxed)) {
+   41:         }
+   42:     }
+   43: 
+   44:     // Overwrite the deadline with an exact value (may lower it). Unlike
+   45:     // GrantReadLease/ExtendTo (monotonic max), this lets test scaffolding
+   46:     // (e.g. the scenario DSL) force a lease to a precise expiry.
+   47:     void SetDeadline(const std::chrono::system_clock::time_point deadline) {
+   48:         deadline_ns_.store(NowNs(deadline), std::memory_order_relaxed);
+   49:     }
+   50: 
+   51:     // True when the group has not been read within the TTL at `now`.
+   52:     bool IsExpired(const std::chrono::system_clock::time_point now) const {
+   53:         return NowNs(now) >= deadline_ns_.load(std::memory_order_relaxed);
+   54:     }
+   55: 

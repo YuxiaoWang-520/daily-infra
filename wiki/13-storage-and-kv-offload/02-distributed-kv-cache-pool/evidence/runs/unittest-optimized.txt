@@ -1,0 +1,11 @@
+test_lease_protection_eviction_and_quarantine (test_answers.TestExercise1DistributedPool.test_lease_protection_eviction_and_quarantine) ... ok
+test_p2p_spillover_round_robin_and_rejection (test_answers.TestExercise1DistributedPool.test_p2p_spillover_round_robin_and_rejection) ... ok
+test_prefetch_plan_dedup_and_prefix_gap (test_answers.TestExercise1DistributedPool.test_prefetch_plan_dedup_and_prefix_gap) ... ok
+test_cluster_routing_comparison_and_validation (test_answers.TestExercise2HotspotAndRouting.test_cluster_routing_comparison_and_validation) ... ok
+test_hotspot_replication_window_cooldown_and_placement (test_answers.TestExercise2HotspotAndRouting.test_hotspot_replication_window_cooldown_and_placement) ... ok
+test_select_best_replica_locality_hca_fanout_and_disk (test_answers.TestExercise2HotspotAndRouting.test_select_best_replica_locality_hca_fanout_and_disk) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK

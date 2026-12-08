@@ -1,0 +1,8 @@
+{
+  "repo": "https://github.com/kvcache-ai/Mooncake.git",
+  "branch": "main",
+  "commit": "a2d8a51ebe3bbbd1cf405439054830a8097e6182",
+  "retrieved_at": "2026-12-08T11:01:26+08:00",
+  "license": "Apache-2.0",
+  "notes": "Default branch main; mooncake-store implements MasterService (PutStart/PutEnd/GetReplicaList/BatchGetReplicaList), FreeRatioFirstAllocationStrategy, Lease, DynamicReplicationController, and client-side SelectBestReplica with HCA affinity and remote scoring."
+}

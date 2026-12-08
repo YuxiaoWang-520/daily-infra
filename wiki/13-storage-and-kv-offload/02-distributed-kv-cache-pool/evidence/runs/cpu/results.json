@@ -1,0 +1,133 @@
+{
+  "exercise_1": {
+    "prefix_plan": {
+      "l1_keys": [
+        "c0_sys"
+      ],
+      "peer_assignments": {
+        "0": [
+          "c1_sys",
+          "c2_doc"
+        ]
+      },
+      "hit_chunks": 3,
+      "missed_chunks": [
+        "c3_doc",
+        "c4_tail"
+      ]
+    },
+    "full_plan": {
+      "l1_keys": [
+        "c0_sys"
+      ],
+      "peer_assignments": {
+        "0": [
+          "c1_sys",
+          "c2_doc",
+          "c4_tail"
+        ]
+      },
+      "hit_chunks": 4,
+      "missed_chunks": [
+        "c3_doc"
+      ]
+    },
+    "lease_protection": {
+      "safe_deadline_s": 10.0,
+      "evict_blocked_under_lease": true,
+      "normal_read": {
+        "key": "c0_sys",
+        "safe": true,
+        "quarantined": false,
+        "reason": "ok"
+      },
+      "evict_after_ttl": true,
+      "undrained_dma": {
+        "key": "c_hang",
+        "safe": false,
+        "quarantined": true,
+        "reason": "undrained_dma"
+      },
+      "evict_blocked_when_quarantined": true,
+      "quarantined_bytes": 67108864
+    },
+    "p2p_spillover": {
+      "local_retained_bytes": 768,
+      "spilled_to_peer_bytes": 512,
+      "rejected_bytes": 0,
+      "per_peer_bytes": {
+        "0": 256,
+        "1": 256
+      }
+    }
+  },
+  "exercise_2": {
+    "admission_min_hits": 8,
+    "replication_decisions": [
+      {
+        "key": "sys_prompt_4k",
+        "source_node": "node-0",
+        "target_node": "node-1",
+        "target_host": "host-1",
+        "replica_count_after": 2
+      },
+      {
+        "key": "sys_prompt_4k",
+        "source_node": "node-1",
+        "target_node": "node-3",
+        "target_host": "host-3",
+        "replica_count_after": 3
+      }
+    ],
+    "affinity_selected": {
+      "node_id": "node-3",
+      "host_id": "host-3",
+      "tier": "memory",
+      "protocol": "rdma",
+      "hca_name": "mlx5_0",
+      "is_complete": true
+    },
+    "routing_comparison": {
+      "round_robin": {
+        "strategy": "round_robin",
+        "total_requests": 34,
+        "avg_ttft_ms": 182.318,
+        "p99_ttft_ms": 731.6,
+        "max_source_fanout": 0,
+        "effective_prefix_hit_rate": 0.5588,
+        "total_rdma_bytes": 0,
+        "dynamic_replicas_created": 0
+      },
+      "strict_prefix": {
+        "strategy": "strict_prefix",
+        "total_requests": 34,
+        "avg_ttft_ms": 228.847,
+        "p99_ttft_ms": 584.4,
+        "max_source_fanout": 0,
+        "effective_prefix_hit_rate": 0.9706,
+        "total_rdma_bytes": 0,
+        "dynamic_replicas_created": 0
+      },
+      "mooncake_hybrid_no_replication": {
+        "strategy": "mooncake_hybrid",
+        "total_requests": 34,
+        "avg_ttft_ms": 59.772,
+        "p99_ttft_ms": 230.4,
+        "max_source_fanout": 5,
+        "effective_prefix_hit_rate": 0.9706,
+        "total_rdma_bytes": 8589934592,
+        "dynamic_replicas_created": 0
+      },
+      "mooncake_hybrid_with_replication": {
+        "strategy": "mooncake_hybrid",
+        "total_requests": 34,
+        "avg_ttft_ms": 51.17,
+        "p99_ttft_ms": 230.4,
+        "max_source_fanout": 3,
+        "effective_prefix_hit_rate": 0.9706,
+        "total_rdma_bytes": 5905580032,
+        "dynamic_replicas_created": 2
+      }
+    }
+  }
+}

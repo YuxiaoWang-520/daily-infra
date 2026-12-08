@@ -1,0 +1,20 @@
+flowchart LR
+  Req["4,096-token 热点系统提示词<br/>单份 KV = 512 MiB（Llama-3.1-8B）<br/>k = 16 并发请求同时需要此前缀"]
+
+  subgraph Bad["无副本扩散 + 死板前缀路由"]
+    N0["Node 0（唯一副本源 + 高排队）<br/>400 Gbps (50 GB/s) 单向出口<br/>k=16 均分带宽 -> 3.125 GB/s/路<br/>拉取耗时从 ~11.0 ms 暴涨至 ~172 ms"]
+    Req --> N0
+  end
+
+  subgraph Good["热点动态复制 + KVCache 感知均衡调度"]
+    DRC["DynamicReplicationController<br/>热窗口 hits >= ceil(QPS * W)<br/>选跨 host_id 低利用率目标<br/>（util_after < high_watermark）"]
+    S0["Node 0 (Replica 1)<br/>分流 5-6 路并发"]
+    S1["Node 3 (Replica 2)<br/>分流 5-6 路并发"]
+    S2["Node 6 (Replica 3)<br/>分流 4-6 路并发"]
+    Cond["Conductor（Algorithm 1）<br/>比对 T_transfer + T_queue + T_prefill<br/>低于阈值时宁可本地增量重算"]
+    Req --> Cond
+    Cond --> DRC
+    DRC --> S0
+    DRC --> S1
+    DRC --> S2
+  end

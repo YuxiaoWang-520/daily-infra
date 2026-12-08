@@ -1,0 +1,9 @@
+{
+  "repo": "https://github.com/LMCache/LMCache.git",
+  "branch": "dev",
+  "commit": "7e3161c9c9e12d6546576188b1fb8c95447d3d0d",
+  "tag_describe": "v0.6.0rc1-4-g7e3161c",
+  "retrieved_at": "2026-12-08T11:01:26+08:00",
+  "license": "Apache-2.0",
+  "notes": "Default branch dev; v1/distributed implements P2PL2Adapter, P2PStorePolicy, DefaultPrefetchPolicy, MooncakeStoreL2AdapterConfig, and MooncakeTeTransferChannelClient; multiprocess/modules/p2p_controller.py serves peer lookup/lock and write reservation."
+}

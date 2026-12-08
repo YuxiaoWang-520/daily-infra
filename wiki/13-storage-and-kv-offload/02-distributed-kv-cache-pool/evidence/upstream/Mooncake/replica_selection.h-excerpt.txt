@@ -1,0 +1,128 @@
+# Source: Mooncake/mooncake-store/include/replica_selection.h @ a2d8a51ebe3bbbd1cf405439054830a8097e6182
+
+## Lines 71-195
+   71: // Built-in remote-replica score: prefer RDMA over TCP. Purely a function of
+   72: // info the replica already carries (protocol_), so it needs no topology.
+   73: inline double BuiltinRemoteReplicaScore(const Replica::Descriptor &r) {
+   74:     if (!r.is_memory_replica()) return 100.0;
+   75:     const std::string &proto =
+   76:         r.get_memory_descriptor().buffer_descriptor.protocol_;
+   77:     if (proto == "rdma") return 0.0;
+   78:     if (proto == "tcp") return 1.0;
+   79:     return 2.0;  // unknown protocol — least preferred, but still usable
+   80: }
+   81: 
+   82: // Whether remote-replica scoring is active. Opt-in via env; always on if a
+   83: // scorer has been injected. Env is read once; the injected-scorer check is
+   84: // live so tests / late injection take effect.
+   85: inline bool RemoteReplicaScoringEnabled() {
+   86:     static const auto config = ReplicaSelectionConfig::FromEnvironment();
+   87:     if (config.remote_scoring_enabled) return true;
+   88:     std::shared_lock lk(detail::ScorerMutex());
+   89:     return static_cast<bool>(detail::ScorerStorage());
+   90: }
+   91: 
+   92: // Among the remote MEMORY replicas, return the lowest-scoring one (nullptr if
+   93: // none). Ties keep master return order (strictly-less comparison), so a
+   94: // symmetric cluster degrades to the historical "first remote MEMORY" pick.
+   95: inline const Replica::Descriptor *PickBestRemoteMemory(
+   96:     const std::vector<Replica::Descriptor> &replicas,
+   97:     const std::unordered_set<std::string> &local_endpoints,
+   98:     const std::vector<std::string> &preferred_hcas = {}) {
+   99:     ReplicaScorer scorer = GetRemoteReplicaScorer();
+  100:     const bool score_enabled =
+  101:         preferred_hcas.empty() || scorer || RemoteReplicaScoringEnabled();
+  102:     const Replica::Descriptor *best = nullptr;
+  103:     double best_score = std::numeric_limits<double>::max();
+  104:     int best_affinity = preferred_hcas.empty() ? 0 : 3;
+  105:     for (const auto &r : replicas) {
+  106:         if (r.status != ReplicaStatus::COMPLETE) continue;
+  107:         if (!r.is_memory_replica()) continue;
+  108:         if (local_endpoints.count(r.get_memory_descriptor()
+  109:                                       .buffer_descriptor.transport_endpoint_))
+  110:             continue;  // local replicas are handled by the caller
+  111:         double score = score_enabled
+  112:                            ? (scorer ? scorer(r) : BuiltinRemoteReplicaScore(r))
+  113:                            : 0.0;
+  114:         const int affinity =
+  115:             HcaAffinityTier(r.get_memory_descriptor().locality, preferred_hcas);
+  116:         if (affinity < best_affinity ||
+  117:             (affinity == best_affinity && score < best_score)) {
+  118:             best_score = score;
+  119:             best_affinity = affinity;
+  120:             best = &r;
+  121:         }
+  122:     }
+  123:     return best;
+  124: }
+  125: 
+  126: // Select the best replica from a list: prefer local MEMORY, local NOF_SSD,
+  127: // remote MEMORY, remote NOF_SSD, SHARED_NVME_KV, LOCAL_DISK, DFS, then DISK.
+  128: // Master may return replicas in any order, so we always scan all replicas
+  129: // before deciding — this ensures local MEMORY is always preferred over local
+  130: // NOF regardless of the order replicas appear in the list. When scoring is
+  131: // enabled and there are multiple remote MEMORY replicas, the best-scoring one
+  132: // is chosen instead of the first encountered.
+  133: inline const Replica::Descriptor *SelectBestReplica(
+  134:     const std::vector<Replica::Descriptor> &replicas,
+  135:     const std::unordered_set<std::string> &local_endpoints,
+  136:     const std::vector<std::string> &preferred_hcas = {}) {
+  137:     const Replica::Descriptor *local_memory = nullptr;
+  138:     const Replica::Descriptor *local_nof = nullptr;
+  139:     const Replica::Descriptor *first_memory = nullptr;
+  140:     const Replica::Descriptor *first_nof = nullptr;
+  141:     for (const auto &r : replicas) {
+  142:         if (r.status != ReplicaStatus::COMPLETE) continue;
+  143:         if (r.is_memory_replica()) {
+  144:             if (local_endpoints.count(
+  145:                     r.get_memory_descriptor()
+  146:                         .buffer_descriptor.transport_endpoint_)) {
+  147:                 if (!local_memory ||
+  148:                     HcaAffinityTier(r.get_memory_descriptor().locality,
+  149:                                     preferred_hcas) <
+  150:                         HcaAffinityTier(
+  151:                             local_memory->get_memory_descriptor().locality,
+  152:                             preferred_hcas))
+  153:                     local_memory = &r;
+  154:             } else {
+  155:                 if (!first_memory) first_memory = &r;
+  156:             }
+  157:         } else if (r.is_nof_replica()) {
+  158:             if (local_endpoints.count(
+  159:                     r.get_nof_descriptor()
+  160:                         .buffer_descriptor.transport_endpoint_)) {
+  161:                 if (!local_nof) local_nof = &r;
+  162:             } else {
+  163:                 if (!first_nof) first_nof = &r;
+  164:             }
+  165:         }
+  166:     }
+  167:     // Local MEMORY always beats local NOF regardless of list order.
+  168:     if (local_memory) return local_memory;
+  169:     if (local_nof) return local_nof;
+  170:     // No local replica. Among remote MEMORY replicas, optionally pick the
+  171:     // best-scoring one instead of the first encountered (issue #2516).
+  172:     if (first_memory &&
+  173:         (!preferred_hcas.empty() || RemoteReplicaScoringEnabled())) {
+  174:         if (const auto *scored = PickBestRemoteMemory(replicas, local_endpoints,
+  175:                                                       preferred_hcas)) {
+  176:             return scored;
+  177:         }
+  178:     }
+  179:     if (first_memory) return first_memory;
+  180:     if (first_nof) return first_nof;
+  181: 
+  182:     const Replica::Descriptor *best = nullptr;
+  183:     for (const auto &r : replicas) {
+  184:         if (r.status != ReplicaStatus::COMPLETE) continue;
+  185:         if (r.is_shared_kv_replica()) return &r;
+  186:         if (r.is_local_disk_replica()) {
+  187:             best = &r;  // LOCAL_DISK always overrides DFS and DISK
+  188:         } else if (r.is_dfs_replica()) {
+  189:             if (!best || !best->is_local_disk_replica()) best = &r;
+  190:         } else if (r.is_disk_replica() && !best) {
+  191:             best = &r;
+  192:         }
+  193:     }
+  194:     return best;
+  195: }

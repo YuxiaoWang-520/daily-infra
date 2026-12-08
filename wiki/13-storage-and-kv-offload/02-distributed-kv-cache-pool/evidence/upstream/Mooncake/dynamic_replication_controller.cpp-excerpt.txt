@@ -1,0 +1,269 @@
+# Source: Mooncake/mooncake-store/src/dynamic_replication_controller.cpp @ a2d8a51ebe3bbbd1cf405439054830a8097e6182
+
+## Lines 51-168
+   51: bool DynamicReplicationController::WantsAnotherMemoryReplica(
+   52:     size_t memory_replicas) const {
+   53:     return memory_replicas > 0 && memory_replicas < max_memory_replicas_;
+   54: }
+   55: 
+   56: // --- Heat admission ---------------------------------------------------------
+   57: 
+   58: uint64_t DynamicReplicationController::StableScore(const std::string& key,
+   59:                                                    const std::string& segment) {
+   60:     uint64_t hash = 1469598103934665603ULL;
+   61:     auto mix = [&hash](std::string_view value) {
+   62:         for (const unsigned char c : value) {
+   63:             hash ^= c;
+   64:             hash *= 1099511628211ULL;
+   65:         }
+   66:         hash ^= 0xff;
+   67:         hash *= 1099511628211ULL;
+   68:     };
+   69:     mix(key);
+   70:     mix(segment);
+   71:     return hash;
+   72: }
+   73: 
+   74: uint32_t DynamicReplicationController::AdmissionMinHits() const {
+   75:     const double hits =
+   76:         std::ceil(admission_qps_threshold_ * heat_window_seconds_);
+   77:     return std::max<uint32_t>(1, static_cast<uint32_t>(hits));
+   78: }
+   79: 
+   80: void DynamicReplicationController::CleanupWindowsLocked(
+   81:     std::chrono::steady_clock::time_point now, std::chrono::seconds window) {
+   82:     size_t scanned = 0;
+   83:     while (scanned < kWindowCleanupBudget && !window_order_.empty()) {
+   84:         auto key = std::move(window_order_.front());
+   85:         window_order_.pop_front();
+   86:         auto it = windows_.find(key);
+   87:         if (it != windows_.end()) {
+   88:             if (now - it->second.window_start > window * 2) {
+   89:                 windows_.erase(it);
+   90:             } else {
+   91:                 window_order_.push_back(std::move(key));
+   92:             }
+   93:         }
+   94:         scanned++;
+   95:     }
+   96: }
+   97: 
+   98: bool DynamicReplicationController::ObserveAccess(const TenantId& tenant_id,
+   99:                                                  const std::string& key) {
+  100:     if (!Enabled()) {
+  101:         return false;
+  102:     }
+  103:     const auto now = std::chrono::steady_clock::now();
+  104:     const auto window = std::chrono::seconds(heat_window_seconds_);
+  105:     const auto admission_key = tenant_id.MakeScopedKey(key);
+  106: 
+  107:     std::lock_guard<std::mutex> lock(heat_mutex_);
+  108:     if (windows_.size() >= kWindowEntryLimit && now >= next_window_cleanup_) {
+  109:         next_window_cleanup_ = now + kWindowCleanupInterval;
+  110:         CleanupWindowsLocked(now, window);
+  111:     }
+  112: 
+  113:     auto counter_it = windows_.find(admission_key);
+  114:     if (counter_it == windows_.end()) {
+  115:         if (windows_.size() >= kWindowEntryLimit) {
+  116:             return false;
+  117:         }
+  118:         counter_it = windows_.emplace(admission_key, Window{}).first;
+  119:         window_order_.push_back(admission_key);
+  120:     }
+  121: 
+  122:     auto& counter = counter_it->second;
+  123:     if (counter.window_start.time_since_epoch().count() == 0 ||
+  124:         now - counter.window_start >= window) {
+  125:         counter.window_start = now;
+  126:         counter.hits = 0;
+  127:     }
+  128:     counter.hits++;
+  129:     return counter.hits == AdmissionMinHits();
+  130: }
+  131: 
+  132: bool DynamicReplicationController::HeatAdmitted(const TenantId& tenant_id,
+  133:                                                 const std::string& key) {
+  134:     if (!Enabled()) {
+  135:         return false;
+  136:     }
+  137:     const auto now = std::chrono::steady_clock::now();
+  138:     const auto window = std::chrono::seconds(heat_window_seconds_);
+  139:     const auto admission_key = tenant_id.MakeScopedKey(key);
+  140: 
+  141:     std::lock_guard<std::mutex> lock(heat_mutex_);
+  142:     auto counter_it = windows_.find(admission_key);
+  143:     if (counter_it == windows_.end()) {
+  144:         return false;
+  145:     }
+  146:     const auto& counter = counter_it->second;
+  147:     if (counter.window_start.time_since_epoch().count() == 0 ||
+  148:         now - counter.window_start >= window) {
+  149:         return false;
+  150:     }
+  151:     return counter.hits >= AdmissionMinHits();
+  152: }
+  153: 
+  154: void DynamicReplicationController::RecordAccess(const TenantId& tenant_id,
+  155:                                                 const std::string& key) {
+  156:     if (!ObserveAccess(tenant_id, key)) {
+  157:         return;
+  158:     }
+  159:     if (mode_ == Mode::kObserve) {
+  160:         VLOG(1) << "dynamic_replication_observe_would_propose key=" << key;
+  161:         return;
+  162:     }
+  163:     if (!Enforcing()) {
+  164:         return;
+  165:     }
+  166:     Enqueue(tenant_id, key);
+  167: }
+  168: 
+
+## Lines 286-431
+  286: std::optional<DynamicReplicationController::Plan>
+  287: DynamicReplicationController::SelectPlan(
+  288:     ScopedSegmentAccess& segment_access, const metadata::ObjectView& object,
+  289:     const std::function<bool(const Replica&)>& is_readable,
+  290:     const std::optional<std::string>& preferred_target_segment,
+  291:     std::string target_domain) const {
+  292:     const std::string& object_key = object.key();
+  293:     const ObjectMetadata& metadata = object.metadata();
+  294:     std::unordered_set<std::string> existing_segments;
+  295:     std::unordered_set<std::string> existing_hosts;
+  296:     std::vector<std::string> source_segments;
+  297:     std::unordered_map<std::string, ClientSessionSharedPtr>
+  298:         source_session_by_segment;
+  299:     size_t memory_replicas = 0;
+  300: 
+  301:     std::vector<std::pair<Segment, UUID>> segments;
+  302:     if (segment_access.GetAllSegments(segments) != ErrorCode::OK) {
+  303:         return std::nullopt;
+  304:     }
+  305:     std::unordered_map<std::string, Segment> segments_by_name;
+  306:     for (const auto& [segment, client_id] : segments) {
+  307:         (void)client_id;
+  308:         segments_by_name.emplace(segment.name, segment);
+  309:     }
+  310: 
+  311:     metadata.VisitReplicas(
+  312:         [&is_readable](const Replica& replica) {
+  313:             return is_readable(replica) && replica.is_memory_replica();
+  314:         },
+  315:         [&](const Replica& replica) {
+  316:             memory_replicas++;
+  317:             const auto session = replica.getClientSession();
+  318:             for (const auto& segment_name : replica.get_segment_names()) {
+  319:                 if (!segment_name.has_value()) {
+  320:                     continue;
+  321:                 }
+  322:                 existing_segments.insert(*segment_name);
+  323:                 source_segments.push_back(*segment_name);
+  324:                 source_session_by_segment[*segment_name] = session;
+  325:                 auto segment_it = segments_by_name.find(*segment_name);
+  326:                 if (segment_it != segments_by_name.end() &&
+  327:                     !segment_it->second.host_id.empty()) {
+  328:                     existing_hosts.insert(segment_it->second.host_id);
+  329:                 }
+  330:             }
+  331:         });
+  332: 
+  333:     if (source_segments.empty() || memory_replicas == 0 ||
+  334:         memory_replicas >= max_memory_replicas_) {
+  335:         return std::nullopt;
+  336:     }
+  337: 
+  338:     std::sort(source_segments.begin(), source_segments.end());
+  339:     source_segments.erase(
+  340:         std::unique(source_segments.begin(), source_segments.end()),
+  341:         source_segments.end());
+  342:     const std::string source_segment = *std::min_element(
+  343:         source_segments.begin(), source_segments.end(),
+  344:         [&](const auto& lhs, const auto& rhs) {
+  345:             return StableScore(object_key, lhs) < StableScore(object_key, rhs);
+  346:         });
+  347: 
+  348:     auto is_valid_target = [&](const Segment& segment) {
+  349:         if (existing_segments.contains(segment.name) ||
+  350:             !segment_access.IsSegmentAllocatable(segment.name)) {
+  351:             return false;
+  352:         }
+  353:         size_t used = 0;
+  354:         size_t capacity = 0;
+  355:         if (segment_access.QuerySegments(segment.name, used, capacity) !=
+  356:                 ErrorCode::OK ||
+  357:             capacity == 0 || used >= capacity ||
+  358:             capacity - used < metadata.TotalLength()) {
+  359:             return false;
+  360:         }
+  361:         const double util_after =
+  362:             static_cast<double>(used + metadata.TotalLength()) /
+  363:             static_cast<double>(capacity);
+  364:         return util_after < kTargetHighWatermark;
+  365:     };
+  366: 
+  367:     auto target_score = [&](const Segment& segment) {
+  368:         size_t used = 0;
+  369:         size_t capacity = 0;
+  370:         if (segment_access.QuerySegments(segment.name, used, capacity) !=
+  371:                 ErrorCode::OK ||
+  372:             capacity == 0) {
+  373:             return std::tuple<bool, double, uint64_t>(
+  374:                 false, std::numeric_limits<double>::max(),
+  375:                 std::numeric_limits<uint64_t>::max());
+  376:         }
+  377:         const bool different_host = segment.host_id.empty() ||
+  378:                                     existing_hosts.empty() ||
+  379:                                     !existing_hosts.contains(segment.host_id);
+  380:         const double util =
+  381:             static_cast<double>(used) / static_cast<double>(capacity);
+  382:         return std::tuple<bool, double, uint64_t>(
+  383:             different_host, util, StableScore(object_key, segment.name));
+  384:     };
+  385: 
+  386:     std::optional<std::string> target_segment;
+  387:     if (preferred_target_segment.has_value()) {
+  388:         const auto preferred = std::find_if(
+  389:             segments.begin(), segments.end(), [&](const auto& entry) {
+  390:                 return entry.first.name == *preferred_target_segment;
+  391:             });
+  392:         if (preferred != segments.end() && is_valid_target(preferred->first)) {
+  393:             target_segment = preferred->first.name;
+  394:         }
+  395:     }
+  396:     if (!target_segment.has_value()) {
+  397:         std::optional<std::tuple<bool, double, uint64_t>> best_score;
+  398:         for (const auto& [segment, client_id] : segments) {
+  399:             (void)client_id;
+  400:             if (!is_valid_target(segment)) {
+  401:                 continue;
+  402:             }
+  403:             const auto score = target_score(segment);
+  404:             if (!best_score.has_value() ||
+  405:                 std::get<0>(score) > std::get<0>(*best_score) ||
+  406:                 (std::get<0>(score) == std::get<0>(*best_score) &&
+  407:                  std::get<1>(score) < std::get<1>(*best_score)) ||
+  408:                 (std::get<0>(score) == std::get<0>(*best_score) &&
+  409:                  std::get<1>(score) == std::get<1>(*best_score) &&
+  410:                  std::get<2>(score) < std::get<2>(*best_score))) {
+  411:                 best_score = score;
+  412:                 target_segment = segment.name;
+  413:             }
+  414:         }
+  415:     }
+  416: 
+  417:     if (!target_segment.has_value()) {
+  418:         return std::nullopt;
+  419:     }
+  420:     const auto source_session = source_session_by_segment.find(source_segment);
+  421:     if (source_session == source_session_by_segment.end() ||
+  422:         !source_session->second) {
+  423:         return std::nullopt;
+  424:     }
+  425:     return Plan{
+  426:         .source_segment = source_segment,
+  427:         .target_segment = *target_segment,
+  428:         .target_domain = std::move(target_domain),
+  429:         .source_session = source_session->second,
+  430:     };
+  431: }

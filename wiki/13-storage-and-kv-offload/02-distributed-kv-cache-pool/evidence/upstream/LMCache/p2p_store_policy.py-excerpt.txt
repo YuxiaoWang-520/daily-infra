@@ -1,0 +1,83 @@
+# Source: LMCache/lmcache/v1/distributed/storage_controllers/p2p_store_policy.py @ 7e3161c9c9e12d6546576188b1fb8c95447d3d0d
+
+## Lines 38-117
+   38: class P2PStorePolicy(StorePolicy):
+   39:     """
+   40:     Keep objects local below a DRAM usage threshold, store them into a peer
+   41:     above it.
+   42: 
+   43:     A store task goes to at most one peer: the write-enabled P2P adapters take
+   44:     turns. A P2P adapter with writes disabled never gets a task.
+   45: 
+   46:     Args:
+   47:         l1_managers: Every L1 manager of the storage manager, in
+   48:             write-placement order. The one with local DRAM memory tags is the
+   49:             L1 whose usage is compared with the threshold.
+   50:     """
+   51: 
+   52:     def __init__(self, l1_managers: list[L1ManagerInterface]) -> None:
+   53:         super().__init__(l1_managers)
+   54:         self._local_dram_l1 = next(
+   55:             (m for m in l1_managers if m.get_memory_tags() == _LOCAL_DRAM), None
+   56:         )
+   57:         self._next_peer = 0
+   58: 
+   59:     def select_store_targets(
+   60:         self,
+   61:         keys: list[ObjectKey],
+   62:         adapters: list[L2AdapterDescriptor],
+   63:     ) -> dict[int, list[ObjectKey]]:
+   64:         """
+   65:         Send the keys to every non-P2P adapter and, above the usage
+   66:         threshold, to one write-enabled peer.
+   67: 
+   68:         Args:
+   69:             keys: Keys that were just written to L1.
+   70:             adapters: Descriptors of available L2 adapters.
+   71: 
+   72:         Returns:
+   73:             Mapping from adapter index to the keys to store there. A peer is
+   74:             included only when the local DRAM L1's used fraction is at or
+   75:             above that peer adapter's ``write_l1_usage_threshold``.
+   76:         """
+   77:         targets = {
+   78:             ad.index: list(keys)
+   79:             for ad in adapters
+   80:             if not isinstance(ad.config, P2PL2AdapterConfig)
+   81:         }
+   82:         peers = [
+   83:             (ad.index, config)
+   84:             for ad in adapters
+   85:             if (config := _peer_write_config(ad)) is not None
+   86:         ]
+   87:         if not peers or self._local_dram_l1 is None:
+   88:             return targets
+   89: 
+   90:         peer_index, peer_config = peers[self._next_peer % len(peers)]
+   91:         used_bytes, total_bytes = self._local_dram_l1.get_memory_usage()
+   92:         if used_bytes >= peer_config.write_l1_usage_threshold * total_bytes:
+   93:             self._next_peer += 1
+   94:             targets[peer_index] = list(keys)
+   95:         return targets
+   96: 
+   97:     def select_l1_deletions(
+   98:         self,
+   99:         keys: list[ObjectKey],
+  100:         adapter: L2AdapterDescriptor,
+  101:     ) -> list[ObjectKey]:
+  102:         """
+  103:         Drop the local copies of keys that now live on a peer.
+  104: 
+  105:         Args:
+  106:             keys: Keys that were successfully stored to L2.
+  107:             adapter: Descriptor of the L2 adapter that stored them.
+  108: 
+  109:         Returns:
+  110:             All keys when ``adapter`` stores into a peer, otherwise none.
+  111:         """
+  112:         if _peer_write_config(adapter) is None:
+  113:             return []
+  114:         return list(keys)
+  115: 
+  116: 
+  117: register_store_policy("p2p", P2PStorePolicy)

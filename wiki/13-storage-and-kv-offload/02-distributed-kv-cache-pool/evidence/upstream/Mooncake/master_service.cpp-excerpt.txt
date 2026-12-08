@@ -1,0 +1,223 @@
+# Source: Mooncake/mooncake-store/src/master_service.cpp @ a2d8a51ebe3bbbd1cf405439054830a8097e6182
+
+## Lines 4749-4832
+ 4749: auto MasterService::ReadReplicaList(const TenantId& tenant_id,
+ 4750:                                     const std::string& key,
+ 4751:                                     const ObjectMetadata& metadata,
+ 4752:                                     ReadFollowUps& follow_ups)
+ 4753:     -> tl::expected<GetReplicaListResponse, ErrorCode> {
+ 4754:     auto replica_list = GetReadableReplicaDescriptors(metadata);
+ 4755:     if (dfs_allocator_) {
+ 4756:         for (const auto& replica : replica_list) {
+ 4757:             if (replica.is_dfs_replica()) {
+ 4758:                 const auto& desc = replica.get_dfs_descriptor();
+ 4759:                 dfs_allocator_->UpdateAccess(key, desc);
+ 4760:             }
+ 4761:         }
+ 4762:     }
+ 4763: 
+ 4764:     if (replica_list.empty()) {
+ 4765:         if (metadata.AllReplicas([](const Replica& replica) {
+ 4766:                 return replica.status() == ReplicaStatus::REMOVED;
+ 4767:             })) {
+ 4768:             return tl::make_unexpected(ErrorCode::OBJECT_NOT_FOUND);
+ 4769:         }
+ 4770:         LOG(WARNING) << "key=" << key << ", error=replica_not_ready";
+ 4771:         return tl::make_unexpected(ErrorCode::REPLICA_IS_NOT_READY);
+ 4772:     }
+ 4773: 
+ 4774:     // TODO: NoF SSD support (ranhaojia)
+ 4775:     if (replica_list[0].is_memory_replica()) {
+ 4776:         MasterMetricManager::instance().inc_mem_cache_hit_nums();
+ 4777:         MasterMetricManager::instance().inc_mem_cache_hit_bytes(
+ 4778:             static_cast<int64_t>(metadata.TotalLength()));
+ 4779:     } else if (replica_list[0].is_local_disk_replica() ||
+ 4780:                replica_list[0].is_disk_replica()) {
+ 4781:         MasterMetricManager::instance().inc_file_cache_hit_nums();
+ 4782:         MasterMetricManager::instance().inc_file_cache_hit_bytes(
+ 4783:             static_cast<int64_t>(metadata.TotalLength()));
+ 4784:     }
+ 4785:     MasterMetricManager::instance().inc_valid_get_nums();
+ 4786:     // Grant the lease while the key still protects the advertised replicas.
+ 4787:     metadata.GrantReadLease(std::chrono::milliseconds(default_kv_lease_ttl_));
+ 4788: 
+ 4789:     // Promotion-on-hit eligibility: only when no MEMORY replica is
+ 4790:     // present but at least one LOCAL_DISK replica is. Decided here while
+ 4791:     // the key is held; the actual enqueue happens once it is released, to
+ 4792:     // avoid lock-upgrade complexity.
+ 4793:     if (promotion_on_hit_) {
+ 4794:         const bool any_memory =
+ 4795:             std::any_of(replica_list.begin(), replica_list.end(),
+ 4796:                         [](const auto& descriptor) {
+ 4797:                             return descriptor.is_memory_replica();
+ 4798:                         });
+ 4799:         const bool any_local_disk =
+ 4800:             std::any_of(replica_list.begin(), replica_list.end(),
+ 4801:                         [](const auto& descriptor) {
+ 4802:                             return descriptor.is_local_disk_replica();
+ 4803:                         });
+ 4804:         if (!any_memory && any_local_disk) {
+ 4805:             follow_ups.Promote(tenant_id, key);
+ 4806:         }
+ 4807:     }
+ 4808:     if (dynamic_replication_.Enabled()) {
+ 4809:         const size_t memory_replicas =
+ 4810:             std::count_if(replica_list.begin(), replica_list.end(),
+ 4811:                           [](const auto& descriptor) {
+ 4812:                               return descriptor.is_memory_replica();
+ 4813:                           });
+ 4814:         if (dynamic_replication_.WantsAnotherMemoryReplica(memory_replicas)) {
+ 4815:             follow_ups.RecordAccess(tenant_id, key);
+ 4816:         }
+ 4817:     }
+ 4818: 
+ 4819:     return GetReplicaListResponse(std::move(replica_list),
+ 4820:                                   default_kv_lease_ttl_,
+ 4821:                                   metadata.GetPart(0).checksum());
+ 4822: }
+ 4823: 
+ 4824: void MasterService::ReadFollowUps::Run(MasterService& service) const {
+ 4825:     for (const auto& object_id : promotions_) {
+ 4826:         service.TryPushPromotionQueue(object_id);
+ 4827:     }
+ 4828:     for (const auto& object_id : accesses_) {
+ 4829:         service.dynamic_replication_.RecordAccess(object_id.tenant_id,
+ 4830:                                                   object_id.user_key);
+ 4831:     }
+ 4832: }
+
+## Lines 8975-9108
+ 8975: tl::expected<ReplicaActionLease, ErrorCode>
+ 8976: MasterService::SubmitReplicaActionProposalLocked(
+ 8977:     const ReplicaActionProposal& proposal) {
+ 8978:     const int64_t now_ms = DynamicReplicationController::NowMs();
+ 8979:     if (auto valid = dynamic_replication_.ValidateProposal(proposal, now_ms);
+ 8980:         !valid) {
+ 8981:         return tl::make_unexpected(valid.error());
+ 8982:     }
+ 8983: 
+ 8984:     auto normalized_tenant_result =
+ 8985:         ResolveTenantIdForWrite(TenantId(proposal.tenant_id));
+ 8986:     if (!normalized_tenant_result) {
+ 8987:         return tl::make_unexpected(normalized_tenant_result.error());
+ 8988:     }
+ 8989:     ObjectIdentity object_id{std::move(normalized_tenant_result.value()),
+ 8990:                              proposal.key};
+ 8991: 
+ 8992:     MetadataAccessorRW accessor(this, object_id);
+ 8993:     if (!accessor.Exists()) {
+ 8994:         return tl::make_unexpected(ErrorCode::OBJECT_NOT_FOUND);
+ 8995:     }
+ 8996: 
+ 8997:     auto& state = accessor.GetState();
+ 8998:     auto existing_lease = dynamic_replication_.FindReusableLease(
+ 8999:         object_id.tenant_id, object_id.user_key, proposal, now_ms);
+ 9000:     if (!existing_lease) {
+ 9001:         return tl::make_unexpected(existing_lease.error());
+ 9002:     }
+ 9003:     if (existing_lease->has_value()) {
+ 9004:         return **existing_lease;
+ 9005:     }
+ 9006: 
+ 9007:     if (!dynamic_replication_.HeatAdmitted(object_id.tenant_id,
+ 9008:                                            object_id.user_key)) {
+ 9009:         return tl::make_unexpected(ErrorCode::INVALID_PARAMS);
+ 9010:     }
+ 9011: 
+ 9012:     if (auto cooled = dynamic_replication_.CheckCooldownLocked(state);
+ 9013:         !cooled) {
+ 9014:         return tl::make_unexpected(cooled.error());
+ 9015:     }
+ 9016: 
+ 9017:     if (accessor.InProcessing() || accessor.HasReplicationTask() ||
+ 9018:         dynamic_replication_.HasPendingLocked(object_id.tenant_id,
+ 9019:                                               object_id.user_key, state)) {
+ 9020:         return tl::make_unexpected(ErrorCode::OBJECT_HAS_REPLICATION_TASK);
+ 9021:     }
+ 9022: 
+ 9023:     auto& metadata = accessor.Get();
+ 9024:     const uint64_t version_epoch =
+ 9025:         DynamicReplicationController::VersionEpoch(metadata);
+ 9026:     if (proposal.observed_version_epoch != 0 &&
+ 9027:         proposal.observed_version_epoch != version_epoch) {
+ 9028:         return tl::make_unexpected(ErrorCode::INVALID_VERSION);
+ 9029:     }
+ 9030:     if (proposal.object_size_bytes != 0 &&
+ 9031:         proposal.object_size_bytes != metadata.TotalLength()) {
+ 9032:         return tl::make_unexpected(ErrorCode::INVALID_PARAMS);
+ 9033:     }
+ 9034:     const auto recreate_now = std::chrono::steady_clock::now();
+ 9035:     metadata.ReclaimExpiredDynamicReplicaState(recreate_now);
+ 9036:     if (metadata.DynamicReplicationRecreateBlocked(recreate_now)) {
+ 9037:         return tl::make_unexpected(ErrorCode::UNAVAILABLE_IN_CURRENT_STATUS);
+ 9038:     }
+ 9039: 
+ 9040:     std::optional<DynamicReplicationController::Plan> plan;
+ 9041:     {
+ 9042:         ScopedSegmentAccess segment_access =
+ 9043:             segment_manager_.getSegmentAccess();
+ 9044:         plan = dynamic_replication_.SelectPlan(
+ 9045:             segment_access, accessor.View(),
+ 9046:             [this](const Replica& replica) {
+ 9047:                 return IsReplicaReadable(replica);
+ 9048:             },
+ 9049:             proposal.preferred_target_segment, proposal.target_domain);
+ 9050:     }
+ 9051:     if (!plan.has_value()) {
+ 9052:         return tl::make_unexpected(ErrorCode::UNAVAILABLE_IN_CURRENT_STATUS);
+ 9053:     }
+ 9054: 
+ 9055:     auto lease = dynamic_replication_.IssueLeaseLocked(
+ 9056:         state, object_id.tenant_id, object_id.user_key, proposal, *plan,
+ 9057:         version_epoch, now_ms);
+ 9058: 
+ 9059:     auto task = SubmitDynamicReplicaCopyTask(object_id, *plan, lease.lease_id,
+ 9060:                                              version_epoch);
+ 9061:     if (!task.has_value()) {
+ 9062:         dynamic_replication_.ClearPendingLocked(object_id.tenant_id,
+ 9063:                                                 object_id.user_key, state);
+ 9064:         return tl::make_unexpected(task.error());
+ 9065:     }
+ 9066: 
+ 9067:     lease.task_id = task.value();
+ 9068:     dynamic_replication_.CommitLeaseLocked(state, object_id.tenant_id,
+ 9069:                                            object_id.user_key, lease);
+ 9070:     return lease;
+ 9071: }
+ 9072: 
+ 9073: tl::expected<UUID, ErrorCode> MasterService::SubmitDynamicReplicaCopyTask(
+ 9074:     const ObjectIdentity& object_id,
+ 9075:     const DynamicReplicationController::Plan& plan, const UUID& lease_id,
+ 9076:     uint64_t version_epoch) {
+ 9077:     const auto& source_session = plan.source_session;
+ 9078:     if (!source_session) {
+ 9079:         return tl::make_unexpected(ErrorCode::UNAVAILABLE_IN_CURRENT_STATUS);
+ 9080:     }
+ 9081:     // The proposal caller holds the object's key. Observe serving
+ 9082:     // eligibility without blocking on the Client transition mutex while that
+ 9083:     // key is held; offboarding cleanup is ordered after this key section.
+ 9084:     if (!source_session->IsServing()) {
+ 9085:         return tl::make_unexpected(ErrorCode::UNAVAILABLE_IN_CURRENT_STATUS);
+ 9086:     }
+ 9087:     const UUID& source_client = source_session->ClientId();
+ 9088:     ScopedSegmentAccess segment_access = segment_manager_.getSegmentAccess();
+ 9089:     UUID current_source_client;
+ 9090:     ErrorCode error = segment_access.GetClientIdBySegmentName(
+ 9091:         plan.source_segment, current_source_client);
+ 9092:     if (error != ErrorCode::OK) {
+ 9093:         return tl::make_unexpected(error);
+ 9094:     }
+ 9095:     if (current_source_client != source_client) {
+ 9096:         return tl::make_unexpected(ErrorCode::UNAVAILABLE_IN_CURRENT_STATUS);
+ 9097:     }
+ 9098:     return task_manager_.get_write_access()
+ 9099:         .submit_task_typed<TaskType::REPLICA_COPY>(
+ 9100:             source_client,
+ 9101:             {.tenant_id = object_id.tenant_id.value(),
+ 9102:              .key = object_id.user_key,
+ 9103:              .source = plan.source_segment,
+ 9104:              .targets = {plan.target_segment},
+ 9105:              .dynamic_replication_lease_id_high = lease_id.first,
+ 9106:              .dynamic_replication_lease_id_low = lease_id.second,
+ 9107:              .dynamic_replication_version_epoch = version_epoch});
+ 9108: }
