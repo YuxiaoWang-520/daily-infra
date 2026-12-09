@@ -1,0 +1,20 @@
+flowchart LR
+  subgraph Client["计算节点内部协同（JuiceFS / POSIX 缓存路径）"]
+    W0["Worker 0..W-1 并发读同一 4 MiB Block"] --> SF["singleflight.Controller.Execute<br/>同节点并发 miss 合并为 1 次回源"]
+    SF --> NVMe["本地 NVMe 块缓存（diskCache）<br/>consistenthash (murmur3) 均分多盘<br/>dropOSCache (!OSCache) 防双份污染 Page Cache"]
+    NVMe --> Evict["驱逐策略：2-random（默认） / lru / none（MinIO 不替换）<br/>+ juicefs warmup 预热数据与 OpenCache"]
+  end
+
+  subgraph Meta["元数据加速与一致性边界"]
+    M1["内核与客户端元数据缓存<br/>attr-cache / entry-cache / open-cache"]
+    M2["Redis RESP3 CLIENT TRACKING BCAST<br/>远端修改触发 __redis__:invalidate 推送<br/>清除本地 inodeCache 并递增 entryTerm"]
+    M1 <--> M2
+  end
+
+  subgraph Cluster["跨节点协同防颠簸（数据集 > 单机 NVMe 容量）"]
+    C1["CoorDL Partitioned MinIO<br/>每节点固定锁存 1/K 分片（永不驱逐）<br/>本地 miss 优先跨网拉取 Peer（30 Gbps > 冷盘）"]
+    C2["Quiver 可替代命中（10x 预查窗口）<br/>双缓冲条带分块 + 一致性哈希池<br/>即使总缓存仅 20% 仍避免颠簸"]
+  end
+
+  Client --> Meta
+  Client --> Cluster

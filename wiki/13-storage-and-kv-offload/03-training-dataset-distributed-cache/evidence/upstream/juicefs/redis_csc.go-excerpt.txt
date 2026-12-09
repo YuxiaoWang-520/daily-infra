@@ -1,0 +1,142 @@
+# Source: pkg/meta/redis_csc.go
+
+## Lines 45-110
+45: // redisCache support bcast mode client-side cache
+46: // cache attrs and entries only, chunks are already cached in OpenCache
+47: type redisCache struct {
+48: 	cli          *redis.Client
+49: 	tracker      *redis.Client // dedicated client for the tracking connection
+50: 	prefix       string
+51: 	cap          int
+52: 	expiry       time.Duration
+53: 	preload      int
+54: 	subscription *redis.PubSub
+55: 
+56: 	inodeCache *expirable.LRU[Ino, []byte]
+57: 	entryCache *expirable.LRU[string, *cachedEntry]
+58: 	entryTerms *expirable.LRU[Ino, uint64]
+59: }
+60: 
+61: func newRedisCache(prefix string, cap int, expiry time.Duration, preload int) *redisCache {
+62: 	logger.Infof("Initializing Redis client-side cache with size %d and expiry %+v", cap, expiry)
+63: 	return &redisCache{
+64: 		prefix:     prefix,
+65: 		cap:        cap,
+66: 		expiry:     expiry,
+67: 		preload:    preload,
+68: 		inodeCache: expirable.NewLRU[Ino, []byte](cap, nil, expiry),
+69: 		entryCache: expirable.NewLRU[string, *cachedEntry](cap, nil, expiry),
+70: 		entryTerms: expirable.NewLRU[Ino, uint64](0, nil, 10*expiry), // no size limit, cleanup only based on expiry
+71: 	}
+72: }
+73: 
+74: func (c *redisCache) init(cli redis.UniversalClient) error {
+75: 	ctx := context.Background()
+76: 	var err error
+77: 	if rc, ok := cli.(*redis.Client); ok {
+78: 		c.cli = rc
+79: 	} else if cc, ok := cli.(*redis.ClusterClient); ok {
+80: 		// For cluster mode, we should get the master node for our key
+81: 		if c.cli, err = cc.MasterForKey(ctx, c.prefix); err != nil {
+82: 			return err
+83: 		}
+84: 	}
+85: 	// A dedicated client, so that every connection it makes (including reconnects inside PubSub)
+86: 	// purges the cache and enables tracking.
+87: 	opt := *c.cli.Options()
+88: 	opt.OnConnect = c.onInvalidateConnect
+89: 	opt.PushNotificationProcessor = nil
+90: 	opt.PoolSize = 1
+91: 	opt.MinIdleConns = 0
+92: 	opt.MaxIdleConns = 0
+93: 	c.tracker = redis.NewClient(&opt)
+94: 	// handle PUSH notifications for invalidation in c.HandlePushNotification
+95: 	if err = c.tracker.RegisterPushNotificationHandler("invalidate", c, true); err != nil {
+96: 		c.close()
+97: 		return err
+98: 	}
+99: 	// under the RESP3 protocol, "__redis__:invalidate" actually has no effect.
+100: 	// we use Pubsub channel to simplify connection management and receiving PUSH messages.
+101: 	c.subscription = c.tracker.Subscribe(ctx)
+102: 	if err = c.subscription.Subscribe(ctx, "__redis__:invalidate"); err != nil {
+103: 		c.close()
+104: 		return err
+105: 	}
+106: 	_ = c.subscription.Channel()
+107: 	// handle client cmd to avoid race conditions
+108: 	c.cli.AddHook(c)
+109: 	return nil
+110: }
+
+## Lines 164-218
+164: 		typ := c.parse(key)
+165: 		switch typ {
+166: 		case keyTypInode:
+167: 			inodeStr := key[len(c.prefix)+1:]
+168: 			inode, err := strconv.ParseUint(inodeStr, 10, 64)
+169: 			if err == nil {
+170: 				c.inodeCache.Remove(Ino(inode))
+171: 			}
+172: 		case keyTypEntry:
+173: 			parentStr := key[len(c.prefix)+1:]
+174: 			parent, err := strconv.ParseUint(parentStr, 10, 64)
+175: 			if err == nil {
+176: 				c.bumpEntryTerm(Ino(parent))
+177: 			}
+178: 		}
+179: 	}
+180: 	return nil
+181: }
+182: 
+183: func (c *redisCache) DialHook(next redis.DialHook) redis.DialHook { return nil }
+184: 
+185: var inodeMark []byte
+186: 
+187: func (c *redisCache) beforeProcess(cmd redis.Cmder, skip bool) bool {
+188: 	name, args := cmd.Name(), cmd.Args()
+189: 	var key string
+190: 	var ok bool
+191: 	if len(args) < 2 {
+192: 		return true
+193: 	}
+194: 	if key, ok = args[1].(string); !ok {
+195: 		return true
+196: 	}
+197: 	typ := c.parse(key)
+198: 
+199: 	if name == "get" && typ == keyTypInode {
+200: 		num, err := strconv.ParseUint(key[len(c.prefix)+1:], 10, 64)
+201: 		if err == nil {
+202: 			inode := Ino(num)
+203: 			if data, ok := c.inodeCache.Get(inode); ok {
+204: 				if !skip && len(data) > 0 {
+205: 					rsp := cmd.(*redis.StringCmd)
+206: 					rsp.SetErr(nil)
+207: 					rsp.SetVal(bytesToString(data))
+208: 					return false
+209: 				}
+210: 			}
+211: 			c.inodeCache.AddIf(inode, inodeMark, func(oldVal []byte, exists bool) bool {
+212: 				return !exists
+213: 			})
+214: 			// request to Redis server
+215: 		}
+216: 	}
+217: 	return true
+218: }
+
+## Lines 325-338
+325: func (c *redisCache) onInvalidateConnect(ctx context.Context, cn *redis.Conn) error {
+326: 	// use the pubsub connection to handle tracking and invalidate
+327: 	_ = cn.Do(ctx, "CLIENT", "TRACKING", "OFF").Err()
+328: 	err := cn.Do(ctx, "CLIENT", "TRACKING", "ON", "BCAST", "PREFIX", c.prefix+"i", "PREFIX", c.prefix+"d").Err()
+329: 	// Purge only after tracking is on: anything cached before may have missed invalidations,
+330: 	// while changes made after are notified on this connection.
+331: 	c.inodeCache.Purge()
+332: 	c.entryCache.Purge()
+333: 	c.entryTerms.Purge()
+334: 	if err != nil {
+335: 		logger.Warnf("Failed to enable Redis client-side caching on new connection: %v", err)
+336: 	}
+337: 	return err
+338: }

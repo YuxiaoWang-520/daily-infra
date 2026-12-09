@@ -1,0 +1,165 @@
+{
+  "exercise1_mds_packing": {
+    "raw_small_files": 512,
+    "packed_mds_shards": 9,
+    "raw_metadata_rpcs_per_epoch": 512,
+    "packed_metadata_rpcs_per_epoch": 10,
+    "rpc_reduction_factor": 51.2,
+    "probe_sample_id": 317,
+    "probe_shard_id": 5,
+    "probe_relative_idx": 29,
+    "probe_bytes": 137
+  },
+  "exercise1_local_shard_cache": [
+    {
+      "shuffle_mode": "global_randperm",
+      "eviction_policy": "lru",
+      "num_nodes": 4,
+      "num_shards": 16,
+      "cache_limit_shards": 7,
+      "epochs": 3,
+      "total_sample_reads": 3072,
+      "cache_hits": 1339,
+      "remote_downloads": 1733,
+      "evictions": 1705,
+      "epoch1_downloads": 598,
+      "steady_downloads_after_epoch1": 1135,
+      "steady_hit_rate": 0.445801
+    },
+    {
+      "shuffle_mode": "global_randperm",
+      "eviction_policy": "two_random",
+      "num_nodes": 4,
+      "num_shards": 16,
+      "cache_limit_shards": 7,
+      "epochs": 3,
+      "total_sample_reads": 3072,
+      "cache_hits": 1348,
+      "remote_downloads": 1724,
+      "evictions": 1696,
+      "epoch1_downloads": 599,
+      "steady_downloads_after_epoch1": 1125,
+      "steady_hit_rate": 0.450684
+    },
+    {
+      "shuffle_mode": "global_randperm",
+      "eviction_policy": "minio_no_evict",
+      "num_nodes": 4,
+      "num_shards": 16,
+      "cache_limit_shards": 7,
+      "epochs": 3,
+      "total_sample_reads": 3072,
+      "cache_hits": 1324,
+      "remote_downloads": 1748,
+      "evictions": 0,
+      "epoch1_downloads": 590,
+      "steady_downloads_after_epoch1": 1158,
+      "steady_hit_rate": 0.43457
+    },
+    {
+      "shuffle_mode": "canonical_py1s",
+      "eviction_policy": "lru",
+      "num_nodes": 4,
+      "num_shards": 16,
+      "cache_limit_shards": 7,
+      "epochs": 3,
+      "total_sample_reads": 3072,
+      "cache_hits": 3056,
+      "remote_downloads": 16,
+      "evictions": 0,
+      "epoch1_downloads": 16,
+      "steady_downloads_after_epoch1": 0,
+      "steady_hit_rate": 1.0
+    }
+  ],
+  "exercise2_distributed_pool_120pct": [
+    {
+      "policy": "isolated_lru",
+      "epochs": 3,
+      "total_accesses": 300,
+      "local_hits": 43,
+      "peer_hits": 0,
+      "remote_misses": 257,
+      "steady_remote_misses_after_epoch1": 157,
+      "steady_effective_fetch_mb_s": 377.0,
+      "steady_bottleneck_mb_s": 377.0,
+      "fetch_stall_eliminated": false
+    },
+    {
+      "policy": "isolated_minio",
+      "epochs": 3,
+      "total_accesses": 300,
+      "local_hits": 62,
+      "peer_hits": 0,
+      "remote_misses": 238,
+      "steady_remote_misses_after_epoch1": 138,
+      "steady_effective_fetch_mb_s": 425.23,
+      "steady_bottleneck_mb_s": 425.23,
+      "fetch_stall_eliminated": false
+    },
+    {
+      "policy": "coordl_partitioned",
+      "epochs": 3,
+      "total_accesses": 300,
+      "local_hits": 51,
+      "peer_hits": 149,
+      "remote_misses": 100,
+      "steady_remote_misses_after_epoch1": 0,
+      "steady_effective_fetch_mb_s": 3438.4,
+      "steady_bottleneck_mb_s": 2400.0,
+      "fetch_stall_eliminated": true
+    }
+  ],
+  "exercise2_quiver_tight_20pct_2jobs": [
+    {
+      "policy": "isolated_lru",
+      "epochs": 3,
+      "total_accesses": 600,
+      "local_hits": 21,
+      "peer_hits": 0,
+      "remote_misses": 579,
+      "steady_remote_misses_after_epoch1": 383,
+      "steady_effective_fetch_mb_s": 312.62,
+      "steady_bottleneck_mb_s": 312.62,
+      "fetch_stall_eliminated": false
+    },
+    {
+      "policy": "quiver_substitutable",
+      "epochs": 3,
+      "total_accesses": 600,
+      "local_hits": 78,
+      "peer_hits": 262,
+      "remote_misses": 260,
+      "steady_remote_misses_after_epoch1": 160,
+      "steady_effective_fetch_mb_s": 662.07,
+      "steady_bottleneck_mb_s": 662.07,
+      "fetch_stall_eliminated": false
+    }
+  ],
+  "exercise2_metadata_consistency": [
+    {
+      "mode": "no_cache",
+      "total_reads": 320,
+      "server_rpcs": 320,
+      "cache_hits": 0,
+      "stale_reads": 0,
+      "rpc_reduction_ratio": 0.0
+    },
+    {
+      "mode": "ttl_only",
+      "total_reads": 320,
+      "server_rpcs": 40,
+      "cache_hits": 280,
+      "stale_reads": 50,
+      "rpc_reduction_ratio": 0.875
+    },
+    {
+      "mode": "bcast_invalidation",
+      "total_reads": 320,
+      "server_rpcs": 50,
+      "cache_hits": 270,
+      "stale_reads": 0,
+      "rpc_reduction_ratio": 0.84375
+    }
+  ]
+}

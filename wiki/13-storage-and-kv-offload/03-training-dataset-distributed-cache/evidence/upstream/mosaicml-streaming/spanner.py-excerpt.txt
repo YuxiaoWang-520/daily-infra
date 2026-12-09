@@ -1,0 +1,53 @@
+# Source: streaming/base/spanner.py
+
+## Lines 10-59
+10: class Spanner:
+11:     """Given a list of shards, construct a mapping of global index to shard and relative index.
+12: 
+13:     Args:
+14:         shard_sizes (NDArray[np.int64]): Number of samples in each shard.
+15:         span_size (int): Size of the divisions of the sample space. Defaults to ``1 << 10``.
+16:     """
+17: 
+18:     def __init__(self, shard_sizes: NDArray[np.int64], span_size: int = 1 << 10) -> None:
+19:         self.shard_sizes = shard_sizes
+20:         self.span_size = span_size
+21:         self.num_samples = sum(shard_sizes)
+22:         self.shard_bounds = np.concatenate([np.zeros(1, np.int64), shard_sizes.cumsum()])
+23: 
+24:         overflow = self.num_samples % span_size
+25:         underflow = span_size - overflow if overflow else 0
+26:         self.shard_sizes[-1] += underflow
+27: 
+28:         sample_shards = np.repeat(np.arange(len(shard_sizes)), self.shard_sizes)
+29:         sample_shards = sample_shards.reshape(-1, span_size)
+30:         span_lowest_shards = sample_shards.min(1)
+31:         span_highest_shards = sample_shards.max(1)
+32: 
+33:         self.spans = []
+34:         for low, high in zip(span_lowest_shards, span_highest_shards):
+35:             shards = np.arange(low, high + 1)
+36:             self.spans.append(shards)
+37: 
+38:         self.shard_sizes[-1] -= underflow
+39: 
+40:     def __getitem__(self, index: int) -> tuple[int, int]:
+41:         """Map global sample index to shard and relative sample index.
+42: 
+43:         Args:
+44:             index (int): Global sample index.
+45: 
+46:         Returns:
+47:             Tuple[int, int]: Shard and relative sample index.
+48:         """
+49:         if not (0 <= index < self.num_samples):
+50:             raise IndexError(f'Invalid sample index `{index}`: 0 <= {index} < {self.num_samples}')
+51: 
+52:         span = index // self.span_size
+53:         for shard in self.spans[span]:
+54:             shard_start = self.shard_bounds[shard]
+55:             shard_stop = self.shard_bounds[shard + 1]
+56:             if shard_start <= index < shard_stop:
+57:                 return shard, int(index - shard_start.item())  # pyright: ignore
+58: 
+59:         raise RuntimeError('Internal error: shards were indexed incorrectly')

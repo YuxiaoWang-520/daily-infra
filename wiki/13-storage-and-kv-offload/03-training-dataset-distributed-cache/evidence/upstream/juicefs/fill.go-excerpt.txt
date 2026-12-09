@@ -1,0 +1,58 @@
+# Source: pkg/vfs/fill.go
+
+## Lines 106-160
+106: func (c *CacheFiller) cacheFile(ctx meta.Context, action CacheAction, resp *CacheResponse, concurrent chan token, wg *sync.WaitGroup, f _file) {
+107: 	concurrent <- token{}
+108: 	wg.Add(1)
+109: 	go func() {
+110: 		defer func() {
+111: 			<-concurrent
+112: 			wg.Done()
+113: 		}()
+114: 
+115: 		if f.ino == 0 {
+116: 			logger.Warnf("%s got inode 0", action)
+117: 			return
+118: 		}
+119: 
+120: 		var handler sliceHandler
+121: 		switch action {
+122: 		case WarmupCache:
+123: 			handler = func(s meta.Slice, parts []chunk.Range) error {
+124: 				return c.store.FillCache(s.Id, s.Size, parts)
+125: 			}
+126: 
+127: 			if c.conf.Meta.OpenCache > 0 {
+128: 				if err := c.meta.Open(ctx, f.ino, syscall.O_RDONLY, &meta.Attr{}); err != 0 {
+129: 					logger.Errorf("Inode %d could be opened: %s", f.ino, err)
+130: 				}
+131: 				_ = c.meta.Close(ctx, f.ino)
+132: 			}
+133: 		case EvictCache:
+134: 			handler = func(s meta.Slice, parts []chunk.Range) error {
+135: 				return c.store.EvictCache(s.Id, s.Size, parts)
+136: 			}
+137: 		case CheckCache:
+138: 			blockHandler := func(exists bool, loc string, size int) {
+139: 				if exists {
+140: 					resp.Lock()
+141: 					resp.Locations[loc] += uint64(size)
+142: 					resp.Unlock()
+143: 				} else {
+144: 					atomic.AddUint64(&resp.MissBytes, uint64(size))
+145: 				}
+146: 			}
+147: 			handler = func(s meta.Slice, parts []chunk.Range) error {
+148: 				return c.store.CheckCache(s.Id, s.Size, parts, blockHandler)
+149: 			}
+150: 		}
+151: 
+152: 		iter := newSliceIterator(ctx, c.meta, f.ino, f.size, resp, f.ranges)
+153: 		err := iter.Iterate(handler, concurrent)
+154: 		if err != nil {
+155: 			logger.Errorf("%s error : %s", action, err)
+156: 		}
+157: 
+158: 		atomic.AddUint64(&resp.FileCount, 1)
+159: 	}()
+160: }

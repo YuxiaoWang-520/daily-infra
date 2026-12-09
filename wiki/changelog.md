@@ -7,6 +7,7 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-09 | `13.03` | — | [第 13 章](13-storage-and-kv-offload/README.md) | [大规模训练数据集分布式缓存：千万级小文件元数据、本地 NVMe 缓存与多机共享读怎样消除 I/O 抖动？](13-storage-and-kv-offload/03-training-dataset-distributed-cache/README.md) |
 | 2026-12-08 | `13.02` | — | [第 13 章](13-storage-and-kv-offload/README.md) | [分布式 KV Cache 池（Mooncake Store／LMCache P2P）：跨节点 RDMA 拉取、热点复制与前缀路由怎样协同？](13-storage-and-kv-offload/02-distributed-kv-cache-pool/README.md) |
 | 2026-12-07 | `13.01` | — | [第 13 章](13-storage-and-kv-offload/README.md) | [分级 KV Cache 卸载：GPU HBM 装不下长上下文时，怎样跨 Host DRAM、NVMe 与 GDS 分层存储，带宽拐点和重算边界在哪里？](13-storage-and-kv-offload/01-tiered-kv-cache-offloading/README.md) |
 | 2026-12-04 | `05.08` | — | [第 5 章](05-distributed-parallelism/README.md) | [MoE 大规模 EP 的通信计算重叠：DeepEP 分层转发与 DualPipe 双向流水怎样隐藏跨机 AllToAll？](05-distributed-parallelism/08-moe-ep-overlap-deepep-dualpipe/README.md) |

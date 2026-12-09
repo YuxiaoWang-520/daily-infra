@@ -1,0 +1,120 @@
+# Source: cmd/flags.go
+
+## Lines 206-283
+206: 		&cli.IntFlag{
+207: 			Name:  "prefetch",
+208: 			Value: 1,
+209: 			Usage: "prefetch N blocks in parallel",
+210: 		},
+211: 		&cli.BoolFlag{
+212: 			Name:  "writeback",
+213: 			Usage: "upload blocks in background",
+214: 		},
+215: 		&cli.StringFlag{
+216: 			Name:  "writeback-threshold-size",
+217: 			Value: "0",
+218: 			Usage: "blocks smaller than this size will be staged, 0 means all staged.",
+219: 		},
+220: 		&cli.StringFlag{
+221: 			Name:  "upload-delay",
+222: 			Value: "0s",
+223: 			Usage: "delayed duration for uploading blocks",
+224: 		},
+225: 		&cli.StringFlag{
+226: 			Name:  "upload-hours",
+227: 			Usage: "(start-end) hour of a day between which the delayed blocks can be uploaded",
+228: 		},
+229: 		&cli.StringFlag{
+230: 			Name:  "cache-dir",
+231: 			Value: defaultCacheDir,
+232: 			Usage: "directory paths of local cache, use colon to separate multiple paths",
+233: 		},
+234: 		&cli.StringFlag{
+235: 			Name:  "cache-mode",
+236: 			Value: "0600", // only owner can read/write cache
+237: 			Usage: "file permissions for cached blocks",
+238: 		},
+239: 		&cli.StringFlag{
+240: 			Name:  "cache-size",
+241: 			Value: "100G",
+242: 			Usage: "size of cached object for read in MiB",
+243: 		},
+244: 		&cli.Int64Flag{
+245: 			Name:  "cache-items",
+246: 			Value: 0,
+247: 			Usage: "max number of cached items (0 will be automatically calculated based on the `free‑space‑ratio`.)",
+248: 		},
+249: 		&cli.Float64Flag{
+250: 			Name:  "free-space-ratio",
+251: 			Value: 0.1,
+252: 			Usage: "min free space (ratio)",
+253: 		},
+254: 		&cli.BoolFlag{
+255: 			Name:  "cache-partial-only",
+256: 			Usage: "cache only random/small read",
+257: 		},
+258: 		&cli.BoolFlag{
+259: 			Name:  "cache-large-write",
+260: 			Usage: "cache full blocks after uploading",
+261: 		},
+262: 		&cli.StringFlag{
+263: 			Name:  "verify-cache-checksum",
+264: 			Value: "extend",
+265: 			Usage: "checksum level (none, full, shrink, extend)",
+266: 		},
+267: 		&cli.StringFlag{
+268: 			Name:  "cache-eviction",
+269: 			Value: chunk.Eviction2Random,
+270: 			Usage: fmt.Sprintf("cache eviction policy [%s, %s, %s]", chunk.EvictionNone, chunk.Eviction2Random, chunk.EvictionLRU),
+271: 		},
+272: 		&cli.StringFlag{
+273: 			Name:  "cache-scan-interval",
+274: 			Value: "1h",
+275: 			Usage: "interval to scan cache-dir to rebuild in-memory index",
+276: 		},
+277: 		&cli.StringFlag{
+278: 			Name:  "cache-expire",
+279: 			Value: "0s",
+280: 			Usage: "cached blocks not accessed for longer than this option will be automatically evicted (0 means never)",
+281: 		},
+282: 	})
+283: }
+
+## Lines 381-417
+381: func metaCacheFlags(defaultEntryCache float64) []cli.Flag {
+382: 	return addCategories("META CACHE", []cli.Flag{
+383: 		&cli.StringFlag{
+384: 			Name:  "attr-cache",
+385: 			Value: "1.0s",
+386: 			Usage: "attributes cache timeout",
+387: 		},
+388: 		&cli.StringFlag{
+389: 			Name:  "entry-cache",
+390: 			Value: fmt.Sprintf("%.1fs", defaultEntryCache),
+391: 			Usage: "file entry cache timeout",
+392: 		},
+393: 		&cli.StringFlag{
+394: 			Name:  "dir-entry-cache",
+395: 			Value: "1.0s",
+396: 			Usage: "dir entry cache timeout",
+397: 		},
+398: 		&cli.StringFlag{
+399: 			Name:  "negative-entry-cache",
+400: 			Usage: "cache timeout for negative entry lookups",
+401: 		},
+402: 		&cli.BoolFlag{
+403: 			Name:  "readdir-cache",
+404: 			Usage: "enable kernel caching of readdir entries, with timeout controlled by attr-cache flag (require linux kernel 4.20+)",
+405: 		},
+406: 		&cli.StringFlag{
+407: 			Name:  "open-cache",
+408: 			Value: "0s",
+409: 			Usage: "The cache time to reuse open file without checking update (0 means disable this feature)",
+410: 		},
+411: 		&cli.Uint64Flag{
+412: 			Name:  "open-cache-limit",
+413: 			Value: 10000,
+414: 			Usage: "max number of open files to cache (soft limit, 0 means unlimited)",
+415: 		},
+416: 	})
+417: }

@@ -1,0 +1,16 @@
+# Source: cmd/format.go
+
+## Lines 147-159
+147: func formatFlags() []cli.Flag {
+148: 	return addCategories("DATA FORMAT", []cli.Flag{
+149: 		&cli.StringFlag{
+150: 			Name:  "block-size",
+151: 			Value: "4M",
+152: 			Usage: "size of block in KiB",
+153: 		},
+154: 		&cli.StringFlag{
+155: 			Name:  "compress",
+156: 			Value: "none",
+157: 			Usage: "compression algorithm (lz4, zstd, none)",
+158: 		},
+159: 		&cli.StringFlag{

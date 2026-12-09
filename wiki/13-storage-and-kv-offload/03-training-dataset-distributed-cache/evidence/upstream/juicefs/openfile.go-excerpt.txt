@@ -1,0 +1,45 @@
+# Source: pkg/meta/openfile.go
+
+## Lines 119-160
+119: func (o *openfiles) OpenCheck(ino Ino, attr *Attr) bool {
+120: 	o.Lock()
+121: 	defer o.Unlock()
+122: 	of, ok := o.files[ino]
+123: 	if ok && time.Second*time.Duration(time.Now().Unix()-of.lastCheck) < o.expire {
+124: 		if attr != nil {
+125: 			*attr = of.attr
+126: 		}
+127: 		of.refs++
+128: 		return true
+129: 	}
+130: 	return false
+131: }
+132: 
+133: func (o *openfiles) Open(ino Ino, attr *Attr) {
+134: 	o.Lock()
+135: 	defer o.Unlock()
+136: 	of, ok := o.files[ino]
+137: 	if !ok {
+138: 		of = ofPool.Get().(*openFile)
+139: 		o.files[ino] = of
+140: 	} else if attr != nil && attr.Mtime == of.attr.Mtime && attr.Mtimensec == of.attr.Mtimensec {
+141: 		attr.KeepCache = of.attr.KeepCache
+142: 	} else {
+143: 		of.invalidateChunk()
+144: 	}
+145: 	if attr != nil {
+146: 		of.attr = *attr
+147: 	}
+148: 	// next open can keep cache if not modified
+149: 	of.attr.KeepCache = true
+150: 	of.refs++
+151: 	of.lastCheck = time.Now().Unix()
+152: }
+153: 
+154: func (o *openfiles) Close(ino Ino) bool {
+155: 	o.Lock()
+156: 	defer o.Unlock()
+157: 	of, ok := o.files[ino]
+158: 	if ok {
+159: 		of.refs--
+160: 		return of.refs <= 0

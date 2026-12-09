@@ -1,0 +1,7 @@
+{
+  "repo": "https://github.com/mosaicml/streaming.git",
+  "branch": "main",
+  "commit": "1381ca1213fc95b6573efb44e5ec9f85c765ce1c",
+  "license": "Apache-2.0",
+  "fetched_at": "2026-12-09T11:01:24+08:00"
+}

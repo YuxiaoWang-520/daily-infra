@@ -1,0 +1,118 @@
+# Source: streaming/base/shuffle/py1s.py
+
+## Lines 17-131
+17: def divide_spans(spans: list[tuple[int, int]], num_samples: int, num_parts: int) -> \
+18:         tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+19:     """Divide the spans into discrete, equal sized partitions.
+20: 
+21:     Don't use ``spans`` after this, as it is modified in-place for performance reasons.
+22: 
+23:     Args:
+24:         spans (List[Tuple[int, int]]): List of spans to partition.
+25:         num_samples (int): Total number of samples across all spans.
+26:         num_parts (int): Number of groupings to divide spans into.
+27: 
+28:     Returns:
+29:         Tuple[List[Tuple, int, int]], List[Tuple[int, int]]]: Spans and super spans.
+30:     """
+31:     begin_part = 0
+32:     span_index = 0
+33:     samples_so_far = 0
+34: 
+35:     out_spans = []
+36:     super_spans = []
+37: 
+38:     for part in range(num_parts):
+39:         # note that the size of a part (canonical node) is num_samples // num_parts.
+40:         part_end = num_samples * (part + 1) // num_parts
+41: 
+42:         # loop over spans until we've filled up our part (canonical node) completely
+43:         while True:
+44:             if span_index == len(spans):
+45:                 break
+46: 
+47:             # input spans are the shard spans. these can be unequally sized and may cross
+48:             # part (canonical node) boundaries.
+49:             span = spans[span_index]
+50:             # spans are (begin, end excl)
+51:             samples_this_span = span[1] - span[0]
+52:             # check if the shard span contains more samples than the part (canonical node) can fit
+53:             if part_end < samples_so_far + samples_this_span:
+54:                 # if there is space left in the part, split the span
+55:                 if samples_so_far < part_end:
+56:                     split = part_end - samples_so_far
+57:                     # create a span, filling up with as many samples as possible from shard span
+58:                     new_span = span[0], span[0] + split
+59:                     out_spans.append(new_span)
+60:                     # modify the old shard span to reflect that it's been split
+61:                     spans[span_index] = span[0] + split, span[1]
+62:                     samples_so_far += split
+63:                 break
+64: 
+65:             out_spans.append(span)
+66:             span_index += 1
+67:             samples_so_far += samples_this_span
+68: 
+69:         # super spans are tell us which new spans belong to each part (canonical node)
+70:         # as a tuple of (begin span index, end span index excl)
+71:         super_span = begin_part, len(out_spans)
+72:         super_spans.append(super_span)
+73:         begin_part = len(out_spans)
+74: 
+75:     return out_spans, super_spans
+76: 
+77: 
+78: def get_shuffle_py1s(shard_sizes: NDArray[np.int64],
+79:                      num_canonical_nodes: int,
+80:                      seed: int,
+81:                      epoch: int,
+82:                      block_size: int = 1 << 18) -> NDArray[np.int64]:
+83:     """Get the shuffled global ordering of samples for an epoch.
+84: 
+85:     The assignment of shards to nodes is fixed across epochs, but each grouping of shards is
+86:     processed concurrently in a different order by each node's workers each epoch.
+87: 
+88:     Args:
+89:         shard_sizes (NDArray[np.int64]): Number of samples contained in each shard, in order.
+90:         num_canonical_nodes (int): Number of canonical nodes.
+91:         seed (int): Base random seed, which is held constant over an entire training run.
+92:         epoch (int): Current epoch, which is added to the seed to get a different deterministic
+93:             shuffle each epoch.
+94:         block_size (int): Unit of shuffle (ignored, because we shuffle on the basis of shards).
+95:             Defaults to ``1 << 18``.
+96: 
+97:     Returns:
+98:         NDArray[np.int64]: 1:1 mapping of sample ID to shuffled sample ID.
+99:     """
+100:     # Create each shard's sample ID span (begin, end excl).
+101:     spans = []
+102:     num_samples = 0
+103:     for shard_size in shard_sizes:
+104:         span = num_samples, num_samples + shard_size
+105:         spans.append(span)
+106:         num_samples += shard_size
+107: 
+108:     # Generate the initial ordering of shards, which is fixed over an entire training run.
+109:     run_rng = np.random.default_rng(seed)
+110:     run_rng.shuffle(spans)
+111: 
+112:     # Break the shard spans at canonical node boundaries.
+113:     spans, super_spans = divide_spans(spans, num_samples, num_canonical_nodes)
+114: 
+115:     # Shuffle the span ordering within each canonical node uniquely to this epoch.
+116:     epoch_rng = np.random.default_rng(seed + epoch)
+117:     for begin, end in super_spans:
+118:         part = spans[begin:end]
+119:         epoch_rng.shuffle(part)  # pyright: ignore
+120:         spans[begin:end] = part
+121: 
+122:     # Populate the global sample ID mapping, shuffling within each span.
+123:     ids = np.empty(num_samples, np.int64)
+124:     offset = 0
+125:     for begin, end in spans:
+126:         span_size = end - begin
+127:         ids[offset:offset + span_size] = np.arange(begin, end)
+128:         epoch_rng.shuffle(ids[offset:offset + span_size])
+129:         offset += span_size
+130: 
+131:     return ids

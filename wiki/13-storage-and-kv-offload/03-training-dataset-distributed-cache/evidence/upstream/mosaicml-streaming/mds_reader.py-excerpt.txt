@@ -1,0 +1,50 @@
+# Source: streaming/base/format/mds/reader.py
+
+## Lines 103-149
+103:     def decode_sample(self, data: bytes) -> dict[str, Any]:
+104:         """Decode a sample dict from bytes.
+105: 
+106:         Args:
+107:             data (bytes): The sample encoded as bytes.
+108: 
+109:         Returns:
+110:             Dict[str, Any]: Sample dict.
+111:         """
+112:         sizes = []
+113:         idx = 0
+114:         for key, size in zip(self.column_names, self.column_sizes):
+115:             if size:
+116:                 sizes.append(size)
+117:             else:
+118:                 size, = np.frombuffer(data[idx:idx + 4], np.uint32)
+119:                 sizes.append(size)
+120:                 idx += 4
+121:         sample = {}
+122:         for key, encoding, size in zip(self.column_names, self.column_encodings, sizes):
+123:             value = data[idx:idx + size]
+124:             sample[key] = mds_decode(encoding, value)
+125:             idx += size
+126:         return sample
+127: 
+128:     def get_sample_data(self, idx: int) -> bytes:
+129:         """Get the raw sample data at the index.
+130: 
+131:         Args:
+132:             idx (int): Sample index.
+133: 
+134:         Returns:
+135:             bytes: Sample data.
+136:         """
+137:         filename = os.path.join(self.dirname, self.split, self.raw_data.basename)
+138:         offset = (1 + idx) * 4
+139:         with open(filename, 'rb', 0) as fp:
+140:             fp.seek(offset)
+141:             pair = fp.read(8)
+142:             begin, end = np.frombuffer(pair, np.uint32)
+143:             fp.seek(begin)
+144:             data = fp.read(end - begin)
+145:         if not data:
+146:             raise IndexError(
+147:                 f'Relative sample index {idx} is not present in the {self.raw_data.basename} file.'
+148:             )
+149:         return data

@@ -15,7 +15,7 @@ source_checked_at: "2026-12-08T11:01:26+08:00，固定 Mooncake (a2d8a51e)、LMC
 
 <!-- textbook-nav -->
 > 所属章节：[第 13 章：AI 存储系统与分级 KV Offload](../README.md) ｜ 本节编号：`13.02` ｜ 发布日期：`2026-12-08`
-> 上一节：[13.01 分级 KV Cache 卸载](../01-tiered-kv-cache-offloading/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[13.01 分级 KV Cache 卸载](../01-tiered-kv-cache-offloading/README.md) ｜ 下一节：[13.03 大规模训练数据集分布式缓存](../03-training-dataset-distributed-cache/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：单机分级 KV 卸载（[13.01](../01-tiered-kv-cache-offloading/README.md)）把单台机器的 Host DRAM 与 NVMe 变成了 HBM 延伸，但多机集群里“命中在节点 A、请求落到节点 B”以及“全集群共享系统提示词砸爆单台出向网卡”很快会成为新瓶颈。现代分布式 KV Cache 池通过三条协同闭环解决这个问题：**① 控制面与数据面解耦**——无论是中心化元数据的 **Mooncake Store**（`MasterService` + 全局 Segment + `Lease`）还是去中心化互助的 **LMCache P2P**（`P2PController` + `P2PL2Adapter` + `P2PStorePolicy`），都在控制面交换偏移、布局与**单调延长的读租约**防驱逐，在数据面通过 Mooncake `TransferEngine` / NIXL 走**单边 RDMA 大块批量读写**；**② 并发读与超时隔离安全**——客户端基于 TTL 扣减安全边际，一旦远端 RDMA 超时或出现未排干 DMA（`-2`），本地接收缓冲必须永久隔离（`quarantine`）以防内存分配器复用引起静默数据踩踏；**③ 热点动态复制 + KVCache 感知路由**——针对真实负载“> 50% 块只读一次、少数系统提示词被读上万次”的极端偏斜，由 `DynamicReplicationController`（时间窗 QPS 准入 + 跨主机低水位复制）与 Conductor `Algorithm 1` 联合权衡“远端拉取排队总耗时”与“本地增量重算”，在 8 节点突发压测中把平均 TTFT 从纯本地最长前缀路由的 `228.8 ms` 压低至 **`51.2 ms`**、源端 NIC 最大并发扇出从 `5` 降至 `3`。
 

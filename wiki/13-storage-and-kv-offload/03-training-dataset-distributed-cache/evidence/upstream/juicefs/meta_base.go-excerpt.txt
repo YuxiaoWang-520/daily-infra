@@ -1,0 +1,59 @@
+# Source: pkg/meta/base.go
+
+## Lines 2135-2190
+2135: 	var cached bool
+2136: 	defer func() {
+2137: 		if st == 0 {
+2138: 			m.touchAtime(ctx, inode, attr)
+2139: 		} else if cached {
+2140: 			_ = m.Close(ctx, inode)
+2141: 		}
+2142: 	}()
+2143: 	if m.conf.OpenCache > 0 && m.of.OpenCheck(inode, attr) {
+2144: 		cached = true
+2145: 	} else if !attr.Full {
+2146: 		// attr may be valid, see fs.Open()
+2147: 		if st = m.GetAttr(ctx, inode, attr); st != 0 {
+2148: 			return
+2149: 		}
+2150: 	}
+2151: 	var mmask uint8 = 0
+2152: 	switch flags & (syscall.O_RDONLY | syscall.O_WRONLY | syscall.O_RDWR) {
+2153: 	case syscall.O_RDONLY:
+2154: 		mmask = MODE_MASK_R
+2155: 		// 0x20 means O_FMODE_EXEC
+2156: 		if (flags & 0x20) != 0 {
+2157: 			mmask = MODE_MASK_X
+2158: 		}
+2159: 	case syscall.O_WRONLY:
+2160: 		mmask = MODE_MASK_W
+2161: 	case syscall.O_RDWR:
+2162: 		mmask = MODE_MASK_R | MODE_MASK_W
+2163: 	}
+2164: 	if st = m.Access(ctx, inode, mmask, attr); st != 0 {
+2165: 		return
+2166: 	}
+2167: 
+2168: 	if attr.Flags&FlagImmutable != 0 || attr.Parent > TrashInode {
+2169: 		if flags&(syscall.O_WRONLY|syscall.O_RDWR) != 0 {
+2170: 			return syscall.EPERM
+2171: 		}
+2172: 	}
+2173: 	if attr.Flags&FlagAppend != 0 {
+2174: 		if (flags&(syscall.O_WRONLY|syscall.O_RDWR)) != 0 && (flags&syscall.O_APPEND) == 0 {
+2175: 			return syscall.EPERM
+2176: 		}
+2177: 		if flags&syscall.O_TRUNC != 0 {
+2178: 			return syscall.EPERM
+2179: 		}
+2180: 	}
+2181: 	if !cached {
+2182: 		m.of.Open(inode, attr)
+2183: 	}
+2184: 	return 0
+2185: }
+2186: 
+2187: func (m *baseMeta) InvalidateChunkCache(ctx Context, inode Ino, indx uint32) syscall.Errno {
+2188: 	m.of.InvalidateChunk(inode, indx)
+2189: 	return 0
+2190: }

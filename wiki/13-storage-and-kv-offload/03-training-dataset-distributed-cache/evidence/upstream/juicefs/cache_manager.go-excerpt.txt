@@ -1,0 +1,48 @@
+# Source: pkg/chunk/cache_manager.go
+
+## Lines 106-150
+106: func newCacheManager(config *Config, reg prometheus.Registerer, uploader func(key, path string, force bool) bool) CacheManager {
+107: 	getEnvs()
+108: 	metrics := newCacheManagerMetrics(reg)
+109: 	if config.CacheDir == "memory" || !config.CacheEnabled() {
+110: 		return newMemStore(config, metrics)
+111: 	}
+112: 	var dirs []string
+113: 	for _, d := range utils.SplitDir(config.CacheDir) {
+114: 		dd := expandDir(d)
+115: 		if config.AutoCreate {
+116: 			dirs = append(dirs, dd...)
+117: 		} else {
+118: 			for _, d := range dd {
+119: 				if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+120: 					dirs = append(dirs, d)
+121: 				}
+122: 			}
+123: 		}
+124: 	}
+125: 	if len(dirs) == 0 {
+126: 		config.CacheSize = 100 << 20
+127: 		logger.Warnf("No cache dir existed, use memory cache instead, cache size: 100 MiB")
+128: 		return newMemStore(config, metrics)
+129: 	}
+130: 	sort.Strings(dirs)
+131: 	dirCacheSize := int64(config.CacheSize) / int64(len(dirs))
+132: 	dirCacheItems := config.CacheItems / int64(len(dirs))
+133: 	m := &cacheManager{
+134: 		consistentMap: consistenthash.New(100, murmur3.Sum32),
+135: 		storeMap:      make(map[string]*diskCache, len(dirs)),
+136: 		stores:        make([]*diskCache, len(dirs)),
+137: 		metrics:       metrics,
+138: 	}
+139: 
+140: 	// 20% of buffer could be used for pending pages
+141: 	pendingPages := int(config.BufferSize) * 2 / 10 / config.BlockSize / len(dirs)
+142: 	for i, d := range dirs {
+143: 		store := newDiskCache(metrics, strings.TrimSpace(d)+string(filepath.Separator), dirCacheSize, dirCacheItems, pendingPages, config, uploader)
+144: 		m.stores[i] = store
+145: 		m.storeMap[store.id] = store
+146: 		m.consistentMap.Add(store.id)
+147: 	}
+148: 	go m.cleanup()
+149: 	return m
+150: }

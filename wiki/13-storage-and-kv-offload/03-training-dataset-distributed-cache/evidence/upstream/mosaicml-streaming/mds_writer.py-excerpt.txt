@@ -1,0 +1,95 @@
+# Source: streaming/base/format/mds/writer.py
+
+## Lines 53-144
+53:     format = 'mds'
+54:     extra_bytes_per_sample = 4
+55: 
+56:     def __init__(self,
+57:                  *,
+58:                  columns: dict[str, str],
+59:                  out: Union[str, tuple[str, str]],
+60:                  keep_local: bool = False,
+61:                  compression: Optional[str] = None,
+62:                  hashes: Optional[list[str]] = None,
+63:                  size_limit: Optional[Union[int, str]] = 1 << 26,
+64:                  **kwargs: Any) -> None:
+65:         super().__init__(out=out,
+66:                          keep_local=keep_local,
+67:                          compression=compression,
+68:                          hashes=hashes,
+69:                          size_limit=size_limit,
+70:                          extra_bytes_per_sample=self.extra_bytes_per_sample,
+71:                          **kwargs)
+72:         self.columns = columns
+73:         self.column_names = []
+74:         self.column_encodings = []
+75:         self.column_sizes = []
+76:         for name in sorted(columns):
+77:             encoding = columns[name]
+78:             if not is_mds_encoding(encoding):
+79:                 raise TypeError(f'MDSWriter passed column `{name}` with encoding `{encoding}` ' +
+80:                                 f'is unsupported. Supported encodings are {get_mds_encodings()}')
+81:             size = get_mds_encoded_size(encoding)
+82:             self.column_names.append(name)
+83:             self.column_encodings.append(encoding)
+84:             self.column_sizes.append(size)
+85: 
+86:         obj = self.get_config()
+87:         text = json.dumps(obj, sort_keys=True)
+88:         self.config_data = text.encode('utf-8')
+89:         self.extra_bytes_per_shard = 4 + 4 + len(self.config_data)
+90:         self._reset_cache()
+91: 
+92:     def encode_sample(self, sample: dict[str, Any]) -> bytes:
+93:         """Encode a sample dict to bytes.
+94: 
+95:         Args:
+96:             sample (Dict[str, Any]): Sample dict.
+97: 
+98:         Returns:
+99:             bytes: Sample encoded as bytes.
+100:         """
+101:         sizes = []
+102:         data = []
+103:         for key, encoding, size in zip(self.column_names, self.column_encodings,
+104:                                        self.column_sizes):
+105:             value = sample[key]
+106:             datum = mds_encode(encoding, value)
+107:             if size is None:
+108:                 size = len(datum)
+109:                 sizes.append(size)
+110:             else:
+111:                 if size != len(datum):
+112:                     raise KeyError(f'Unexpected data size; was this data typed with the correct ' +
+113:                                    f'encoding ({encoding})?')
+114:             data.append(datum)
+115:         head = np.array(sizes, np.uint32).tobytes()
+116:         body = b''.join(data)
+117:         return head + body
+118: 
+119:     def get_config(self) -> dict[str, Any]:
+120:         """Get object describing shard-writing configuration.
+121: 
+122:         Returns:
+123:             Dict[str, Any]: JSON object.
+124:         """
+125:         obj = super().get_config()
+126:         obj.update({
+127:             'column_names': self.column_names,
+128:             'column_encodings': self.column_encodings,
+129:             'column_sizes': self.column_sizes
+130:         })
+131:         return obj
+132: 
+133:     def encode_joint_shard(self) -> bytes:
+134:         """Encode a joint shard out of the cached samples (single file).
+135: 
+136:         Returns:
+137:             bytes: File data.
+138:         """
+139:         num_samples = np.uint32(len(self.new_samples))
+140:         sizes = list(map(len, self.new_samples))
+141:         offsets = np.array([0] + sizes).cumsum().astype(np.uint32)
+142:         offsets += len(num_samples.tobytes()) + len(offsets.tobytes()) + len(self.config_data)
+143:         sample_data = b''.join(self.new_samples)
+144:         return num_samples.tobytes() + offsets.tobytes() + self.config_data + sample_data

@@ -1,0 +1,80 @@
+# Source: streaming/base/partition/relaxed.py
+
+## Lines 17-93
+17: def get_partitions_relaxed(num_samples: int,
+18:                            num_canonical_nodes: int,
+19:                            num_physical_nodes: int,
+20:                            ranks_per_node: int,
+21:                            workers_per_rank: int,
+22:                            batch_size: int,
+23:                            drop_first: int = 0,
+24:                            initial_physical_nodes: Optional[int] = None) -> NDArray[np.int64]:
+25:     """Partition the given number of samples to nodes, ranks, and workers.
+26: 
+27:     Either canonical or physical nodes must be evenly divisible by the other when partitioning over
+28:     the initial number of physical nodes. For partitions during resumption, the only constraint
+29:     is that the global batch size, which remains constant during training, must be evenly divisible
+30:     by the total number of devices, which is num_physical_nodes * ranks_per_node.
+31: 
+32:     It is suggested to set num_canonical_nodes higher than your expected number of physical nodes,
+33:     because scaling your number of nodes below that level may result in more shards being used
+34:     across node boundaries due to preserving the same global sample order.
+35: 
+36:     Args:
+37:         num_samples (int): Dataset size.
+38:         num_canonical_nodes (int): Number of canonical nodes.
+39:         num_physical_nodes (int): Number of physical nodes.
+40:         ranks_per_node (int): Number of ranks per node.
+41:         workers_per_rank (int): Number of worker partitions per rank.
+42:         batch_size (int): Batch size of DataLoader and dataset, which affects how the dataset is
+43:             partitioned over the workers.
+44:         drop_first (int): Number of samples seen already, which are dropped. Defaults to ``0``.
+45:         initial_physical_nodes (int, optional): Number of physical nodes at the start of training.
+46:             Defaults to ``None``.
+47: 
+48:     Returns:
+49:         NDArray[np.int64]: Partitions of shape (physical nodes, ranks per node, workers per rank,
+50:             batches per worker, batch size).
+51:     """
+52:     if initial_physical_nodes is None or (num_physical_nodes <= num_canonical_nodes and
+53:                                           num_canonical_nodes % num_physical_nodes == 0) or \
+54:                                          (num_physical_nodes > num_canonical_nodes and
+55:                                           num_physical_nodes % num_canonical_nodes == 0):
+56:         # Case 1: We are partitioning for the first time. Use the original partitions algorithm,
+57:         # which also requires that NCN be divisible by PN or vice versa.
+58:         # Case 2: PN <= NCN and PN evenly divides NCN. The original partition algo can be used,
+59:         # and will give better downloads per node as well.
+60:         # Case 3: PN > NCN and NCN evenly divides PN. The original partition algo can be used.
+61:         return get_partitions_orig(num_samples, num_canonical_nodes, num_physical_nodes,
+62:                                    ranks_per_node, workers_per_rank, batch_size, drop_first)
+63:     else:
+64:         # First, make a partition over the initial number of physical nodes and device batch size.
+65:         # We assume that ranks_per_node and workers_per_rank stay constant during resumptions.
+66:         global_batch_size = num_physical_nodes * ranks_per_node * batch_size
+67:         initial_total_devices = initial_physical_nodes * ranks_per_node
+68:         # Check for divisibility of the current global batch size and the initial total devices.
+69:         # This should be true since the global batch size should not change in the middle of
+70:         # training.
+71:         if global_batch_size % initial_total_devices != 0:
+72:             raise ValueError(f'A global batch size of {global_batch_size} is not evenly ' +
+73:                              f'divisible by the initial total number of devices of ' +
+74:                              f'{initial_total_devices}. Make sure that when using ' +
+75:                              f'the `relaxed` partitioning algorithm, the global batch size does ' +
+76:                              f'not change during resumption of training.')
+77:         initial_batch_size = global_batch_size // initial_total_devices
+78:         partition = get_partitions_orig(num_samples, num_canonical_nodes, initial_physical_nodes,
+79:                                         ranks_per_node, workers_per_rank, initial_batch_size,
+80:                                         drop_first)
+81: 
+82:         # Flatten the initial partition in order of traversal.
+83:         # partition was originally (nodes, ranks, workers, batches per worker, batch size)
+84:         # in-order, the dimensions are (batches per worker, workers, nodes, ranks, batch size)
+85:         partition = partition.transpose(3, 2, 0, 1, 4).flatten()
+86: 
+87:         # Reshape the in-order traversal of the partition to the new physical nodes and batch size.
+88:         partition = partition.reshape(-1, workers_per_rank, num_physical_nodes, ranks_per_node,
+89:                                       batch_size)
+90: 
+91:         # Re-transpose this partition matrix back to the original format below and return it:
+92:         # (physical nodes, ranks per node, workers per rank, batches per worker, batch size)
+93:         return partition.transpose(2, 3, 1, 0, 4)

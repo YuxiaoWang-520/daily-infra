@@ -1,0 +1,21 @@
+flowchart TB
+  subgraph Raw["问题侧：2,000 万小文件直接挂远程存储/POSIX"]
+    R1["20,000,000 个独立小样本（~128 KiB/样本，共 2.44 TiB）"] --> R2["每样本独立 lookup + getattr + open<br/>千万级元数据 RPC 风暴 + 随机小 I/O 塌陷"]
+  end
+
+  subgraph Pack["解法层 1：MDS 样本打包与 O(1) 索引定位（mosaicml/streaming）"]
+    P1["MDSWriter 按 size_limit=64 MiB 打包<br/>约 512 样本/分片 -> 39,063 个 .mds + 1 个 index.json"]
+    P2["单个 .mds 内部结构：<br/>[num_samples (u32)] + [offsets (u32[N+1])] + [config] + [data]"]
+    P3["Spanner (span_size=1024) 映射<br/>global_id -> (shard_id, rel_idx)<br/>MDSReader.get_sample_data 两步 seek 直达"]
+    P1 --> P2 --> P3
+  end
+
+  subgraph LocalNVMe["解法层 2：节点内共享 NVMe 缓存与防颠簸洗牌"]
+    L1["本地多 Rank / 多 Worker（local_leader 初始化）"] --> L2["SharedArray (_shard_states, _shard_access_times)<br/>+ _cache_filelock 互斥防并发重复下载"]
+    L2 --> L3{"cache_limit >= 4 x max_shard_size?"}
+    L3 -- "全局 randperm 跨全集乱序" --> L4["缓存容量 < 数据集时发生颠簸（Thrashing）<br/>旧分片尚未用完即被踢出（+20% 额外回源）"]
+    L3 -- "py1s / py1br 规范节点亲和洗牌" --> L5["分片跨 epoch 固定归属 Canonical Nodes<br/>仅在节点分片内部洗牌 + predownload 异步预取<br/>跨轮本地 NVMe 命中率趋近 100%"]
+  end
+
+  Raw -. "消除小文件元数据风暴（RPC 降 512x）" .-> Pack
+  Pack --> LocalNVMe

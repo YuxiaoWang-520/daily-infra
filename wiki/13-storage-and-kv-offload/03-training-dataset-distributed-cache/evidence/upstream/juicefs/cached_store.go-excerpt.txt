@@ -1,0 +1,106 @@
+# Source: pkg/chunk/cached_store.go
+
+## Lines 66-168
+66: func (s *rSlice) blockSize(indx int) int {
+67: 	bsize := s.length - indx*s.store.conf.BlockSize
+68: 	if bsize > s.store.conf.BlockSize {
+69: 		bsize = s.store.conf.BlockSize
+70: 	}
+71: 	return bsize
+72: }
+73: 
+74: func (s *rSlice) key(indx int) string {
+75: 	if s.store.conf.HashPrefix {
+76: 		return fmt.Sprintf("chunks/%02X/%v/%v_%v_%v", s.id%256, s.id/1000/1000, s.id, indx, s.blockSize(indx))
+77: 	}
+78: 	return fmt.Sprintf("chunks/%v/%v/%v_%v_%v", s.id/1000/1000, s.id/1000, s.id, indx, s.blockSize(indx))
+79: }
+80: 
+81: func (s *rSlice) index(off int) int {
+82: 	return off / s.store.conf.BlockSize
+83: }
+84: 
+85: func (s *rSlice) ReadAt(ctx context.Context, page *Page, off int) (n int, err error) {
+86: 	p := page.Data
+87: 	if len(p) == 0 {
+88: 		return 0, nil
+89: 	}
+90: 	if off >= s.length {
+91: 		return 0, io.EOF
+92: 	}
+93: 
+94: 	indx := s.index(off)
+95: 	boff := off % s.store.conf.BlockSize
+96: 	blockSize := s.blockSize(indx)
+97: 	if boff+len(p) > blockSize {
+98: 		// read beyond current page
+99: 		var got int
+100: 		for got < len(p) {
+101: 			// aligned to current page
+102: 			l := min(len(p)-got, s.blockSize(s.index(off))-off%s.store.conf.BlockSize)
+103: 			pp := page.Slice(got, l)
+104: 			n, err = s.ReadAt(ctx, pp, off)
+105: 			pp.Release()
+106: 			if err != nil {
+107: 				return got + n, err
+108: 			}
+109: 			if n == 0 {
+110: 				return got, io.EOF
+111: 			}
+112: 			got += n
+113: 			off += n
+114: 		}
+115: 		return got, nil
+116: 	}
+117: 
+118: 	key := s.key(indx)
+119: 	if s.store.conf.CacheEnabled() {
+120: 		start := time.Now()
+121: 		r, err := s.store.bcache.load(key)
+122: 		if err == nil {
+123: 			n, err = r.ReadAt(p, int64(boff))
+124: 			if !s.store.conf.OSCache {
+125: 				dropOSCache(r)
+126: 			}
+127: 			_ = r.Close()
+128: 			if err == nil {
+129: 				s.store.cacheHits.Add(1)
+130: 				s.store.cacheHitBytes.Add(float64(n))
+131: 				s.store.cacheReadHist.Observe(time.Since(start).Seconds())
+132: 				return n, nil
+133: 			}
+134: 			logger.Warnf("remove partial cached block %s: %d %s", key, n, err)
+135: 			s.store.bcache.remove(key, false)
+136: 		}
+137: 	}
+138: 
+139: 	s.store.cacheMiss.Add(1)
+140: 	s.store.cacheMissBytes.Add(float64(len(p)))
+141: 
+142: 	if s.store.seekable &&
+143: 		(!s.store.conf.CacheEnabled() || (boff > 0 && len(p) <= blockSize/4)) {
+144: 		n, err = s.store.loadRange(ctx, key, page, boff)
+145: 		if err == nil || !errors.Is(err, errTryFullRead) {
+146: 			return n, err
+147: 		}
+148: 	}
+149: 
+150: 	block, err := s.store.group.Execute(key, func() (*Page, error) {
+151: 		tmp := page
+152: 		if boff > 0 || len(p) < blockSize {
+153: 			tmp = NewOffPage(blockSize)
+154: 		} else {
+155: 			tmp.Acquire()
+156: 		}
+157: 		err = s.store.load(ctx, key, tmp, s.store.shouldCache(blockSize), false)
+158: 		return tmp, err
+159: 	})
+160: 	defer block.Release()
+161: 	if err != nil {
+162: 		return 0, err
+163: 	}
+164: 	if block != page {
+165: 		copy(p, block.Data[boff:])
+166: 	}
+167: 	return len(p), nil
+168: }

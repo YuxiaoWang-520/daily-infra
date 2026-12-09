@@ -1,0 +1,13 @@
+test_local_shard_cache_thrashing_vs_canonical_locality (test_answers.TestExercise1MdsPackingAndLocalCache.test_local_shard_cache_thrashing_vs_canonical_locality) ... ok
+test_oversized_single_sample_forms_own_shard (test_answers.TestExercise1MdsPackingAndLocalCache.test_oversized_single_sample_forms_own_shard) ... ok
+test_pack_spanner_and_random_read_roundtrip (test_answers.TestExercise1MdsPackingAndLocalCache.test_pack_spanner_and_random_read_roundtrip) ... ok
+test_single_epoch_local_cache_and_input_validation (test_answers.TestExercise1MdsPackingAndLocalCache.test_single_epoch_local_cache_and_input_validation) ... ok
+test_coordl_partitioned_eliminates_fetch_stalls (test_answers.TestExercise2DistributedCacheAndMetaConsistency.test_coordl_partitioned_eliminates_fetch_stalls) ... ok
+test_exercise2_validation (test_answers.TestExercise2DistributedCacheAndMetaConsistency.test_exercise2_validation) ... ok
+test_metadata_cache_consistency_and_ieee_step_precision (test_answers.TestExercise2DistributedCacheAndMetaConsistency.test_metadata_cache_consistency_and_ieee_step_precision) ... ok
+test_quiver_substitutable_reduces_remote_misses_in_tight_cache (test_answers.TestExercise2DistributedCacheAndMetaConsistency.test_quiver_substitutable_reduces_remote_misses_in_tight_cache) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.003s
+
+OK

@@ -1,0 +1,48 @@
+# Source: pkg/chunk/singleflight.go
+
+## Lines 21-65
+21: type request struct {
+22: 	wg   sync.WaitGroup
+23: 	val  *Page
+24: 	dups int
+25: 	err  error
+26: }
+27: 
+28: type Controller struct {
+29: 	sync.Mutex
+30: 	rs map[string]*request
+31: }
+32: 
+33: func NewController() *Controller {
+34: 	return &Controller{
+35: 		rs: make(map[string]*request),
+36: 	}
+37: }
+38: 
+39: func (con *Controller) Execute(key string, fn func() (*Page, error)) (*Page, error) {
+40: 	con.Lock()
+41: 	if c, ok := con.rs[key]; ok {
+42: 		c.dups++
+43: 		con.Unlock()
+44: 		c.wg.Wait()
+45: 		return c.val, c.err
+46: 	}
+47: 	c := new(request)
+48: 	c.wg.Add(1)
+49: 	con.rs[key] = c
+50: 	con.Unlock()
+51: 
+52: 	c.val, c.err = fn()
+53: 
+54: 	con.Lock()
+55: 	for i := 0; i < c.dups; i++ {
+56: 		// Acquire for the pending Execute
+57: 		c.val.Acquire()
+58: 	}
+59: 	delete(con.rs, key)
+60: 	con.Unlock()
+61: 
+62: 	c.wg.Done()
+63: 
+64: 	return c.val, c.err
+65: }

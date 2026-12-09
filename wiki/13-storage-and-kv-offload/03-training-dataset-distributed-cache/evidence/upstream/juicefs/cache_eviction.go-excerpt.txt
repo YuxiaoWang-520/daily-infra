@@ -1,0 +1,81 @@
+# Source: pkg/chunk/cache_eviction.go
+
+## Lines 26-71
+26: const (
+27: 	EvictionNone    = "none"
+28: 	Eviction2Random = "2-random"
+29: 	EvictionLRU     = "lru"
+30: )
+31: 
+32: const notInLru = math.MinInt // to trigger panic when misused
+33: 
+34: type cacheItem struct {
+35: 	size  int32
+36: 	atime uint32
+37: }
+38: 
+39: type KeyIndex interface {
+40: 	name() string
+41: 	add(key cacheKey, item cacheItem)
+42: 	// remove removes key, staging blocks will not be removed unless explicitly requested
+43: 	remove(key cacheKey, staging bool) *cacheItem
+44: 	get(key cacheKey) *cacheItem
+45: 	peekAtime(key cacheKey) uint32
+46: 	len() int
+47: 	reset() KeyIndex
+48: 	// randomIter iterates over all items randomly
+49: 	randomIter() func(yield func(key cacheKey, item cacheItem) bool)
+50: 	// evictionIter evicts items based on different evict policies, yielding each evicted item
+51: 	evictionIter() func(yield func(key cacheKey, item cacheItem) bool)
+52: }
+53: 
+54: func NewKeyIndex(config *Config) (KeyIndex, error) {
+55: 	switch config.CacheEviction {
+56: 	case EvictionNone:
+57: 		return &noneEviction{keys: make(map[cacheKey]cacheItem)}, nil
+58: 	case Eviction2Random:
+59: 		return &randomEviction{
+60: 			noneEviction: noneEviction{keys: make(map[cacheKey]cacheItem)},
+61: 			cacheExpire:  config.CacheExpire,
+62: 		}, nil
+63: 	case EvictionLRU:
+64: 		return &lruEviction{
+65: 			keys:    make(map[cacheKey]*lruItem),
+66: 			lruHeap: atimeHeap{},
+67: 		}, nil
+68: 	default:
+69: 		return nil, fmt.Errorf("unknown cache eviction policy: %q", config.CacheEviction)
+70: 	}
+71: }
+
+## Lines 154-183
+154: func (p *randomEviction) evictionIter() func(yield func(key cacheKey, item cacheItem) bool) {
+155: 	return func(yield func(key cacheKey, item cacheItem) bool) {
+156: 		var cnt int
+157: 		var lastK cacheKey
+158: 		var lastValue cacheItem
+159: 		var now = uint32(time.Now().Unix())
+160: 		var cutoff = now - uint32(p.cacheExpire/time.Second)
+161: 		for k, value := range p.keys {
+162: 			if value.size < 0 {
+163: 				continue // staging
+164: 			}
+165: 			if p.cacheExpire > 0 && value.atime < cutoff {
+166: 				lastK = k
+167: 				lastValue = value
+168: 				cnt++
+169: 			} else if cnt == 0 || lastValue.atime > value.atime {
+170: 				lastK = k
+171: 				lastValue = value
+172: 			}
+173: 			cnt++
+174: 			if cnt > 1 {
+175: 				delete(p.keys, lastK)
+176: 				if !yield(lastK, lastValue) {
+177: 					return
+178: 				}
+179: 				cnt = 0
+180: 			}
+181: 		}
+182: 	}
+183: }
