@@ -15,7 +15,7 @@ source_checked_at: "2026-12-09T11:04:00+08:00，固定 mosaicml/streaming (1381c
 
 <!-- textbook-nav -->
 > 所属章节：[第 13 章：AI 存储系统与分级 KV Offload](../README.md) ｜ 本节编号：`13.03` ｜ 发布日期：`2026-12-09`
-> 上一节：[13.02 分布式 KV Cache 池](../02-distributed-kv-cache-pool/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[13.02 分布式 KV Cache 池](../02-distributed-kv-cache-pool/README.md) ｜ 下一节：[13.04 大规模 Checkpoint 与并行存储 I/O](../04-checkpoint-parallel-storage-io/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：多模态预训练与微调集群往往面对“千万级小文件 + 数据集远超单机 NVMe 容量 + 多机多卡同步随机遍历”的三重 I/O 挤压，直接把散文件挂在对象存储或普通 POSIX 目录下会立刻同时踩爆**元数据风暴**与**缓存颠簸（Thrashing）**。工程上消除训练输入抖动依靠四道协同机制：**① 样本打包消除元数据风暴**——用 MosaicML `.mds` 分片把数百万小文件合并为 `64 MiB` 大分片，配 `index.json` 与分片内 `uint32` 偏移表实现 $O(1)$ 随机直读，把元数据 RPC 压低数百倍；**② 防颠簸缓存与局部洗牌**——当数据集大于单机缓存时，Linux OS Page Cache 的 LRU 淘汰会因“跨轮全集遍历”产生接近 `20%` 的额外未命中，而 `py1s` 规范节点亲和洗牌（单机稳态下载归零）、CoorDL `MinIO` 不替换策略与 Quiver `10×` 可替代双缓冲均可切断颠簸链条；**③ 多机共享池与节点内合并回源**——当单机本地缓存不足而集群聚合容量充足时，`Partitioned MinIO` / `Quiver` 一致性哈希把冷回源变成高速机间互拉（$3\text{ GB/s} \gg 300\text{ MB/s}$ 远端冷盘），配合 JuiceFS `singleflight` 与 `dropOSCache` 避免同机重复下载与双重内存污染；**④ 主动失效打破元数据缓存两难**——纯 `TTL` 缓存（如盲目开启长 `open-cache`）会在数据集在线更新时引入陈旧读取，而 JuiceFS `Redis BCAST` 推送失效能在削减 `> 84%` 元数据 RPC 的同时保持 **`0` 陈旧读**。
 

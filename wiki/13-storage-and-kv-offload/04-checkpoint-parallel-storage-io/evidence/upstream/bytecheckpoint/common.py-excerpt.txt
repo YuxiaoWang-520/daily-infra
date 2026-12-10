@@ -1,0 +1,76 @@
+    71	def custom_dedup_tensors(all_plans: List[SavePlan]) -> List[SavePlan]:
+    72	    """
+    73	    A function to remove duplicate tensors to write
+    74	    when creating global writing plan for saving checkpoint
+    75	    During the deduplication,
+    76	    we balance the workloads for duplicated tensors
+    77	
+    78	    Args:
+    79	        all_plans (List[SavePlan]): A list of SavePlan objects representing all the plans to be processed.
+    80	
+    81	    Returns:
+    82	        List[SavePlan]: A list of SavePlan objects with duplicate tensors removed and workload balanced.
+    83	    """
+    84	    key_to_plan: Dict[MetadataIndex, List[int]] = {}
+    85	    key_to_write_item: Dict[MetadataIndex, WriteItem] = {}
+    86	
+    87	    # For all ranks, Build mapping between MetadataIndex and rank with write item
+    88	    for plan_idx, plan in enumerate(all_plans):
+    89	        for write_item in plan.items:
+    90	            key_to_plan.setdefault(write_item.index, []).append(plan_idx)
+    91	            key_to_write_item[write_item.index] = write_item
+    92	
+    93	    # Find out duplicated items
+    94	    replicated_items = {k: v for k, v in key_to_plan.items() if len(v) > 1}
+    95	    # Remove duplicates by always keeping the first entry (Not balance).
+    96	    # Compute the per-rank remove set.
+    97	    plan_to_keys: Dict[int, List[MetadataIndex]] = {}
+    98	    # Record the size of non-duplicated tensors assigned to each rank
+    99	    assigned_work_load = collections.defaultdict(int)
+   100	    for plan_idx, plan in enumerate(all_plans):
+   101	        for write_item in plan.items:
+   102	            if write_item.index not in replicated_items:
+   103	                # tensor_data present if it's a tensor write
+   104	                if write_item.tensor_data:
+   105	                    assigned_work_load[plan_idx] += write_item.tensor_data.size.numel()
+   106	                else:
+   107	                    assigned_work_load[plan_idx] += 1
+   108	
+   109	    # Sort tensors in ascending order
+   110	    sorted_keys = sorted(
+   111	        replicated_items.keys(),
+   112	        key=lambda k: -key_to_write_item[k].tensor_data.size.numel() if key_to_write_item[k].tensor_data else -1,
+   113	    )
+   114	
+   115	    for key in sorted_keys:
+   116	        plans = replicated_items[key]
+   117	        # For duplicated tensors, select the rank assigned with minimum tensor size so far
+   118	        write_item = key_to_write_item[key]
+   119	        # if the tensor is a scalar such as optimizer step, we assign it to the first writer
+   120	        if write_item.tensor_data and write_item.type == WriteItemType.TENSOR:
+   121	            writer_id = min(plans)
+   122	        else:
+   123	            writer_id = min(plans, key=lambda k: assigned_work_load[k])
+   124	
+   125	        # tensor_data present if it's a tensor write
+   126	        if write_item.tensor_data:
+   127	            assigned_work_load[writer_id] += write_item.tensor_data.size.numel()
+   128	        else:
+   129	            assigned_work_load[writer_id] += 1
+   130	
+   131	        for plan_idx in plans:
+   132	            # If the rank is not writer rank, remove the key in the rank's plan
+   133	            if plan_idx != writer_id:
+   134	                plan_to_keys.setdefault(plan_idx, []).append(key)
+   135	    logger.debug("Duplicate keys to remove: %s", plan_to_keys)
+   136	
+   137	    for plan_idx, keys in plan_to_keys.items():
+   138	        # Key Set contains keys to remove
+   139	        key_set = set(keys)
+   140	        # rewrite items and remove elements
+   141	        new_items = [write_item for write_item in all_plans[plan_idx].items if write_item.index not in key_set]
+   142	        all_plans[plan_idx] = dataclasses.replace(all_plans[plan_idx], items=new_items)
+   143	
+   144	    return all_plans
+   145	
+   146	

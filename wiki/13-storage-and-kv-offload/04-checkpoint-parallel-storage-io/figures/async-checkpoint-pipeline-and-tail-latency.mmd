@@ -1,0 +1,19 @@
+sequenceDiagram
+  autonumber
+  participant GPU as 训练 GPU Rank r
+  participant CPU as Pinned Host RAM
+  participant IO as 后台 I/O 线程
+  participant ST as 并行存储目标
+  participant META as 全局元数据提交
+
+  Note over GPU,CPU: 阶段 1：阻塞快照窗口 T_block（须先消除 Slice 写放大与 D2H 同步）
+  GPU->>CPU: D2H 复制 / DefaultStager 隔离快照
+  Note over GPU: GPU 恢复训练下一步；若上次尚未落盘则触发背压阻塞
+  par 阶段 2：后台分桶异步刷盘（Worst-Fit 均衡 DP 副本）
+    CPU->>IO: _split_by_size_and_type 按 LPT 分桶
+    IO->>ST: 顺序大块写入（Lustre 单条带 / 3FS batchWrite / S3 Multipart）
+    IO->>ST: flush() + os.fsync() 落盘持久化
+  end
+  Note over ST,META: 阶段 3：全局长尾栅栏 T_save = max_r T_r
+  ST-->>META: 所有 R 个 Rank 完成数据写入，Rank 0 写 .metadata.tmp + fsync
+  META->>META: os.replace(.metadata.tmp, .metadata) 原子生效

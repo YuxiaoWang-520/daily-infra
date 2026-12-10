@@ -1,0 +1,170 @@
+    14	hf3fs::Result<Void> PioV::addRead(size_t idx,
+    15	                                  const meta::Inode &inode,
+    16	                                  uint16_t track,
+    17	                                  off_t off,
+    18	                                  size_t len,
+    19	                                  void *buf,
+    20	                                  storage::client::IOBuffer &memh) {
+    21	  if (!wios_.empty()) {
+    22	    return makeError(StatusCode::kInvalidArg, "adding read to write operations");
+    23	  } else if (!inode.isFile()) {
+    24	    res_[idx] = -static_cast<ssize_t>(MetaCode::kNotFile);
+    25	    return Void{};
+    26	  }
+    27	
+    28	  if (rios_.empty()) {
+    29	    rios_.reserve(res_.size());
+    30	  }
+    31	
+    32	  size_t bufOff = 0;
+    33	  RETURN_ON_ERROR(chunkIo(inode,
+    34	                          track,
+    35	                          off,
+    36	                          len,
+    37	                          [this, &memh, &bufOff, idx, buf](storage::ChainId chain,
+    38	                                                           storage::ChunkId chunk,
+    39	                                                           uint32_t,
+    40	                                                           uint32_t chunkOff,
+    41	                                                           uint32_t chunkLen) {
+    42	                            rios_.emplace_back(storageClient_.createReadIO(chain,
+    43	                                                                           chunk,
+    44	                                                                           chunkOff,
+    45	                                                                           chunkLen,
+    46	                                                                           (uint8_t *)buf + bufOff,
+    47	                                                                           &memh,
+    48	                                                                           reinterpret_cast<void *>(idx)));
+    49	                            bufOff += chunkLen;
+    50	                          }));
+    51	
+    52	  return Void{};
+    53	}
+    54	
+    55	hf3fs::Result<Void> PioV::addWrite(size_t idx,
+    56	                                   const meta::Inode &inode,
+    57	                                   uint16_t track,
+    58	                                   off_t off,
+    59	                                   size_t len,
+    60	                                   const void *buf,
+    61	                                   storage::client::IOBuffer &memh) {
+    62	  if (!rios_.empty()) {
+    63	    return makeError(StatusCode::kInvalidArg, "adding write to read operations");
+    64	  } else if (!inode.isFile()) {
+    65	    res_[idx] = -static_cast<ssize_t>(MetaCode::kNotFile);
+    66	    return Void{};
+    67	  }
+    68	
+    69	  if (wios_.empty()) {
+    70	    wios_.reserve(res_.size());
+    71	  }
+    72	
+    73	  size_t bufOff = 0;
+    74	  RETURN_ON_ERROR(chunkIo(inode,
+    75	                          track,
+    76	                          off,
+    77	                          len,
+    78	                          [this, &inode, &memh, &bufOff, idx, buf, off](storage::ChainId chain,
+    79	                                                                        storage::ChunkId chunk,
+    80	                                                                        uint32_t chunkSize,
+    81	                                                                        uint32_t chunkOff,
+    82	                                                                        uint32_t chunkLen) {
+    83	                            wios_.emplace_back(storageClient_.createWriteIO(chain,
+    84	                                                                            chunk,
+    85	                                                                            chunkOff,
+    86	                                                                            chunkLen,
+    87	                                                                            chunkSize,
+    88	                                                                            (uint8_t *)buf + bufOff,
+    89	                                                                            &memh,
+    90	                                                                            reinterpret_cast<void *>(idx)));
+    91	                            bufOff += chunkLen;
+    92	                            potentialLens_[inode.id] = std::max(potentialLens_[inode.id], off + bufOff + chunkLen);
+    93	                          }));
+    94	
+    95	  return Void{};
+    96	}
+    97	
+    98	Result<Void> PioV::chunkIo(
+    99	    const meta::Inode &inode,
+   100	    uint16_t track,
+   101	    off_t off,
+   102	    size_t len,
+   103	    std::function<void(storage::ChainId, storage::ChunkId, uint32_t, uint32_t, uint32_t)> &&consumeChunk) {
+   104	  const auto &f = inode.asFile();
+   105	  auto chunkSize = f.layout.chunkSize;
+   106	  auto chunkOff = off % chunkSize;
+   107	
+   108	  auto rcs = chunkSizeLim_ ? std::min((size_t)chunkSizeLim_, chunkSize.u64()) : chunkSize.u64();
+   109	
+   110	  for (size_t lastL = 0, l = std::min((size_t)(chunkSize - chunkOff), len);  // l is within a chunk
+   111	       l < len + chunkSize;                                                  // for the last chunk
+   112	       lastL = l, l += chunkSize) {
+   113	    l = std::min(l, len);  // l is always growing longer
+   114	    auto opOff = off + lastL;
+   115	
+   116	    auto chain = f.getChainId(inode, opOff, *routingInfo_, track);
+   117	    RETURN_ON_ERROR(chain);
+   118	    auto fchunk = f.getChunkId(inode.id, opOff);
+   119	    RETURN_ON_ERROR(fchunk);
+   120	    auto chunk = storage::ChunkId(*fchunk);
+   121	    auto chunkLen = l - lastL;
+   122	
+   123	    for (size_t co = 0; co < chunkLen; co += rcs) {
+   124	      consumeChunk(*chain, chunk, chunkSize, chunkOff + co, std::min(rcs, chunkLen - co));
+   125	    }
+   126	
+   127	    chunkOff = 0;  // chunks other than first always starts from 0
+   128	  }
+   129	  return Void{};
+   130	}
+   131	
+   132	CoTryTask<void> PioV::executeRead(const UserInfo &userInfo, const storage::client::ReadOptions &options) {
+   133	  assert(wios_.empty() && trops_.empty());
+   134	
+   135	  if (rios_.empty()) {
+   136	    co_return Void{};
+   137	  }
+   138	
+   139	  co_return co_await storageClient_.batchRead(rios_, userInfo, options);
+   140	}
+   141	
+   142	CoTryTask<void> PioV::executeWrite(const UserInfo &userInfo, const storage::client::WriteOptions &options) {
+   143	  assert(rios_.empty());
+   144	
+   145	  if (wios_.empty()) {
+   146	    co_return Void{};
+   147	  }
+   148	
+   149	  if (!trops_.empty()) {
+   150	    std::vector<storage::client::TruncateChunkOp *> failed;
+   151	    std::set<size_t> badWios;
+   152	    auto r = co_await storageClient_.truncateChunks(trops_, userInfo, options, &failed);
+   153	    CO_RETURN_ON_ERROR(r);
+   154	    if (!failed.empty()) {
+   155	      for (auto op : failed) {
+   156	        res_[reinterpret_cast<size_t>(op->userCtx)] = -static_cast<ssize_t>(op->result.lengthInfo.error().code());
+   157	        for (size_t i = 0; i < wios_.size(); ++i) {
+   158	          if (wios_[i].userCtx == op->userCtx) {
+   159	            badWios.insert(i);
+   160	          }
+   161	        }
+   162	      }
+   163	      std::vector<storage::client::WriteIO> wios2;
+   164	      wios2.reserve(wios_.size() - badWios.size());
+   165	      for (size_t i = 0; i < wios_.size(); ++i) {
+   166	        if (badWios.find(i) == badWios.end()) {
+   167	          auto &wio = wios_[i];
+   168	          wios2.emplace_back(storageClient_.createWriteIO(wio.routingTarget.chainId,
+   169	                                                          wio.chunkId,
+   170	                                                          wio.offset,
+   171	                                                          wio.length,
+   172	                                                          wio.chunkSize,
+   173	                                                          wio.data,
+   174	                                                          wio.buffer,
+   175	                                                          wio.userCtx));
+   176	        }
+   177	      }
+   178	      std::swap(wios_, wios2);
+   179	    }
+   180	  }
+   181	
+   182	  co_return co_await storageClient_.batchWrite(wios_, userInfo, options);
+   183	}

@@ -1,0 +1,339 @@
+   105	    def prepare_model_optim_state(
+   106	        self,
+   107	        ckpt_name: str,
+   108	        framework_name: str,
+   109	        suffix: Optional[str],
+   110	        tasks: List[Tuple[Path, str, List[WriteItem]]],
+   111	        planner: DefaultSavePlanner,
+   112	    ):
+   113	        """
+   114	        First stage of saving, Perform Copy data to CPU (D2H).
+   115	
+   116	        Args:
+   117	            ckpt_name (str): Current checkpoint name.
+   118	            framework_name (str): Current framework name.
+   119	            suffix (Optional[str]): Suffix to resource key name.
+   120	            tasks (List[Tuple[Path, str, List[WriteItem]]]): Partitioned tasks for workers to conduct serialization and the actual saving.
+   121	            planner (DefaultSavePlanner): Save planner used to resolve the bytes and tensor data.
+   122	
+   123	        Returns:
+   124	            Tuple[List[List[Tuple[io.BytesIO, WriteItem]]], List[List[Tuple[torch.Tensor, WriteItem]]], List[Tuple[Path, str]]]:
+   125	                A tuple containing three lists:
+   126	                1. byte_data_item_writes: List of byte data items to be written.
+   127	                2. tensor_data_item_writes: List of tensor data items to be written.
+   128	                3. file_path_names: List of file paths and names for the data items.
+   129	
+   130	        NOTE:
+   131	            - Currently, we do D2H synchronously.
+   132	            - This function should be invoked after calling `self.sync_io_futures()`.
+   133	        """
+   134	
+   135	        # prepare return results.
+   136	        byte_data_item_writes: List[List[Tuple[io.BytesIO, WriteItem]]] = []
+   137	        tensor_data_item_writes: List[List[Tuple[torch.Tensor, WriteItem]]] = []
+   138	        file_path_names: List[Tuple[Path, str]] = []
+   139	
+   140	        # Prepare resources.
+   141	        pinned_memory_pool = self.get_mem_pool(ckpt_name, framework_name, suffix)
+   142	
+   143	        # Perform D2H.
+   144	        pinned_tensor_list: List[List[torch.Tensor]] = []
+   145	        d2h_dump_start = time.time()
+   146	        for task in tasks:
+   147	            file_path, file_name, write_items = task
+   148	            byte_w = [wi for wi in write_items if wi.type == WriteItemType.BYTE_IO]
+   149	            tensor_w = [wi for wi in write_items if wi.type != WriteItemType.BYTE_IO]
+   150	            byte_data_item = [(planner.resolve_data(wi), wi) for wi in byte_w]
+   151	            tensor_data_item = []
+   152	            # Copy to pinned CPU memory pool.
+   153	            pinned_tensors = []
+   154	            for item in tensor_w:
+   155	                tensor = planner.resolve_data(item).detach()
+   156	                # If a tensor's nbytes is not equal to underly storage nbytes (when slicing or viewing),
+   157	                # clone tensor to avoid store the underly tensor, leading to write or read amplification.
+   158	                if tensor.nbytes != tensor.untyped_storage().nbytes():
+   159	                    tensor = tensor.clone()
+   160	                assert tensor.untyped_storage().nbytes() == tensor.nbytes
+   161	                # Don't copy CPU tensor to pinned memory
+   162	                if BYTECHECKPOINT_GLOBAL_CONFIG.enable_pinned_memory_d2h:
+   163	                    tensor = pinned_memory_pool.copy_gpu_tensor_to_cpu_pinned_mem_pool(tensor, non_blocking=False)
+   164	                    pinned_tensors.append(tensor)
+   165	                else:
+   166	                    if tensor.device.type == "cpu":
+   167	                        tensor = tensor.clone()
+   168	                    else:
+   169	                        tensor = tensor.cpu()
+   170	                tensor_data_item.append((tensor, item))
+   171	
+   172	            byte_data_item_writes.append(byte_data_item)
+   173	            tensor_data_item_writes.append(tensor_data_item)
+   174	            file_path_names.append((file_path, file_name))
+   175	            pinned_tensor_list.append(pinned_tensors)
+   176	
+   177	        d2h_dump_time = time.time() - d2h_dump_start
+   178	        logger.debug("End waiting for D2H copy. Time cost: %s s", d2h_dump_time)
+   179	        # Record pinned tensors.
+   180	        self.set_mem_usage(ckpt_name, framework_name, suffix, pinned_tensor_list)
+   181	        return byte_data_item_writes, tensor_data_item_writes, file_path_names
+   182	
+   183	    def store_model_optim_state(
+   184	        self,
+   185	        ckpt_name: str,
+   186	        framework_name: str,
+   187	        suffix: Optional[str],
+   188	        plan: SavePlan,
+   189	        planner: DefaultSavePlanner,
+   190	        async_io: bool = False,
+   191	    ) -> List[Future[List[WriteResult]]]:
+   192	        """
+   193	        Store the model and optimizer states based on the provided save plan.
+   194	
+   195	        This method orchestrates the process of storing the model and optimizer states to disk.
+   196	        It first synchronizes any ongoing I/O operations from the last store event, then generates
+   197	        save tasks according to the number of I/O workers. The method then prepares the storage
+   198	        items and submits the tasks to the I/O workers for execution.
+   199	
+   200	        Args:
+   201	            ckpt_name (str): The name of the checkpoint.
+   202	            framework_name (str): The name of the framework.
+   203	            suffix (Optional[str]): An optional suffix for the resource key name.
+   204	            plan (SavePlan): The save plan containing the items to be stored.
+   205	            planner (DefaultSavePlanner): The save planner used to resolve the bytes and tensor data.
+   206	            async_io (bool, optional): Whether to perform I/O operations asynchronously. Defaults to False.
+   207	
+   208	        Returns:
+   209	            List[Future[List[WriteResult]]]: A list of futures representing the asynchronous storage operations.
+   210	
+   211	        Raises:
+   212	            RuntimeError: If an error occurs during the storage process.
+   213	        """
+   214	        # Get the worker count and io worker.
+   215	        executor = self.get_io_workers(ckpt_name, framework_name, suffix)
+   216	        store_worker_count = self.get_io_store_worker_count(ckpt_name, framework_name, suffix)
+   217	        # Get checkpoint path and P2P tensors information.
+   218	        ckpt_path = self.get_path(ckpt_name, framework_name, suffix)
+   219	
+   220	        # Sync the io futures of the last store event.
+   221	        logger.debug("Start waiting for last store events.")
+   222	        last_store_start_time = time.time()
+   223	        self.sync_io_futures(ckpt_name, framework_name, suffix)
+   224	        last_store_time = time.time() - last_store_start_time
+   225	        logger.debug("Finish waiting for last store events. Time cost: %s s", last_store_time)
+   226	
+   227	        # Generate save tasks according to the I/O worker count.
+   228	        storage_plan: _StoragePrefix = plan.storage_data
+   229	        file_count = 0
+   230	
+   231	        def gen_file():
+   232	            nonlocal file_count
+   233	            file_name = f"{storage_plan.prefix}{file_count}{DEFAULT_SUFFIX}"
+   234	            file_count += 1
+   235	            return file_name
+   236	
+   237	        tasks: List[Tuple[Path, str, List[WriteItem]]] = []
+   238	        # Generate K tasks where K is the number of store_worker_count.
+   239	        if self.single_file_per_rank:
+   240	            for bucket in _split_by_size_and_type(store_worker_count, plan.items):
+   241	                file_name = gen_file()
+   242	                tasks.append((ckpt_path / file_name, file_name, bucket))
+   243	        # Generate K tasks where K is the number of write items.
+   244	        else:
+   245	            for item in plan.items:
+   246	                file_name = gen_file()
+   247	                tasks.append((ckpt_path / file_name, file_name, [item]))
+   248	        logger.debug("Rank %s writes its checkpoint into %s files", dist.get_rank(), len(tasks))
+   249	
+   250	        # Prepare storage items.
+   251	        byte_data_item_writes, tensor_data_item_writes, file_path_names = self.prepare_model_optim_state(
+   252	            ckpt_name,
+   253	            framework_name,
+   254	            suffix,
+   255	            tasks,
+   256	            planner,
+   257	        )
+   258	
+   259	        # Submit the tasks.
+   260	        store_futures = []
+   261	        for byte_data_item, tensor_data_item, file_path_name in zip(
+   262	            byte_data_item_writes, tensor_data_item_writes, file_path_names
+   263	        ):
+   264	            file_path, storage_key = file_path_name
+   265	            worker_args = (file_path, storage_key, byte_data_item, tensor_data_item, self.sync_files)
+   266	            curr_future = executor.submit(_write_files_per_proc_pipe, *worker_args)
+   267	            store_futures.append(curr_future)
+   268	
+   269	        # Record current futures.
+   270	        self.set_io_futures(ckpt_name, framework_name, suffix, new_futures=store_futures)
+   271	
+   272	        if not async_io:
+   273	            logger.debug("Start waiting for storing futures (serialization + save)")
+   274	            future_wait_start = time.time()
+   275	            self.sync_io_futures(ckpt_name, framework_name, suffix)
+   276	            future_wait_time = time.time() - future_wait_start
+   277	            logger.debug("End waiting for storing futures. Time cost: %s s", future_wait_time)
+   278	        return store_futures
+   279	
+   280	    def store_extra_state(
+   343	def _write_files_per_proc_pipe(
+   344	    file_path: Path,
+   345	    storage_key: str,
+   346	    byte_data_item: List[Tuple[io.BytesIO, WriteItem]],
+   347	    tensor_data_item: List[Tuple[torch.Tensor, WriteItem]],
+   348	    use_fsync: bool,
+   349	) -> List[WriteResult]:
+   350	    """
+   351	    Write byte and tensor data to a local file.
+   352	
+   353	    This function is responsible for writing byte and tensor data to a specified file.
+   354	    It first writes the byte data directly to the file and then serializes and writes the tensor data.
+   355	    If the `use_fsync` parameter is set to True, it ensures that all data is written to the disk.
+   356	
+   357	    Args:
+   358	        file_path (Path): The path to the file where the data will be written.
+   359	        storage_key (str): The storage key associated with the data.
+   360	        byte_data_item (List[Tuple[io.BytesIO, WriteItem]]): A list of byte data items to be written.
+   361	        tensor_data_item (List[Tuple[torch.Tensor, WriteItem]]): A list of tensor data items to be written.
+   362	        use_fsync (bool): Whether to use `os.fsync` to ensure data is written to disk.
+   363	
+   364	    Returns:
+   365	        List[WriteResult]: A list of write results for each data item written to the file.
+   366	    """
+   367	    write_results = []
+   368	    try:
+   369	        with open(file_path, "wb") as stream:
+   370	            # For byte data, directly write byte data.
+   371	            for write_data, write_item in byte_data_item:
+   372	                content = write_data.getbuffer()
+   373	                result = _write_bytes_to_file(stream, content, write_item, storage_key)
+   374	                write_results.append(result)
+   375	            # For tensor data, perform serialization in process then do saving in the threadpool.
+   376	            for write_data, write_item in tensor_data_item:
+   377	                metadata, storagedata = _serialize_tensor(write_data)
+   378	                result = _write_tensor_to_file(stream, metadata, storagedata, write_item, storage_key)
+   379	                write_results.append(result)
+   380	            if use_fsync:
+   381	                os.fsync(stream.fileno())
+   382	        return write_results
+   383	    except Exception as e:
+   384	        logger.error(
+   385	            "[rank-%s] Error occurred when storing to local ckpt file: %s, exception: %s, this exception will be handled and "
+   386	            "will not interrupt the training process",
+   387	            dist.get_rank(),
+   388	            file_path,
+   389	            e,
+   390	        )
+   391	        raise RuntimeError(e)
+   392	
+   393	
+   394	def _write_extra_file(file_path: Path, state_dict) -> bool:
+   395	    """
+   396	    Write the extra state dictionary to a local file.
+   397	
+   398	    This function is responsible for writing the provided state dictionary to a specified file.
+   399	    It uses `torch.save` with `pickle_protocol=4` to avoid issues when saving checkpoints larger than 4GB.
+   400	    If an exception occurs during the writing process, it logs the error and re-raises it as a `RuntimeError`.
+   401	
+   402	    Args:
+   403	        file_path (Path): The path to the file where the state dictionary will be written.
+   404	        state_dict: The state dictionary to be written to the file.
+   405	
+   406	    Returns:
+   407	        bool: True if the state dictionary was successfully written to the file, otherwise raises an exception.
+   408	    """
+   409	    try:
+   410	        # use pickle_protocol=4 to avoid the problem that ckpt cannot be saved if it exceeds 4GB
+   411	        torch.save(state_dict, file_path, pickle_protocol=4)
+   412	        return True
+   413	    except Exception as e:
+   414	        logger.error(
+   415	            "[rank-%s] Error occurred when storing to local ckpt file: %s, exception: %s, this exception will be handled and "
+   416	            "will not interrupt the training process",
+   417	            dist.get_rank(),
+   418	            file_path,
+   419	            e,
+   420	        )
+   421	        raise RuntimeError(e)
+   422	
+   423	
+   424	def _result_from_write_item(
+   425	    item: WriteItem,
+   426	    size_in_bytes: int,
+   427	    byte_metadata: _StorageInfo,
+   428	    tensor_metadata: bytes = None,
+   429	) -> WriteResult:
+   430	    return WriteResult(
+   431	        index=item.index,
+   432	        size_in_bytes=size_in_bytes,
+   433	        byte_metadata=byte_metadata,
+   434	        tensor_metadata=tensor_metadata,
+   435	    )
+   436	
+   437	
+   438	def _item_size(item: WriteItem) -> int:
+   439	    size = 1
+   440	    assert item.tensor_data is not None
+   441	    # Can't use math.prod as PT needs to support older python.
+   442	    for s in item.tensor_data.size:
+   443	        size *= s
+   444	
+   445	    dtype = item.tensor_data.properties.dtype
+   446	    return size * torch._utils._element_size(dtype)
+   447	
+   448	
+   449	def _split_by_size_and_type(bins, items: List[WriteItem]) -> List[List[WriteItem]]:
+   450	    """
+   451	    Split a list of WriteItem objects into multiple buckets based on their type and size.
+   452	
+   453	    This function takes a list of WriteItem objects and distributes them across a specified number of bins.
+   454	    It first separates the items into two groups: byte data and tensor data. The byte data items are evenly
+   455	    distributed among the bins, while the tensor data items are sorted by size and placed in the bin with
+   456	    the smallest total size.
+   457	
+   458	    Args:
+   459	        bins (int): The number of bins to split the items into.
+   460	        items (List[WriteItem]): A list of WriteItem objects to be split.
+   461	
+   462	    Returns:
+   463	        List[List[WriteItem]]: A list of lists, where each inner list represents a bin containing a subset of WriteItem objects.
+   464	    """
+   465	    if bins == 1:
+   466	        return [items]
+   467	
+   468	    bytes_w = [wi for wi in items if wi.type == WriteItemType.BYTE_IO]
+   469	    tensor_w = [wi for wi in items if wi.type != WriteItemType.BYTE_IO]
+   470	
+   471	    buckets: List[List[WriteItem]] = [[] for _ in range(bins)]
+   472	    bucket_sizes = [0 for _ in range(bins)]
+   473	
+   474	    tensor_w.sort(key=_item_size, reverse=True)
+   475	
+   476	    for i, wi in enumerate(bytes_w):
+   477	        buckets[i % bins].append(wi)
+   478	
+   479	    for wi in tensor_w:
+   480	        # TODO replace with headq.
+   481	        idx = min(enumerate(bucket_sizes), key=lambda x: x[1])[0]
+   482	        buckets[idx].append(wi)
+   483	        bucket_sizes[idx] += _item_size(wi)
+   484	
+   485	    return buckets
+   486	
+   487	
+   488	def _write_bytes_to_file(stream, content: bytes, write_item: WriteItem, storage_key: str) -> WriteResult:
+   489	    offset = stream.tell()
+   490	    stream.write(content)
+   491	    length = stream.tell() - offset
+   492	    return _result_from_write_item(write_item, length, _StorageInfo(storage_key, offset, length))
+   493	
+   494	
+   495	def _write_tensor_to_file(
+   496	    stream,
+   497	    metadata: bytes,
+   498	    storagedata: bytes,
+   499	    write_item: WriteItem,
+   500	    storage_key: str,
+   501	) -> WriteResult:
+   502	    offset = stream.tell()
+   503	    stream.write(storagedata)
+   504	    length = stream.tell() - offset
+   505	    return _result_from_write_item(write_item, length, _StorageInfo(storage_key, offset, length), metadata)

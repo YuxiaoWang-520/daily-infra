@@ -1,0 +1,61 @@
+   115	        loaded_tensors[shard_id] = tensor
+   116	    return tensor, orig_device
+   117	
+   118	
+   119	T = TypeVar("T")
+   120	
+   121	
+   122	def distribute_shards_to_ranks(
+   123	    shard_to_ranks: Dict[T, List[int]],
+   124	    shard_to_size: Dict[T, int],
+   125	    num_ranks: int,
+   126	    cross_parallelization_group_loads: Set[T],
+   127	) -> Dict[T, int]:
+   128	    """Computes uniform distribution of workload across ranks, based on sizes.
+   129	
+   130	    Currently, the assignment is greedy, based on:
+   131	    1. Cross-parallelization group dependencies (shards with main rank in another group
+   132	       are assigned at the end to make sure the distribution for load and save
+   133	       is as similar as possible).
+   134	    2. Secondly, the coverage of each shard
+   135	        (how many ranks the shard is available on; lower coverage is assigned first)
+   136	    3. Then, the size of each shard (larger size is assigned first)
+   137	    4. Finally, shard id for differentiation.
+   138	
+   139	    Last step is added because we rely on the fact that
+   140	    the assignment is deterministic on all ranks.
+   141	
+   142	    Args:
+   143	        shard_to_ranks (Dict[T, List[int]]): mapping of rank access to shards
+   144	        shard_to_size (Dict[T, int]): sizes of each shard
+   145	        num_ranks (int): number of ranks in the parallelization group
+   146	        cross_parallelization_group_loads (Set[T]): Shards to load that are not in the main replica
+   147	
+   148	    Returns (Dict[T, int]): assignment of shard to rank (which rank should do the work
+   149	        to achieve maximal uniformity)
+   150	    """
+   151	    shard_to_ranks = {k: tuple(v) for k, v in shard_to_ranks.items()}
+   152	    shard_to_saving_rank = {}
+   153	    rank_sizes = [(0, rank) for rank in range(num_ranks)]
+   154	
+   155	    # start from tensors of lowest coverage, then go by tensor size from largest (hence minus size)
+   156	    for shard_id, shard_ranks in sorted(
+   157	        shard_to_ranks.items(),
+   158	        key=lambda sh_id_ranks: (
+   159	            # 0 if rank is not in cross_parallelization_group_loads
+   160	            # which means it has higher priority
+   161	            int(sh_id_ranks[0] in cross_parallelization_group_loads),
+   162	            len(sh_id_ranks[1]),
+   163	            -shard_to_size[sh_id_ranks[0]],
+   164	            sh_id_ranks[0],
+   165	        ),
+   166	    ):
+   167	        # assign greedily to the least occupied rank
+   168	        size, rank = min((size, rank) for size, rank in rank_sizes if rank in shard_ranks)
+   169	
+   170	        shard_to_saving_rank[shard_id] = rank
+   171	        rank_sizes[rank] = (size + shard_to_size[shard_id], rank)
+   172	
+   173	    logger.debug(f"distribute_shards_to_ranks distribution: {rank_sizes}")
+   174	
+   175	    return shard_to_saving_rank

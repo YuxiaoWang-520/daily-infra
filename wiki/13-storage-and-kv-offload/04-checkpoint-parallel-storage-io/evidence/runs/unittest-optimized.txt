@@ -1,0 +1,13 @@
+test_atomic_checkpoint_dir_bucketing_and_metadata (test_answers.TestBalancingTailLatencyAndAtomicCommit.test_atomic_checkpoint_dir_bucketing_and_metadata) ... ok
+test_dp_dedup_lowest_rank_vs_worst_fit (test_answers.TestBalancingTailLatencyAndAtomicCommit.test_dp_dedup_lowest_rank_vs_worst_fit) ... ok
+test_tail_latency_amplification_and_backpressure (test_answers.TestBalancingTailLatencyAndAtomicCommit.test_tail_latency_amplification_and_backpressure) ... ok
+test_lustre_unaligned_shared_vs_aligned_and_private (test_answers.TestStripingAndStorageLimits.test_lustre_unaligned_shared_vs_aligned_and_private) ... ok
+test_s3_multipart_constraints_and_prefix_distribution (test_answers.TestStripingAndStorageLimits.test_s3_multipart_constraints_and_prefix_distribution) ... ok
+test_striping_validation_rejects_bool_and_invalid (test_answers.TestStripingAndStorageLimits.test_striping_validation_rejects_bool_and_invalid) ... ok
+test_tensor_slice_edge_dtypes_empty_and_inference_mode (test_answers.TestStripingAndStorageLimits.test_tensor_slice_edge_dtypes_empty_and_inference_mode) ... ok
+test_tensor_slice_write_amplification_eliminated (test_answers.TestStripingAndStorageLimits.test_tensor_slice_write_amplification_eliminated) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.087s
+
+OK

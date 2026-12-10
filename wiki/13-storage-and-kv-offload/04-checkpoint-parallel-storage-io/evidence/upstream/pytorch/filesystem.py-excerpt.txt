@@ -1,0 +1,398 @@
+   280	
+   281	        return (transform_to, [ex.get_descriptor() for ex in reversed(self.extensions)])
+   282	
+   283	
+   284	def _item_size(item: WriteItem) -> int:
+   285	    size = 1
+   286	    if item.tensor_data is None:
+   287	        raise AssertionError("WriteItem tensor_data must not be None")
+   288	    # can't use math.prod as PT needs to support older python
+   289	    for s in item.tensor_data.size:
+   290	        size *= s
+   291	
+   292	    dtype = item.tensor_data.properties.dtype
+   293	    return size * torch._utils._element_size(dtype)
+   294	
+   295	
+   296	def _split_by_size_and_type(bins: int, items: list[WriteItem]) -> list[list[WriteItem]]:
+   297	    if bins == 1:
+   298	        return [items]
+   299	
+   300	    bytes_w = [wi for wi in items if wi.type == WriteItemType.BYTE_IO]
+   301	    tensor_w = [wi for wi in items if wi.type != WriteItemType.BYTE_IO]
+   302	
+   303	    buckets: list[list[WriteItem]] = [[] for _ in range(bins)]
+   304	    bucket_sizes = [0 for _ in range(bins)]
+   305	
+   306	    tensor_w.sort(key=_item_size, reverse=True)
+   307	
+   308	    for i, wi in enumerate(bytes_w):
+   309	        buckets[i % bins].append(wi)
+   310	
+   311	    for wi in tensor_w:
+   312	        # TODO replace with heapq
+   313	        idx = min(enumerate(bucket_sizes), key=operator.itemgetter(1))[0]
+   314	        buckets[idx].append(wi)
+   315	        bucket_sizes[idx] += _item_size(wi)
+   316	
+   317	    return buckets
+   318	
+   319	
+   320	def _write_item(
+   321	    transforms: _StorageWriterTransforms,
+   322	    stream: io.IOBase,
+   323	    data: io.BytesIO | torch.Tensor,
+   324	    write_item: WriteItem,
+   325	    storage_key: str,
+   326	    serialization_format: SerializationFormat,
+   327	) -> WriteResult:
+   328	    offset = stream.tell()
+   329	
+   330	    (transform_to, transform_descriptors) = transforms.transform_save_stream(
+   331	        write_item, stream
+   332	    )
+   333	
+   334	    if write_item.type == WriteItemType.BYTE_IO:
+   335	        if not isinstance(data, io.BytesIO):
+   336	            raise AssertionError("Data must be io.BytesIO for BYTE_IO write items")
+   337	        transform_to.write(data.getbuffer())
+   338	    else:
+   339	        if not isinstance(data, torch.Tensor):
+   340	            raise AssertionError(
+   341	                "Data must be torch.Tensor for non-BYTE_IO write items"
+   342	            )
+   343	        if data.device != torch.device("cpu"):
+   344	            raise AssertionError("Tensor must be on CPU device")
+   345	        if serialization_format == SerializationFormat.TORCH_SAVE:
+   346	            torch.save(data, transform_to)
+   347	
+   348	    transform_to.close()
+   349	
+   350	    if serialization_format == SerializationFormat.TORCH_SAVE or isinstance(
+   351	        data, io.BytesIO
+   352	    ):
+   353	        length = stream.tell() - offset
+   354	    else:
+   355	        length = data.numel() * data.element_size()
+   356	
+   357	    # For consistency with earlier versions, leave this field out of the
+   358	    # metadata if there are no extensions.
+   359	    info_transform_descriptors = (
+   360	        None if len(transform_descriptors) == 0 else transform_descriptors
+   361	    )
+   362	
+   363	    return WriteResult(
+   364	        index=write_item.index,
+   365	        size_in_bytes=length,
+   366	        storage_data=_StorageInfo(
+   367	            storage_key,
+   368	            offset,
+   369	            length,
+   370	            transform_descriptors=info_transform_descriptors,
+   371	        ),
+   372	    )
+   373	
+   374	
+   375	def _write_files_from_queue(
+   376	    create_stream: Callable,
+   377	    file_queue: queue.Queue,
+   378	    result_queue: queue.Queue,
+   379	    planner: SavePlanner,
+   380	    transforms: _StorageWriterTransforms,
+   381	    inflight_threshhold: int,
+   382	    use_fsync: bool,
+   383	    thread_count: int,
+   384	    serialization_format: SerializationFormat,
+   385	) -> None:
+   386	    try:
+   387	        while True:
+   388	            file_name, storage_key, write_items = file_queue.get_nowait()
+   389	            loader: _TensorLoader
+   390	
+   391	            custom_backend_name = torch._C._get_privateuse1_backend_name()
+   392	            custom_device_mod = getattr(torch, custom_backend_name, None)
+   393	
+   394	            # TODO: Using the OverlappingCpuLoader with multiple threads creates significant
+   395	            # performance degradation, observed as being related to cuda stream syncs. We
+   396	            # should try to fix this and use _OverlappingCpuLoader for all threaded cases
+   397	            if (
+   398	                thread_count == 1
+   399	                and (
+   400	                    torch.cuda.is_available()
+   401	                    or (custom_device_mod and custom_device_mod.is_available())
+   402	                )
+   403	                and inflight_threshhold > 0
+   404	            ):
+   405	                loader = _OverlappingCpuLoader(
+   406	                    planner.resolve_data,
+   407	                    inflight_threshhold=inflight_threshhold,
+   408	                )
+   409	            else:
+   410	                loader = _SerialCpuLoader(
+   411	                    planner.resolve_data,
+   412	                )
+   413	
+   414	            tensor_w = [wi for wi in write_items if wi.type != WriteItemType.BYTE_IO]
+   415	            for write_item in tensor_w:
+   416	                loader.add(_item_size(write_item), write_item)
+   417	            loader.start_loading()
+   418	
+   419	            bytes_w = [wi for wi in write_items if wi.type == WriteItemType.BYTE_IO]
+   420	            write_results = []
+   421	
+   422	            with create_stream(file_name, "wb") as stream:
+   423	                for write_item in bytes_w:
+   424	                    data = planner.resolve_data(write_item)
+   425	                    write_results.append(
+   426	                        _write_item(
+   427	                            transforms,
+   428	                            stream,
+   429	                            data,
+   430	                            write_item,
+   431	                            storage_key,
+   432	                            serialization_format,
+   433	                        )
+   434	                    )
+   435	
+   436	                tensor_dict = {}
+   437	                metadata_dict = {}
+   438	                for tensor, write_item in loader.values():
+   439	                    if not tensor.is_cpu:
+   440	                        raise AssertionError("Tensor must be on CPU")
+   441	                    if serialization_format == SerializationFormat.SAFETENSORS:
+   442	                        # safetensors only serializes contiguous tensors, and a
+   443	                        # state_dict may hold views such as transposed weights.
+   444	                        tensor = tensor.contiguous()
+   445	                    write_results.append(
+   446	                        _write_item(
+   447	                            transforms,
+   448	                            stream,
+   449	                            tensor,
+   450	                            write_item,  # type: ignore[arg-type]
+   451	                            storage_key,
+   452	                            serialization_format,
+   453	                        )
+   454	                    )
+   455	                    tensor_dict[write_item.index.fqn] = tensor  # type: ignore[attr-defined]
+   456	                    metadata_dict[write_item.index.fqn] = {  # type: ignore[attr-defined]
+   457	                        "saved_offsets": write_item.tensor_data.chunk.offsets  # type: ignore[attr-defined]
+   458	                    }
+   459	
+   460	                if serialization_format == SerializationFormat.SAFETENSORS:
+   461	                    from safetensors.torch import save  # type: ignore[import-not-found]
+   462	
+   463	                    stream.write(
+   464	                        save(
+   465	                            tensor_dict,
+   466	                            metadata={
+   467	                                CUSTOM_METADATA_KEY: json.dumps(metadata_dict),
+   468	                                DCP_VERSION_KEY: str(HF_DCP_VERSION),
+   469	                                FORMAT_KEY: FORMAT_VALUE,
+   470	                            },
+   471	                        )
+   472	                    )
+   473	
+   474	                if use_fsync:
+   475	                    # Flush Python-level buffers (OS for local files, network for cloud storage) before fsync.
+   476	                    stream.flush()
+   477	                    try:
+   478	                        os.fsync(stream.fileno())
+   479	                    except (AttributeError, UnsupportedOperation) as e:
+   480	                        warnings.warn(
+   481	                            f"fsync not supported for this stream, relying on flush(): {e}"
+   482	                        )
+   483	                stream.close()
+   484	            result_queue.put(write_results)
+   485	    except queue.Empty:
+   486	        pass
+   630	        self.save_id = _generate_uuid()
+   631	        self.overwrite = overwrite
+   632	        self.transforms = _StorageWriterTransforms(_extensions)
+   633	        self.serialization_format = serialization_format
+   634	        self.rank: int | None = None
+   635	        self.use_collectives: bool = True
+   636	
+   637	    def reset(self, checkpoint_id: str | os.PathLike | None = None) -> None:
+   638	        if checkpoint_id:
+   639	            self.path = self.fs.init_path(checkpoint_id)
+   640	        self.save_id = _generate_uuid()
+   641	
+   642	    def set_up_storage_writer(
+   643	        self, is_coordinator: bool, *args: Any, **kwargs: Any
+   644	    ) -> None:
+   645	        self.rank = kwargs.get("rank")
+   646	        self.use_collectives = kwargs.get("use_collectives", True)
+   647	
+   648	    def _metadata_exists(self) -> bool:
+   649	        if self.use_collectives:
+   650	            # A global checkpoint metadata file
+   651	            metadata_path = self._get_metadata_path(rank=None)
+   652	        else:
+   653	            # A rank 0 specific metadata file if every rank has written its own metadata
+   654	            # Just looking for lowest rank metadata file is sufficient
+   655	            metadata_path = self._get_metadata_path(rank=0)
+   656	
+   657	        return self.fs.exists(metadata_path)
+   658	
+   659	    def prepare_local_plan(self, plan: SavePlan) -> SavePlan:
+   660	        self.fs.mkdir(self.path)
+   661	        if self._metadata_exists():
+   662	            if self.overwrite:
+   663	                warnings.warn(
+   664	                    f"Detected an existing checkpoint in {self.path}, overwriting since {self.overwrite=}."
+   665	                    " Past version 2.5 of PyTorch, `overwrite` will default to False. Set this variable to True to"
+   666	                    " maintain this functionality or False to raise when an existing checkpoint is found.",
+   667	                    stacklevel=2,
+   668	                )
+   669	            else:
+   670	                raise RuntimeError(f"Checkpoint already exists and {self.overwrite=}.")
+   671	
+   672	        if self.rank is not None and not self.use_collectives:
+   673	            plan = dataclasses.replace(
+   674	                plan, storage_data=_StoragePrefix(f"__{self.rank}_")
+   675	            )
+   676	
+   677	        return plan
+   678	
+   679	    def prepare_global_plan(self, plans: list[SavePlan]) -> list[SavePlan]:
+   680	        new_plans = [
+   681	            dataclasses.replace(plan, storage_data=_StoragePrefix(f"__{i}_"))
+   682	            if plan.storage_data is None
+   683	            else plan
+   684	            for i, plan in enumerate(plans)
+   685	        ]
+   686	        return new_plans
+   687	
+   688	    def write_data(
+   689	        self,
+   690	        plan: SavePlan,
+   691	        planner: SavePlanner,
+   692	    ) -> Future[list[WriteResult]]:
+   693	        storage_plan: _StoragePrefix = plan.storage_data
+   694	        file_count = 0
+   695	
+   696	        def gen_file():
+   697	            nonlocal file_count
+   698	            file_name = f"{storage_plan.prefix}{file_count}{DEFAULT_SUFFIX}"
+   699	            file_count += 1
+   700	            return file_name
+   701	
+   702	        file_queue: queue.Queue = queue.Queue()
+   703	        if self.single_file_per_rank:
+   704	            for bucket in _split_by_size_and_type(self.thread_count, plan.items):
+   705	                file_name = gen_file()
+   706	                path = self.fs.concat_path(self.path, file_name)
+   707	                file_queue.put((path, file_name, bucket))
+   708	        else:
+   709	            for item in plan.items:
+   710	                file_name = gen_file()
+   711	                path = self.fs.concat_path(self.path, file_name)
+   712	                file_queue.put((path, file_name, [item]))
+   713	
+   714	        return self._write_data(planner, file_queue)
+   715	
+   716	    def _write_data(
+   717	        self,
+   718	        planner: SavePlanner,
+   719	        file_queue: queue.Queue,
+   720	    ) -> Future[list[WriteResult]]:
+   721	        result_queue: queue.Queue = queue.Queue()
+   722	
+   723	        threads = []
+   724	        for _ in range(1, self.thread_count):
+   725	            t = threading.Thread(
+   726	                target=_write_files_from_queue,
+   727	                args=(
+   728	                    self.fs.create_stream,
+   729	                    file_queue,
+   730	                    result_queue,
+   731	                    planner,
+   732	                    self.transforms,
+   733	                    self.per_thread_copy_ahead,
+   734	                    self.sync_files,
+   735	                    self.thread_count,
+   736	                    self.serialization_format,
+   737	                ),
+   738	            )
+   739	            t.start()
+   740	            threads.append(t)
+   741	
+   742	        _write_files_from_queue(
+   743	            create_stream=self.fs.create_stream,
+   744	            file_queue=file_queue,
+   745	            result_queue=result_queue,
+   746	            planner=planner,
+   747	            transforms=self.transforms,
+   748	            inflight_threshhold=self.per_thread_copy_ahead,
+   749	            use_fsync=self.sync_files,
+   750	            thread_count=self.thread_count,
+   751	            serialization_format=self.serialization_format,
+   752	        )
+   753	
+   754	        for t in threads:
+   755	            t.join()
+   756	
+   757	        res = []
+   758	        try:
+   759	            while True:
+   760	                res += result_queue.get_nowait()
+   761	        except queue.Empty:
+   762	            fut: Future[list[WriteResult]] = Future()
+   763	            fut.set_result(res)
+   764	            return fut
+   765	
+   766	    def finish(self, metadata: Metadata, results: list[list[WriteResult]]) -> None:
+   767	        metadata.version = CURRENT_DCP_VERSION
+   768	
+   769	        storage_md = {}
+   770	        for wr_list in results:
+   771	            storage_md.update({wr.index: wr.storage_data for wr in wr_list})
+   772	        metadata.storage_data = storage_md
+   773	
+   774	        metadata.storage_meta = self.storage_meta()
+   775	        tmp_filename = (
+   776	            f"__{self.rank}{_metadata_fn}.tmp"
+   777	            if not self.use_collectives and self.rank is not None
+   778	            else f"{_metadata_fn}.tmp"
+   779	        )
+   780	        tmp_path = cast(Path, self.fs.concat_path(self.path, tmp_filename))
+   781	        with self.fs.create_stream(tmp_path, "wb") as metadata_file:
+   782	            pickle.dump(metadata, metadata_file)
+   783	            if self.sync_files:
+   784	                # Flush Python-level buffers (OS for local files, network for cloud storage) before fsync.
+   785	                metadata_file.flush()
+   786	                try:
+   787	                    os.fsync(metadata_file.fileno())
+   788	                except (AttributeError, UnsupportedOperation) as e:
+   789	                    warnings.warn(
+   790	                        f"fsync not supported for this stream, relying on flush(): {e}"
+   791	                    )
+   792	
+   793	        # delete in-case other checkpoints were present.
+   794	        if not self.use_collectives and self.rank is not None:
+   795	            metadata_path = self._get_metadata_path(self.rank)
+   796	        else:
+   797	            metadata_path = self._get_metadata_path()
+   798	
+   799	        if self.fs.exists(metadata_path):
+   800	            self.fs.rm_file(metadata_path)
+   801	
+   802	        self.fs.rename(tmp_path, metadata_path)
+   803	
+   804	    def storage_meta(self) -> StorageMeta | None:
+   805	        return StorageMeta(checkpoint_id=self.checkpoint_id, save_id=self.save_id)
+   806	
+   807	    def _get_metadata_path(self, rank: int | None = None) -> os.PathLike:
+   808	        filename = f"{_metadata_fn}" if rank is None else f"__{rank}{_metadata_fn}"
+   809	        return cast(Path, self.fs.concat_path(self.path, filename))
+   810	
+   811	    @property
+   812	    def checkpoint_id(self) -> str | os.PathLike:
+   813	        """
+   814	        return the checkpoint_id that will be used to save the checkpoint.
+   815	        """
+   816	        return self.path
+   817	
+   818	    @classmethod
+   819	    def validate_checkpoint_id(cls, checkpoint_id: str | os.PathLike) -> bool:
+   820	        return FileSystem.validate_checkpoint_id(checkpoint_id)

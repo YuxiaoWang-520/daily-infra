@@ -1,0 +1,72 @@
+  1799	CoTryTask<void> StorageClientImpl::batchWriteWithoutRetry(ClientRequestContext &requestCtx,
+  1800	                                                          const std::vector<WriteIO *> &writeIOs,
+  1801	                                                          const flat::UserInfo &userInfo,
+  1802	                                                          const WriteOptions &options) {
+  1803	  // collect target/chain infos
+  1804	
+  1805	  TargetSelectionOptions targetSelectionOptions = options.targetSelection();
+  1806	  targetSelectionOptions.set_mode(options.targetSelection().mode() == TargetSelectionMode::Default
+  1807	                                      ? TargetSelectionMode::HeadTarget
+  1808	                                      : options.targetSelection().mode());
+  1809	
+  1810	  std::shared_ptr<hf3fs::client::RoutingInfo const> routingInfo = getCurrentRoutingInfo();
+  1811	  auto targetedIOs = selectRoutingTargetForOps(requestCtx, routingInfo, targetSelectionOptions, writeIOs);
+  1812	
+  1813	  // select storage target for each IO and group by node id
+  1814	
+  1815	  auto batches = groupOpsByNodeId(requestCtx,
+  1816	                                  targetedIOs,
+  1817	                                  config_.traffic_control().write().max_batch_size(),
+  1818	                                  config_.traffic_control().write().max_batch_bytes(),
+  1819	                                  config_.traffic_control().write().random_shuffle_requests());
+  1820	
+  1821	  // create batch write request and communicate with storage service
+  1822	
+  1823	  auto sendReq =
+  1824	      [&, this](size_t batchIndex, const NodeId &nodeId, const std::vector<WriteIO *> &batchIOs) -> CoTask<bool> {
+  1825	    SemaphoreGuard perServerReq(*writeConcurrencyLimit_.getPerServerSemaphore(nodeId));
+  1826	    co_await perServerReq.coWait();
+  1827	
+  1828	    SemaphoreGuard concurrentReq(writeConcurrencyLimit_.getConcurrencySemaphore());
+  1829	    co_await concurrentReq.coWait();
+  1830	
+  1831	    if (!isLatestRoutingInfo(routingInfo, batchIOs)) {
+  1832	      setErrorCodeOfOps(batchIOs, StorageClientCode::kRoutingVersionMismatch);
+  1833	      co_return false;
+  1834	    }
+  1835	
+  1836	    if (!allocateChannelsForOps(chanAllocator_, batchIOs, false /*reallocate*/)) {
+  1837	      XLOGF(WARN,
+  1838	            "Cannot allocate channel ids for {} write IOs, first IO {}",
+  1839	            batchIOs.size(),
+  1840	            fmt::ptr(batchIOs.front()));
+  1841	      setErrorCodeOfOps(batchIOs, StorageClientCode::kResourceBusy);
+  1842	      co_return false;
+  1843	    }
+  1844	
+  1845	    // log the waiting time before communication starts
+  1846	    requestCtx.logWaitingTime();
+  1847	
+  1848	    auto statusCode =
+  1849	        co_await sendWriteRequestsSequentially(requestCtx, batchIOs, routingInfo, nodeId, userInfo, options);
+  1850	
+  1851	    co_return bool(statusCode);
+  1852	  };
+  1853	
+  1854	  bool parallelProcessing = config_.traffic_control().write().process_batches_in_parallel();
+  1855	  co_await processBatches<WriteIO>(batches, sendReq, parallelProcessing);
+  1856	
+  1857	  co_return Void{};
+  1858	}
+  1859	
+  1860	CoTryTask<void> StorageClientImpl::sendWriteRequest(ClientRequestContext &requestCtx,
+  1861	                                                    WriteIO *writeIO,
+  1862	                                                    const hf3fs::flat::NodeInfo &nodeInfo,
+  1863	                                                    const flat::UserInfo &userInfo,
+  1864	                                                    const WriteOptions &options) {
+  1865	  // create write request and communicate with storage service
+  1866	
+  1867	  hf3fs::storage::VersionedChainId vChainId{writeIO->routingTarget.chainId,
+  1868	                                            hf3fs::storage::ChainVer(writeIO->routingTarget.chainVer)};
+  1869	  hf3fs::storage::GlobalKey key{vChainId, hf3fs::storage::ChunkId(writeIO->chunkId)};
+  1870	

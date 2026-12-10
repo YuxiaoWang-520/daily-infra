@@ -1,0 +1,111 @@
+    45	
+    46	class FullyParallelSaveStrategyWrapper:
+    47	    """Wraps arbitrary strategy and distributes the save during `save`.
+    48	
+    49	    The save distribution happens without any *data* communication.
+    50	    Only the *metadata* is exchanged and based on data replication on different
+    51	    ranks, we try to distribute the save as uniformly as possible.
+    52	
+    53	    This wrapper assumes, that setting `replica_id` to 0 will make the
+    54	    underlying strategy do the saving on current rank. All the other `replica_id`s
+    55	    are set to 1.
+    56	
+    57	    Currently, the save distribution is realized with a greedy algorithm
+    58	    described in `distribute_shards_to_ranks`.
+    59	
+    60	    Args:
+    61	        strategy (TorchDistSaveShardedStrategy): base strategy to wrap
+    62	        parallelization_group (ProcessGroup, optional): process group to use for save
+    63	            distribution. Note that this doesn't have to match exactly the
+    64	            data distribution, but should cover the replication pattern
+    65	            to maximize performance. Defaults to the whole world.
+    66	        do_cache_distribution (bool, optional): whether to cache the save distribution
+    67	            from previous calls. Should be set to True only if the state dict
+    68	            structure between the calls is always the same. Defaults to True.
+    69	    """
+    70	
+    71	    def __init__(
+    72	        self,
+    73	        strategy: TorchDistSaveShardedStrategy,
+    74	        parallelization_group: Optional[torch.distributed.ProcessGroup] = None,
+    75	        do_cache_distribution: bool = False,
+    76	        backend: str = "torch_dist",
+    77	        version: int = 1,
+    78	        validate_access_integrity: bool = True,
+    79	        pg_cache_path: Optional[str] = None,
+    80	        pg_cache_create: bool = False,
+    81	    ):
+    82	        """ """
+    83	        self.base_strategy = strategy
+    84	        if parallelization_group is None:
+    85	            parallelization_group = torch.distributed.group.WORLD
+    86	        self.parallelization_group = parallelization_group
+    87	        self.do_cache_distribution = do_cache_distribution
+    88	        self.backend = backend
+    89	        self.version = version
+    90	        # When False, skip the first-save sharding-integrity validation (its
+    91	        # determine_global_metadata all_gather_object). Mirrors the
+    92	        # validate_access_integrity used by dist_checkpointing.save, so
+    93	        # --no-ckpt-load-validate-sharding-integrity skips *both* save-side
+    94	        # validation collectives, not just the one in save_preprocess.
+    95	        self.validate_access_integrity = validate_access_integrity
+    96	        # PG-collective caching (see determine_main_replica_uniform_distribution).
+    97	        # When pg_cache_path is set and pg_cache_create is False, the save
+    98	        # distribution is read from disk and the all_gather_object is skipped.
+    99	        self.pg_cache_path = pg_cache_path
+   100	        self.pg_cache_create = pg_cache_create
+   101	
+   102	        self.cached_distribution: Optional[ShardDistribution] = None
+   103	
+   104	    def async_save(self, sharded_state_dict: ShardedStateDict, checkpoint_dir: Path):
+   105	        """ """
+   106	        self.apply_saving_parallelization(sharded_state_dict)
+   107	        return self.base_strategy.async_save(sharded_state_dict, checkpoint_dir)
+   108	
+   109	    def save(self, sharded_state_dict: ShardedStateDict, checkpoint_dir: Path):
+   110	        """ """
+   111	        self.apply_saving_parallelization(sharded_state_dict)
+   112	        return self.base_strategy.save(sharded_state_dict, checkpoint_dir)
+   113	
+   114	    def apply_saving_parallelization(self, sharded_state_dict: ShardedStateDict) -> None:
+   115	        """Distributes the save across ranks by exchanging metadata.
+   116	
+   117	        Exchanges metadata from the state dict and computes the uniform
+   118	        (as close as possible) distribution of saves among the ranks.
+   119	
+   120	        If `self.do_cache_distribution` is True, caches the distribution between
+   121	        the calls and subsequent distributions happen without any inter-rank
+   122	        communication.
+   123	
+   124	        Args:
+   125	            sharded_state_dict (ShardedStateDict): state dict to distribute the saving
+   126	
+   127	        Returns: None
+   128	        """
+   129	        start = time()
+   130	        if self.do_cache_distribution and self.cached_distribution is not None:
+   131	            logger.debug(f'Apply *cached* save parallelization')
+   132	            precomputed_distribution = self.cached_distribution
+   133	        else:
+   134	            logger.debug(f'Apply save parallelization')
+   135	            precomputed_distribution = determine_main_replica_uniform_distribution(
+   136	                sharded_state_dict,
+   137	                self.parallelization_group,
+   138	                pg_cache_path=self.pg_cache_path,
+   139	                pg_cache_create=self.pg_cache_create,
+   140	            )
+   141	
+   142	        distribute_main_replicas_with_precomputed_distribution(
+   143	            sharded_state_dict, self.parallelization_group, precomputed_distribution
+   144	        )
+   145	        # In cache-read mode the user vouches for a matching config/world size,
+   146	        # so we also skip this first-save integrity check — it triggers its own
+   147	        # collective (determine_global_metadata), which would defeat the purpose
+   148	        # of skipping the distribution all_gather.
+   149	        pg_cache_read = self.pg_cache_path is not None and not self.pg_cache_create
+   150	        if (
+   151	            self.cached_distribution is None
+   152	            and not pg_cache_read
+   153	            and self.validate_access_integrity
+   154	        ):
+   155	            # First time applying the parallelization

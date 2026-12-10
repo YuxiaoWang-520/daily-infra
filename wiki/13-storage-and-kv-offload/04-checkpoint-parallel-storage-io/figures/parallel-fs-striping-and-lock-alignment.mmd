@@ -1,0 +1,28 @@
+flowchart TB
+  subgraph Bad["反模式：共享文件未对齐或单张量碎文件"]
+    direction LR
+    R0["Rank 0 写 0–3 MiB"] --> S0["Stripe 0 OST0: 0–4 MiB"]
+    R1["Rank 1 写 3–6 MiB"] --> S0
+    R1 --> S1["Stripe 1 OST1: 4–8 MiB"]
+    R2["Rank 2 写 6–9 MiB"] --> S1
+    R2 --> S2["Stripe 2 OST2: 8–12 MiB"]
+    S0 -. "LDLM 范围锁撤销与重授乒乓" .-> S1
+  end
+
+  subgraph GoodLustre["模式 A：Lustre/CPFS Rank 独立文件 + 合并分桶"]
+    direction LR
+    LR0["Rank 0 合并 1 个大文件<br/>stripe_count=1"] --> OST0["OST0 独占锁域<br/>0 次 LDLM 冲突"]
+    LR1["Rank 1 合并 1 个大文件<br/>stripe_count=1"] --> OST1["OST1 独占锁域<br/>0 次 LDLM 冲突"]
+  end
+
+  subgraph Good3FS["模式 B：DeepSeek 3FS USRBIO + CRAQ"]
+    direction LR
+    U["hf3fs_iov + hf3fs_ior 批提交<br/>PioV::chunkIo 按 2^k chunkSize 切分"] --> CH["ChainRange + MT19937 打散<br/>dynStripe 16→200"]
+    CH --> CRAQ["CRAQ 链式复制<br/>写全链强一致 + RTS 防 Incast"]
+  end
+
+  subgraph GoodObj["模式 C：S3/OSS Multipart + 哈希前缀"]
+    direction LR
+    P["对象切分 64 MiB Part<br/>5 MiB ≤ part ≤ 5 GiB, ≤10,000"] --> PRE["哈希前缀打散<br/>ckpt/step/{hh}/rank_r"]
+    PRE --> CMP["CompleteMultipartUpload<br/>原子提交 .metadata"]
+  end

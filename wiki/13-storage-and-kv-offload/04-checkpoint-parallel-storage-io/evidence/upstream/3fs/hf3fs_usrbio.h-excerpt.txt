@@ -1,0 +1,159 @@
+    15	// for data src/dst when writing to/reading from hf3fs storage
+    16	// also as the base buffer for ior
+    17	// however, if you already has a shared buffer, skip hf3fs_iovwrap() and go for hf3fs_iorwrap() directly
+    18	struct hf3fs_iov {
+    19	  uint8_t *base;
+    20	  hf3fs_iov_handle iovh;
+    21	
+    22	  char id[16];
+    23	  char mount_point[256];
+    24	  size_t size;
+    25	  size_t block_size;
+    26	  int numa;
+    27	};
+    28	
+    29	typedef void *hf3fs_ior_handle;
+    30	
+    31	// for submitting ios to/reaping results from hf3fs fuse
+    32	struct hf3fs_ior {
+    33	  struct hf3fs_iov iov;
+    34	  hf3fs_ior_handle iorh;
+    35	
+    36	  char mount_point[256];
+    37	  bool for_read;
+    38	  // io_depth > 0 to make the io worker to process io_depth ios each time
+    39	  // say when reading exactly one sample batch for training
+    40	  // == 0 to process all the prepared ios ASAP
+    41	  // notice that hf3fs_submit_ios() is just a last resort hint to the io worker
+    42	  // which may process prepared ios before they're submitted so long as it discovers them
+    43	  //  < 0 means to process ios ASAP but not more than -io_depth ios each time
+    44	  // in case there are too many ios to finish in a reasonable time
+    45	  int io_depth;
+    46	  int priority;
+    47	  int timeout;
+    48	  uint64_t flags;
+    49	};
+    50	
+    51	struct hf3fs_cqe {
+    52	  int32_t index;
+    53	  int32_t reserved;
+    54	  int64_t result;
+    55	  const void *userdata;
+    56	};
+    57	
+    58	// 1 for yes, 0 for no
+    59	bool hf3fs_is_hf3fs(int fd);
+    60	
+    61	// returns length of the mount point + 1 if it is a valid path on an hf3fs instance
+    62	// return -1 if it is not a valid path on an hf3fs instance
+    63	// if the returned size is larger than the size in args,
+    64	// the passed-in hf3fs_mount_point buffer is not long enough
+    65	int hf3fs_extract_mount_point(char *hf3fs_mount_point, int size, const char *path);
+    66	
+    67	// 0 for success, -errno for error
+    68	// iov ptr itself should be allocated by caller, it could be on either stack or heap
+    69	// the pointer hf3fs_mount_point will be copied into the corresponding field in hf3fs_iov
+    70	// it should not be too long
+    71	int hf3fs_iovcreate(struct hf3fs_iov *iov, const char *hf3fs_mount_point, size_t size, size_t block_size, int numa);
+    72	int hf3fs_iovopen(struct hf3fs_iov *iov,
+    73	                  const uint8_t id[16],
+    74	                  const char *hf3fs_mount_point,
+    75	                  size_t size,
+    76	                  size_t block_size,
+    77	                  int numa);
+    78	void hf3fs_iovunlink(struct hf3fs_iov *iov);
+    79	// iov ptr itself will not be freed
+    80	void hf3fs_iovdestroy(struct hf3fs_iov *iov);
+    81	
+    82	// the iovalloc is actually creating a shm and symlink into a virtual dir in hf3fs
+    83	// so the user may want to wrap an already registered shm (for any reason)
+    84	// iov ptr itself should be allocated by caller
+    85	// the wrapped iov cannot be destroyed by hf3fs_iovdestroy()
+    86	// the underlying base ptr should not be unmapped when the iov (or its corresponding ior) is still being used
+    87	int hf3fs_iovwrap(struct hf3fs_iov *iov,
+    88	                  void *base,
+    89	                  const uint8_t id[16],
+    90	                  const char *hf3fs_mount_point,
+    91	                  size_t size,
+    92	                  size_t block_size,
+    93	                  int numa);
+    94	
+    95	// calculate required memory size with wanted entries
+    96	// the calculated size can be used to create the underlying iov
+    97	size_t hf3fs_ior_size(int entries);
+    98	
+    99	// ior ptr itself should be allocated by caller, on either stack or heap
+   100	int hf3fs_iorcreate(struct hf3fs_ior *ior,
+   101	                    const char *hf3fs_mount_point,
+   102	                    int entries,
+   103	                    bool for_read,
+   104	                    int io_depth,
+   105	                    int numa);
+   106	int hf3fs_iorcreate2(struct hf3fs_ior *ior,
+   107	                     const char *hf3fs_mount_point,
+   108	                     int entries,
+   109	                     bool for_read,
+   110	                     int io_depth,
+   111	                     int priority,
+   112	                     int numa);
+   113	int hf3fs_iorcreate3(struct hf3fs_ior *ior,
+   114	                     const char *hf3fs_mount_point,
+   115	                     int entries,
+   116	                     bool for_read,
+   117	                     int io_depth,
+   118	                     int priority,
+   119	                     int timeout,
+   120	                     int numa);
+   121	
+   122	#define HF3FS_IOR_ALLOW_READ_UNCOMMITTED 1
+   123	#define HF3FS_IOR_FORBID_READ_HOLES 2
+   124	int hf3fs_iorcreate4(struct hf3fs_ior *ior,
+   125	                     const char *hf3fs_mount_point,
+   126	                     int entries,
+   127	                     bool for_read,
+   128	                     int io_depth,
+   129	                     int timeout,
+   130	                     int numa,
+   131	                     uint64_t flags);
+   132	
+   133	// ior ptr itself will not be freed
+   134	void hf3fs_iordestroy(struct hf3fs_ior *ior);
+   135	
+   136	// <= 0 for io-preppable file handle, errno for error
+   137	// fd has to be registered before used in hf3fs_prep_io()
+   138	// registered fds should not be closed, and even if it's closed, the old inode will still be used to prep io
+   139	// also, if a registered fd is closed, and a new fd with the same integer value is to be registered
+   140	// the registration will fail with an EINVAL
+   141	int hf3fs_reg_fd(int fd, uint64_t flags);
+   142	void hf3fs_dereg_fd(int fd);
+   143	
+   144	// report max number of entries in the ioring
+   145	int hf3fs_io_entries(const struct hf3fs_ior *ior);
+   146	
+   147	// >= 0 for io index, -errno for error
+   148	// this functioon is *NOT* thread safe!!!!!
+   149	// do not prepare io in the same ioring from different threads
+   150	// or the batches may be mixed and things may get ugly for *YOU*
+   151	// with such assumption, we don't waste time for the thread-safety
+   152	int hf3fs_prep_io(const struct hf3fs_ior *ior,
+   153	                  const struct hf3fs_iov *iov,
+   154	                  bool read,
+   155	                  void *ptr,
+   156	                  int fd,
+   157	                  size_t off,
+   158	                  uint64_t len,
+   159	                  const void *userdata);
+   160	// 0 for success, -errno for error
+   161	int hf3fs_submit_ios(const struct hf3fs_ior *ior);
+   162	// >= 0 for result count, -errno for error, may return fewer than ready, call again to make sure
+   163	int hf3fs_wait_for_ios(const struct hf3fs_ior *ior,
+   164	                       struct hf3fs_cqe *cqes,
+   165	                       int cqec,
+   166	                       int min_results,
+   167	                       const struct timespec *abs_timeout);
+   168	
+   169	int hf3fs_hardlink(const char *target, const char *link_name);
+   170	int hf3fs_punchhole(int fd, int n, const size_t *start, const size_t *end, size_t flags);
+   171	#ifdef __cplusplus
+   172	}
+   173	#endif

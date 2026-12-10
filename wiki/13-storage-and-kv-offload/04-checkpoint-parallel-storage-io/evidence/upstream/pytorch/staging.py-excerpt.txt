@@ -1,0 +1,180 @@
+     1	import os
+     2	import tempfile
+     3	from concurrent.futures import Future, ThreadPoolExecutor
+     4	from contextlib import nullcontext
+     5	from dataclasses import dataclass
+     6	from datetime import timedelta
+     7	from typing import Any, cast
+     8	from typing_extensions import deprecated, Protocol, runtime_checkable
+     9	
+    10	import torch
+    11	import torch.distributed as dist
+    12	from torch.distributed import ProcessGroup
+    13	from torch.distributed._state_dict_utils import _copy_state_dict, _create_cpu_state_dict
+    14	from torch.distributed.checkpoint._pg_transport import PGTransport
+    15	from torch.distributed.checkpoint._state_dict_stager import StateDictStager
+    16	from torch.distributed.checkpoint.metadata import STATE_DICT_TYPE
+    17	
+    18	
+    19	__all__ = ["AsyncStager", "BlockingAsyncStager", "DefaultStager", "StagingOptions"]
+    20	
+    21	"""
+    22	Experimental staging module for PyTorch Distributed Checkpointing.
+    23	This module provides advanced staging capabilities for checkpoints including:
+    24	- Asynchronous staging using ThreadPoolExecutor
+    25	- Pinned memory allocation for faster CPU-GPU transfers
+    26	- Shared memory support for multi-process scenarios
+    27	- Non-blocking CUDA operations with stream synchronization
+    28	- Caching of frequently used storages for efficient memory management
+    29	- Automatic resource cleanup and memory management
+    30	Classes:
+    31	    AsyncStager: Protocol defining the staging interface
+    32	    StagingOptions: Configuration dataclass for staging behavior
+    33	    DefaultStager: Default implementation with comprehensive staging features
+    34	    BlockingAsyncStager: Implementation of AsyncStager which stages the state_dict
+    35	    on CPU RAM and blocks until the copy is complete. Please use DefaultStager instead.
+    36	"""
+    37	
+    38	
+    39	@runtime_checkable
+    40	class AsyncStager(Protocol):
+    41	    """
+    42	    This protocol is meant to provide customization and extensibility for dcp.async_save, allowing users
+    43	    to customize how data is staged previous to executing the usual dcp.save path in parallel.
+    44	    The expected order of operations (concretely defined in `torch.distributed.state_dict_saver.async_save`)
+    45	    is the following:
+    46	
+    47	    1. AsyncStager.stage_data(state_dict):
+    48	        This call gives the AsyncStager the opportunity to 'stage'
+    49	        the state_dict. The expectation and purpose of staging in this context is to create a "training-safe"
+    50	        representation of the state dict, meaning that any updates to module data after staging is complete
+    51	        should not be reflected in the state dict returned from this method. For example, in the default
+    52	        case a copy of the entire state dict is created on CPU RAM and returned here, allowing users
+    53	        to continue training without risking changes to data which is being serialized.
+    54	
+    55	    2. dcp.save is called on the state_dict returned from stage in parallel. This call is responsible
+    56	        for serializing the state_dict and writing it to storage.
+    57	
+    58	    3. If AsyncStager.should_synchronize_after_execute is True, this method will be called immediately after
+    59	        the serialization thread starts and before returning from dcp.async_save. If this is set to False,
+    60	        the assumption is the user has defined a custom synchronization point for the purpose of further
+    61	        optimizing save latency in the training loop (for example, by overlapping staging with the
+    62	        forward/backward pass), and it is the respondsibility of the user to call `AsyncStager.synchronize_staging`
+    63	        at the appropriate time.
+    64	
+    65	    """
+    66	
+    67	    # default to True since the common case is to stage synchronously
+    68	    _synchronize_after_execute: bool = True
+    69	
+    70	    @property
+    71	    def should_synchronize_after_execute(self) -> bool:
+    72	        """
+    73	        Whether to synchronize after executing the stage.
+    74	        """
+    75	        return self._synchronize_after_execute
+    76	
+    77	    def stage(
+    78	        self, state_dict: STATE_DICT_TYPE
+    79	    ) -> Future[STATE_DICT_TYPE] | STATE_DICT_TYPE:
+    80	        """
+    81	        Returns a "staged" copy of `state_dict`. The expectation of the staged copy is that it is
+    82	        inoculated from any updates incurred after the stage call is complete.
+    83	        """
+    84	        raise NotImplementedError(
+    85	            f"{self.__class__.__name__} must implement stage method"
+    86	        )
+    87	
+    88	    @deprecated(
+    89	        "`synchronize_staging` is deprecated and will be removed in future versions."
+    90	        "Please use staging_future from AsyncSaveResponse instead.",
+    91	        category=FutureWarning,
+    92	    )
+    93	    def synchronize_staging(self) -> None:
+    94	        """
+    95	        In the case `stage` is async in some way, this method should be called to ensure staging
+    96	        is complete and it is safe to begin modifying the original `state_dict`
+    97	        """
+    98	
+    99	    def close(self) -> None:
+   100	        """
+   101	        Clean up all resources used by the stager.
+   102	        """
+   103	
+   104	
+   105	@dataclass
+   106	class StagingOptions:
+   107	    """
+   108	    Configuration options for checkpoint staging behavior.
+   109	
+   110	    Attributes:
+   111	        use_pinned_memory (bool): Enable pinned memory allocation for faster
+   112	            CPU-GPU transfers. Requires CUDA to be available. Default: True
+   113	        use_shared_memory (bool): Enable shared memory for multi-process
+   114	            scenarios. Useful when multiple processes need access to the
+   115	            same staged data. Default: True
+   116	        use_async_staging (bool): Enable asynchronous staging using a
+   117	            background thread pool. Allows overlapping computation with
+   118	            staging operations. Requires CUDA. Default: True
+   119	        use_non_blocking_copy (bool): Use non-blocking device memory
+   120	            copies with stream synchronization. Improves performance by
+   121	            allowing CPU work to continue during GPU transfers. Default: True
+   122	
+   123	    Note:
+   124	        CUDA-dependent features will raise exception if CUDA is not available.
+   125	    """
+   126	
+   127	    use_pinned_memory: bool = True
+   128	    use_shared_memory: bool = True
+   129	    use_async_staging: bool = True
+   130	    use_non_blocking_copy: bool = True
+   131	
+   132	
+   133	class DefaultStager(AsyncStager):
+   134	    """
+   135	    DefaultStager provides a full-featured staging implementation that combines
+   136	    multiple optimization techniques for efficient checkpoint preparation.
+   137	
+   138	    The staging process works as follows:
+   139	    1. State dictionary is submitted for staging (sync or async)
+   140	    2. Tensors are copied from GPU to optimized CPU storage
+   141	    3. CUDA operations are synchronized if non-blocking copies are used
+   142	    4. Staged state dictionary is returned or made available via Future
+   143	
+   144	    Usage Patterns:
+   145	        # Synchronous staging
+   146	        stager = DefaultStager(StagingOptions(use_async_staging=False))
+   147	        staged_dict = stager.stage(state_dict)
+   148	        stager.close()
+   149	
+   150	        # Asynchronous staging
+   151	        stager = DefaultStager(StagingOptions(use_async_staging=True))
+   152	        future = stager.stage(state_dict)
+   153	        # ... do other work ...
+   154	        staged_dict = future.result()
+   155	        stager.close()
+   156	
+   157	    Performance Considerations:
+   158	        - Async staging provides best performance when model computation
+   159	          can overlap with staging operations
+   160	        - Pinned memory improves CPU-GPU transfer speeds but uses more memory
+   161	        - Shared memory allows efficient IPC to checkpoint process
+   162	        - Non-blocking copies reduce GPU idle time during memory transfers
+   163	
+   164	    Thread Safety:
+   165	        DefaultStager is not thread-safe. Each thread should use its own
+   166	        instance, or external synchronization should be provided.
+   167	    """
+   168	
+   169	    def __init__(
+   170	        self,
+   171	        config: StagingOptions = StagingOptions(),
+   172	    ):
+   173	        self._config = config
+   174	        self._state_dict_stager = StateDictStager(
+   175	            pin_memory=config.use_pinned_memory, share_memory=config.use_shared_memory
+   176	        )
+   177	        self._staging_executor = None
+   178	        self._staging_stream = None
+   179	        if self._config.use_async_staging:
+   180	            self._staging_executor = ThreadPoolExecutor(max_workers=1)
