@@ -1,0 +1,328 @@
+=== vllm/model_executor/models/qwen2_vl.py (L473-L520) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 473: class Qwen2VisionPatchMerger(nn.Module):
+ 474:     def __init__(
+ 475:         self,
+ 476:         d_model: int,
+ 477:         context_dim: int,
+ 478:         norm_layer: Callable[[int], nn.Module] | None = None,
+ 479:         spatial_merge_size: int = 2,
+ 480:         quant_config: QuantizationConfig | None = None,
+ 481:         prefix: str = "",
+ 482:     ) -> None:
+ 483:         super().__init__()
+ 484:         use_data_parallel = is_vit_use_data_parallel()
+ 485:         self.hidden_size = context_dim * (spatial_merge_size**2)
+ 486:         if norm_layer is None:
+ 487:             norm_layer = partial(nn.LayerNorm, eps=1e-6)
+ 488:         self.ln_q = norm_layer(context_dim)
+ 489:         self.mlp = nn.ModuleList(
+ 490:             [
+ 491:                 ColumnParallelLinear(
+ 492:                     self.hidden_size,
+ 493:                     self.hidden_size,
+ 494:                     bias=True,
+ 495:                     quant_config=quant_config,
+ 496:                     prefix=f"{prefix}.mlp.0",
+ 497:                     disable_tp=use_data_parallel,
+ 498:                 ),
+ 499:                 nn.GELU(),
+ 500:                 RowParallelLinear(
+ 501:                     self.hidden_size,
+ 502:                     d_model,
+ 503:                     bias=True,
+ 504:                     quant_config=quant_config,
+ 505:                     prefix=f"{prefix}.mlp.2",
+ 506:                     disable_tp=use_data_parallel,
+ 507:                 ),
+ 508:             ]
+ 509:         )
+ 510: 
+ 511:     def forward(self, x: torch.Tensor) -> torch.Tensor:
+ 512:         x = self.ln_q(x)
+ 513:         x = x.view(-1, self.hidden_size)
+ 514: 
+ 515:         mlp_fc1, mlp_act, mlp_fc2 = self.mlp
+ 516:         x_parallel, _ = mlp_fc1(x)
+ 517:         x_parallel = mlp_act(x_parallel)
+ 518:         out, _ = mlp_fc2(x_parallel)
+ 519:         return out
+ 520: 
+
+=== vllm/model_executor/models/qwen2_vl.py (L609-L646) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 609:     def rot_pos_emb(
+ 610:         self, grid_thw: list[list[int]]
+ 611:     ) -> tuple[torch.Tensor, torch.Tensor]:
+ 612:         device = self.device
+ 613:         pos_ids = []
+ 614:         max_grid_size = 0
+ 615:         for t, h, w in grid_thw:
+ 616:             hpos_ids = torch.arange(h, device=device).unsqueeze(1).expand(-1, w)
+ 617:             wpos_ids = torch.arange(w, device=device).unsqueeze(0).expand(h, -1)
+ 618:             hpos_ids = (
+ 619:                 hpos_ids.reshape(
+ 620:                     h // self.spatial_merge_size,
+ 621:                     self.spatial_merge_size,
+ 622:                     w // self.spatial_merge_size,
+ 623:                     self.spatial_merge_size,
+ 624:                 )
+ 625:                 .permute(0, 2, 1, 3)
+ 626:                 .flatten()
+ 627:             )
+ 628:             wpos_ids = (
+ 629:                 wpos_ids.reshape(
+ 630:                     h // self.spatial_merge_size,
+ 631:                     self.spatial_merge_size,
+ 632:                     w // self.spatial_merge_size,
+ 633:                     self.spatial_merge_size,
+ 634:                 )
+ 635:                 .permute(0, 2, 1, 3)
+ 636:                 .flatten()
+ 637:             )
+ 638:             pos_ids.append(torch.stack([hpos_ids, wpos_ids], dim=-1).repeat(t, 1))
+ 639:             max_grid_size = max(max_grid_size, h, w)
+ 640:         pos_ids = torch.cat(pos_ids, dim=0)
+ 641: 
+ 642:         # Use pre-computed cos_sin_cache from RotaryEmbedding
+ 643:         cos, sin = self.rotary_pos_emb.get_cos_sin(max_grid_size)
+ 644: 
+ 645:         cos_combined = cos[pos_ids].flatten(1)
+ 646:         sin_combined = sin[pos_ids].flatten(1)
+
+=== vllm/model_executor/models/qwen2_5_vl.py (L691-L771) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 691:     def rotary_pos_emb_thw(self, t, h, w):
+ 692:         # Use pre-computed cos_sin_cache from RotaryEmbedding
+ 693:         cos, sin = self.rotary_pos_emb.get_cos_sin(max(h, w))
+ 694: 
+ 695:         hpos_ids = torch.arange(h, device=cos.device).unsqueeze(1).expand(-1, w)
+ 696:         wpos_ids = torch.arange(w, device=cos.device).unsqueeze(0).expand(h, -1)
+ 697:         hpos_ids = (
+ 698:             hpos_ids.reshape(
+ 699:                 h // self.spatial_merge_size,
+ 700:                 self.spatial_merge_size,
+ 701:                 w // self.spatial_merge_size,
+ 702:                 self.spatial_merge_size,
+ 703:             )
+ 704:             .permute(0, 2, 1, 3)
+ 705:             .flatten()
+ 706:         )
+ 707:         wpos_ids = (
+ 708:             wpos_ids.reshape(
+ 709:                 h // self.spatial_merge_size,
+ 710:                 self.spatial_merge_size,
+ 711:                 w // self.spatial_merge_size,
+ 712:                 self.spatial_merge_size,
+ 713:             )
+ 714:             .permute(0, 2, 1, 3)
+ 715:             .flatten()
+ 716:         )
+ 717:         pos_ids = torch.stack([hpos_ids, wpos_ids], dim=-1).repeat(t, 1)
+ 718: 
+ 719:         cos_combined = cos[pos_ids].flatten(1)
+ 720:         sin_combined = sin[pos_ids].flatten(1)
+ 721: 
+ 722:         cos_combined = cos_combined.reshape(
+ 723:             cos_combined.shape[0] // self.spatial_merge_unit,
+ 724:             self.spatial_merge_unit,
+ 725:             -1,
+ 726:         )
+ 727:         sin_combined = sin_combined.reshape(
+ 728:             sin_combined.shape[0] // self.spatial_merge_unit,
+ 729:             self.spatial_merge_unit,
+ 730:             -1,
+ 731:         )
+ 732: 
+ 733:         return cos_combined, sin_combined
+ 734: 
+ 735:     def get_window_index_thw(self, grid_t, grid_h, grid_w):
+ 736:         vit_merger_window_size = (
+ 737:             self.window_size // self.spatial_merge_size // self.patch_size
+ 738:         )
+ 739: 
+ 740:         llm_grid_h = grid_h // self.spatial_merge_size
+ 741:         llm_grid_w = grid_w // self.spatial_merge_size
+ 742:         index = torch.arange(grid_t * llm_grid_h * llm_grid_w).reshape(
+ 743:             grid_t, llm_grid_h, llm_grid_w
+ 744:         )
+ 745:         pad_h = vit_merger_window_size - llm_grid_h % vit_merger_window_size
+ 746:         pad_w = vit_merger_window_size - llm_grid_w % vit_merger_window_size
+ 747:         num_windows_h = (llm_grid_h + pad_h) // vit_merger_window_size
+ 748:         num_windows_w = (llm_grid_w + pad_w) // vit_merger_window_size
+ 749:         index_padded = F.pad(index, (0, pad_w, 0, pad_h), "constant", -100)
+ 750:         index_padded = index_padded.reshape(
+ 751:             grid_t,
+ 752:             num_windows_h,
+ 753:             vit_merger_window_size,
+ 754:             num_windows_w,
+ 755:             vit_merger_window_size,
+ 756:         )
+ 757:         index_padded = index_padded.permute(0, 1, 3, 2, 4).reshape(
+ 758:             grid_t,
+ 759:             num_windows_h * num_windows_w,
+ 760:             vit_merger_window_size,
+ 761:             vit_merger_window_size,
+ 762:         )
+ 763:         seqlens = (index_padded != -100).sum([2, 3]).reshape(-1)
+ 764:         index_padded = index_padded.reshape(-1)
+ 765:         index_new = index_padded[index_padded != -100]
+ 766:         cu_seqlens_tmp = seqlens.cumsum(0) * self.spatial_merge_unit
+ 767:         cu_seqlens_tmp = cu_seqlens_tmp.to(dtype=torch.int32)
+ 768:         cu_seqlens_tmp = torch.unique_consecutive(cu_seqlens_tmp)
+ 769: 
+ 770:         return index_new, cu_seqlens_tmp
+ 771: 
+
+=== vllm/model_executor/models/qwen2_5_vl.py (L880-L930) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 880:         rotary_pos_emb_cos = []
+ 881:         rotary_pos_emb_sin = []
+ 882:         window_indices: list[torch.Tensor] = []
+ 883:         cu_window_seqlens_parts = [torch.tensor([0], dtype=torch.int32)]
+ 884:         cu_seqlens_parts: list[torch.Tensor] = []
+ 885: 
+ 886:         window_index_id = 0
+ 887:         cu_window_seqlens_last = 0
+ 888:         for t, h, w in grid_thw:
+ 889:             t, h, w = int(t), int(h), int(w)
+ 890:             llm_h = h // self.spatial_merge_size
+ 891:             llm_w = w // self.spatial_merge_size
+ 892: 
+ 893:             (
+ 894:                 cos_thw,
+ 895:                 sin_thw,
+ 896:                 window_index_thw,
+ 897:                 cu_seqlens_window_thw,
+ 898:                 cu_seqlens_thw,
+ 899:             ) = self.get_rope_by_thw(t, h, w)
+ 900: 
+ 901:             window_indices.append(window_index_thw + window_index_id)
+ 902:             window_index_id += t * llm_h * llm_w
+ 903: 
+ 904:             cu_seqlens_window_thw = cu_seqlens_window_thw + cu_window_seqlens_last
+ 905:             cu_window_seqlens_last = cu_seqlens_window_thw[-1]
+ 906:             cu_window_seqlens_parts.append(cu_seqlens_window_thw)
+ 907: 
+ 908:             rotary_pos_emb_cos.append(cos_thw)
+ 909:             rotary_pos_emb_sin.append(sin_thw)
+ 910: 
+ 911:             cu_seqlens_parts.append(cu_seqlens_thw)
+ 912: 
+ 913:         rotary_pos_emb_cos = torch.cat(rotary_pos_emb_cos)
+ 914:         rotary_pos_emb_sin = torch.cat(rotary_pos_emb_sin)
+ 915:         window_index = torch.cat(window_indices)
+ 916:         # compute reverse indices
+ 917:         reverse_indices = self.invert_permutation(window_index)
+ 918:         cu_window_seqlens = torch.cat(cu_window_seqlens_parts)
+ 919:         cu_window_seqlens = torch.unique_consecutive(cu_window_seqlens)
+ 920:         cu_seqlens = torch.cat(cu_seqlens_parts)
+ 921:         cu_seqlens = torch.cumsum(cu_seqlens, dim=0, dtype=torch.int32)
+ 922:         cu_seqlens = F.pad(cu_seqlens, (1, 0), "constant", 0)
+ 923: 
+ 924:         # Pad cu_seqlens to the required number of sequences.
+ 925:         # For videos each item contributes T frames = T attention sequences,
+ 926:         # so the total can exceed max_batch_size. max_frames_per_batch
+ 927:         # overrides the pad target when set.
+ 928:         pad_to = (
+ 929:             max_frames_per_batch if max_frames_per_batch is not None else max_batch_size
+ 930:         )
+
+=== vllm/model_executor/models/qwen2_5_vl.py (L1031-L1093) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+1031:     def forward(
+1032:         self,
+1033:         x: torch.Tensor,
+1034:         grid_thw: list[list[int]] | None,
+1035:         *,
+1036:         encoder_metadata: dict[str, torch.Tensor] | None = None,
+1037:     ) -> torch.Tensor:
+1038:         hidden_states = self.input_norm(x.to(device=self.device), self.dtype)
+1039:         hidden_states = self.patch_embed(hidden_states)
+1040: 
+1041:         seq_len = hidden_states.shape[0]
+1042:         if encoder_metadata is None:
+1043:             assert grid_thw is not None
+1044:             encoder_metadata = self.prepare_encoder_metadata(grid_thw)
+1045: 
+1046:         rotary_pos_emb_cos = encoder_metadata["rotary_pos_emb_cos"]
+1047:         rotary_pos_emb_sin = encoder_metadata["rotary_pos_emb_sin"]
+1048:         window_index = encoder_metadata["window_index"]
+1049:         reverse_indices = encoder_metadata["reverse_indices"]
+1050:         cu_seqlens = encoder_metadata["cu_seqlens"]
+1051:         cu_window_seqlens = encoder_metadata["cu_window_seqlens"]
+1052:         max_seqlen_full = encoder_metadata["max_seqlen_full"]
+1053:         max_seqlen_window = encoder_metadata["max_seqlen_window"]
+1054:         sequence_lengths_full = encoder_metadata.get("sequence_lengths_full")
+1055:         sequence_lengths_window = encoder_metadata.get("sequence_lengths_window")
+1056: 
+1057:         hidden_states = hidden_states.reshape(
+1058:             seq_len // self.spatial_merge_unit, self.spatial_merge_unit, -1
+1059:         )
+1060:         hidden_states = hidden_states[window_index, :, :]
+1061:         hidden_states = hidden_states.reshape(seq_len, -1)
+1062: 
+1063:         hidden_states = hidden_states.unsqueeze(1)
+1064: 
+1065:         for layer_num, blk in enumerate(self.blocks):
+1066:             if layer_num in self.fullatt_block_indexes:
+1067:                 cu_seqlens_now = cu_seqlens
+1068:                 max_seqlen_now = max_seqlen_full
+1069:                 sequence_lengths_now = sequence_lengths_full
+1070:             else:
+1071:                 cu_seqlens_now = cu_window_seqlens
+1072:                 max_seqlen_now = max_seqlen_window
+1073:                 sequence_lengths_now = sequence_lengths_window
+1074: 
+1075:             hidden_states = blk(
+1076:                 hidden_states,
+1077:                 cu_seqlens=cu_seqlens_now,
+1078:                 rotary_pos_emb_cos=rotary_pos_emb_cos,
+1079:                 rotary_pos_emb_sin=rotary_pos_emb_sin,
+1080:                 max_seqlen=max_seqlen_now,
+1081:                 sequence_lengths=sequence_lengths_now,
+1082:             )
+1083: 
+1084:         # For Qwen2.5-VL-3B, float16 will overflow at last block
+1085:         # for long visual tokens sequences.
+1086:         if hidden_states.dtype == torch.float16:
+1087:             hidden_states = cast_overflow_tensors(hidden_states)
+1088: 
+1089:         # adapter
+1090:         hidden_states = self.merger(hidden_states)
+1091:         hidden_states = hidden_states[reverse_indices, :]
+1092:         return hidden_states
+1093: 
+
+=== vllm/model_executor/models/qwen2_5_vl.py (L1201-L1236) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+1201:         def get_replacement_qwen2vl(item_idx: int, modality: str):
+1202:             out_item = out_mm_kwargs[modality][item_idx]
+1203:             grid_thw = out_item[f"{modality}_grid_thw"].data
+1204:             assert isinstance(grid_thw, torch.Tensor)
+1205: 
+1206:             num_tokens = int(grid_thw.prod()) // merge_length
+1207: 
+1208:             # EVS-specific code
+1209:             video_pruning_rate = self.info.ctx.get_mm_config().video_pruning_rate
+1210:             if (
+1211:                 modality == "video"
+1212:                 and video_pruning_rate is not None
+1213:                 and video_pruning_rate > 0.0
+1214:             ):
+1215:                 T, H, W = map(int, grid_thw)
+1216:                 tokens_per_frame = (H // image_processor.merge_size) * (
+1217:                     W // image_processor.merge_size
+1218:                 )
+1219:                 num_tokens = compute_retained_tokens_count(
+1220:                     tokens_per_frame,
+1221:                     T,
+1222:                     video_pruning_rate,
+1223:                 )
+1224:             # End of EVS-specific code
+1225: 
+1226:             return [placeholder[modality]] * num_tokens
+1227: 
+1228:         return [
+1229:             PromptReplacement(
+1230:                 modality=modality,
+1231:                 target=[placeholder[modality]],
+1232:                 replacement=partial(get_replacement_qwen2vl, modality=modality),
+1233:             )
+1234:             for modality in ("image", "video")
+1235:         ]
+1236: 

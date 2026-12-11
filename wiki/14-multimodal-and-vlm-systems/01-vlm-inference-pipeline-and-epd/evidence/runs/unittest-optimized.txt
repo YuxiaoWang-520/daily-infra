@@ -1,0 +1,12 @@
+test_chunked_gather_with_and_without_is_embed_and_prefix_salt (test_answers.DynamicResolutionAndPackingTests.test_chunked_gather_with_and_without_is_embed_and_prefix_salt) ... ok
+test_dynamic_grid_matches_qwen2vl_and_bounds (test_answers.DynamicResolutionAndPackingTests.test_dynamic_grid_matches_qwen2vl_and_bounds) ... ok
+test_pack_patches_preserves_2x2_spatial_neighborhood (test_answers.DynamicResolutionAndPackingTests.test_pack_patches_preserves_2x2_spatial_neighborhood) ... ok
+test_validation_errors_for_invalid_grids_and_chunks (test_answers.DynamicResolutionAndPackingTests.test_validation_errors_for_invalid_grids_and_chunks) ... ok
+test_encoder_cache_pinning_repin_free_and_fifo_eviction (test_answers.EncoderCacheAndEPDSimulationTests.test_encoder_cache_pinning_repin_free_and_fifo_eviction) ... ok
+test_epd_with_irp_and_validation_guards (test_answers.EncoderCacheAndEPDSimulationTests.test_epd_with_irp_and_validation_guards) ... ok
+test_scheduler_rollback_and_chunked_mm_enabled (test_answers.EncoderCacheAndEPDSimulationTests.test_scheduler_rollback_and_chunked_mm_enabled) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.001s
+
+OK

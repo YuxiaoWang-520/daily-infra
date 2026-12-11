@@ -1,0 +1,376 @@
+=== vllm/v1/core/sched/scheduler.py (L2243-L2325) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+2243:     def _allocate_encoder_inputs(
+2244:         self,
+2245:         request: Request,
+2246:         local_input_ids: list[int],
+2247:         external_load_ids: list[int],
+2248:         duplicate_input_ids: list[int],
+2249:         pending_evictions: list[tuple[str, int]],
+2250:     ) -> None:
+2251:         self.encoder_cache_manager.commit_evictions(pending_evictions)
+2252:         for input_ids, external_load in (
+2253:             (external_load_ids, True),
+2254:             (local_input_ids, False),
+2255:         ):
+2256:             for input_id in input_ids:
+2257:                 self.encoder_cache_manager.allocate(request, input_id)
+2258:                 if self.ec_connector is not None:
+2259:                     self.ec_connector.on_encoder_cache_allocated(
+2260:                         request, input_id, external_load=external_load
+2261:                     )
+2262: 
+2263:         for input_id in duplicate_input_ids:
+2264:             self.encoder_cache_manager.check_and_update_cache(request, input_id)
+2265: 
+2266:     def _plan_encoder_inputs(
+2267:         self,
+2268:         request: Request,
+2269:         num_computed_tokens: int,
+2270:         num_new_tokens: int,
+2271:         encoder_compute_budget: int,
+2272:         shift_computed_tokens: int,
+2273:         *,
+2274:         publication_inputs: list[int] | None = None,
+2275:     ) -> tuple[list[int], int, int, list[int], list[int], list[tuple[str, int]]]:
+2276:         with self.encoder_cache_manager.plan_evictions() as evictions:
+2277:             inputs = self._try_schedule_encoder_inputs(
+2278:                 request,
+2279:                 num_computed_tokens,
+2280:                 num_new_tokens,
+2281:                 encoder_compute_budget,
+2282:                 shift_computed_tokens=shift_computed_tokens,
+2283:                 pending_evictions=evictions,
+2284:                 publication_inputs=publication_inputs,
+2285:             )
+2286:         return (*inputs, evictions)
+2287: 
+2288:     def _try_schedule_encoder_inputs(
+2289:         self,
+2290:         request: Request,
+2291:         num_computed_tokens: int,
+2292:         num_new_tokens: int,
+2293:         encoder_compute_budget: int,
+2294:         shift_computed_tokens: int = 0,
+2295:         *,
+2296:         pending_evictions: list[tuple[str, int]] | None = None,
+2297:         publication_inputs: list[int] | None = None,
+2298:     ) -> tuple[list[int], int, int, list[int], list[int]]:
+2299:         """Determine which encoder inputs need to be scheduled in the current step,
+2300:         and update `num_new_tokens` and encoder token budget accordingly.
+2301: 
+2302:         An encoder input will be scheduled if:
+2303:         - Its output tokens overlap with the range of tokens being computed
+2304:         in this step, i.e.,
+2305:         [num_computed_tokens, num_computed_tokens + num_new_tokens).
+2306:         - It is not already computed and stored in the encoder cache.
+2307:         - It is not exist on remote encoder cache (via ECConnector)
+2308:         - There is sufficient encoder token budget to process it.
+2309:         - The encoder cache has space to store it.
+2310: 
+2311:         If an encoder input cannot be scheduled due to cache or budget
+2312:         limitations, the method adjusts `num_new_tokens` to schedule only the
+2313:         decoder tokens up to just before the unschedulable encoder input.
+2314: 
+2315:         Note that num_computed_tokens includes both locally cached
+2316:         blocks and externally cached blocks (via KVConnector).
+2317:         """
+2318:         if num_new_tokens == 0 or not request.has_encoder_inputs:
+2319:             return [], num_new_tokens, encoder_compute_budget, [], []
+2320:         encoder_inputs_to_schedule: list[int] = []
+2321:         mm_features = request.mm_features
+2322:         assert mm_features is not None
+2323:         assert len(mm_features) > 0
+2324:         external_load_encoder_input = []
+2325:         duplicate_encoder_inputs = []
+
+=== vllm/v1/core/sched/scheduler.py (L2381-L2530) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+2381:             # If no encoder input chunking is allowed, we do not want to
+2382:             # partially schedule a multimodal item. If the scheduled range would
+2383:             # only cover part of the mm input, roll back to before the mm item.
+2384:             if (
+2385:                 self.scheduler_config.disable_chunked_mm_input
+2386:                 and not self.is_encoder_decoder
+2387:                 and (num_computed_tokens + num_new_tokens)
+2388:                 < (start_pos + num_encoder_tokens)
+2389:             ):
+2390:                 if num_computed_tokens < start_pos:
+2391:                     # Account for EAGLE shift when rolling back to avoid
+2392:                     # encoder cache miss. This ensures the scheduled range
+2393:                     # stops before start_pos even with the shift.
+2394:                     num_new_tokens = max(
+2395:                         0, start_pos - (num_computed_tokens + shift_computed_tokens)
+2396:                     )
+2397:                 else:
+2398:                     # The chunk starts on or inside the item (a prefix cache hit
+2399:                     # can end inside it), so there is nothing to roll back to.
+2400:                     # Schedule nothing until the rest of the item fits.
+2401:                     num_new_tokens = 0
+2402:                 break
+2403: 
+2404:             if not self.is_encoder_decoder:
+2405:                 # We are not using the encoder cache for encoder-decoder models,
+2406:                 # yet.
+2407:                 if item_identifier in mm_hashes_to_schedule:
+2408:                     scheduled_num_encoder_embeds = mm_hashes_to_schedule[
+2409:                         item_identifier
+2410:                     ]
+2411:                     if self._reject_on_encoder_cache_embed_mismatch(
+2412:                         request,
+2413:                         i,
+2414:                         item_identifier,
+2415:                         scheduled_num_encoder_embeds,
+2416:                         num_encoder_embeds,
+2417:                     ):
+2418:                         return [], 0, encoder_compute_budget, [], []
+2419:                     # The same encoder input has already been scheduled in the
+2420:                     # current step.
+2421:                     duplicate_encoder_inputs.append(i)
+2422:                     continue
+2423: 
+2424:                 cached_num_encoder_embeds = (
+2425:                     self.encoder_cache_manager.get_cached_num_encoder_embeds(request, i)
+2426:                 )
+2427:                 if cached_num_encoder_embeds is not None and (
+2428:                     self._reject_on_encoder_cache_embed_mismatch(
+2429:                         request,
+2430:                         i,
+2431:                         item_identifier,
+2432:                         cached_num_encoder_embeds,
+2433:                         num_encoder_embeds,
+2434:                     )
+2435:                 ):
+2436:                     return [], 0, encoder_compute_budget, [], []
+2437: 
+2438:                 if self.encoder_cache_manager.check_and_update_cache(request, i):
+2439:                     # The encoder input is already computed and cached from a
+2440:                     # previous step.
+2441:                     continue
+2442: 
+2443:             start_idx_rel = max(0, num_computed_tokens - start_pos)
+2444:             end_idx_rel = min(num_encoder_tokens, encoder_window_end - start_pos)
+2445:             curr_embeds_start, curr_embeds_end = (
+2446:                 mm_feature.mm_position.get_embeds_indices_in_range(
+2447:                     start_idx_rel, end_idx_rel
+2448:                 )
+2449:             )
+2450:             if curr_embeds_start == curr_embeds_end:
+2451:                 continue
+2452: 
+2453:             if publication_inputs is not None and self.ec_connector is not None:
+2454:                 publication_num_embeds = self.ec_connector.get_cache_publication_rows(
+2455:                     request, i
+2456:                 )
+2457:                 if publication_num_embeds is not None:
+2458:                     if self._reject_on_encoder_cache_embed_mismatch(
+2459:                         request,
+2460:                         i,
+2461:                         item_identifier,
+2462:                         publication_num_embeds,
+2463:                         num_encoder_embeds,
+2464:                     ):
+2465:                         return [], 0, encoder_compute_budget, [], []
+2466:                     publication_inputs.append(i)
+2467:                     mm_hashes_to_schedule[item_identifier] = num_encoder_embeds
+2468:                     continue
+2469: 
+2470:             # Earlier allocations may evict a runner hit. If the connector
+2471:             # still needs to fetch it, retry admission on the next step.
+2472:             needs_readmission = (
+2473:                 i in cached_inputs
+2474:                 and self.ec_connector is not None
+2475:                 and self.ec_connector.requires_encoder_cache_readmission(request, i)
+2476:             )
+2477:             load_from_connector = (
+2478:                 not needs_readmission
+2479:                 and self.ec_connector is not None
+2480:                 and self.ec_connector.has_cache_item(item_identifier)
+2481:             )
+2482:             # External loads need cache space but consume no encoder compute.
+2483:             if needs_readmission or not self.encoder_cache_manager.can_allocate(
+2484:                 request,
+2485:                 i,
+2486:                 num_encoder_embeds if load_from_connector else encoder_compute_budget,
+2487:                 num_embeds_to_schedule,
+2488:                 pending_evictions=pending_evictions,
+2489:             ):
+2490:                 # The encoder cache is full or the encoder budget is exhausted.
+2491:                 # NOTE(woosuk): We assume that the encoder input tokens should
+2492:                 # be processed altogether, as the encoder usually uses
+2493:                 # bidirectional attention.
+2494:                 if num_computed_tokens < start_pos:
+2495:                     # We only schedule the decoder tokens just before the
+2496:                     # encoder input. No drafter shift here: its read-ahead into
+2497:                     # this unencoded input falls back to token embeddings.
+2498:                     num_new_tokens = min(
+2499:                         num_new_tokens, start_pos - num_computed_tokens
+2500:                     )
+2501:                 else:
+2502:                     # Because of prefix caching, num_computed_tokens is greater
+2503:                     # than start_pos even though its encoder input is not
+2504:                     # available. In this case, we can't schedule any token for
+2505:                     # the request in this step.
+2506:                     num_new_tokens = 0
+2507:                 break
+2508: 
+2509:             if load_from_connector:
+2510:                 mm_hashes_to_schedule[item_identifier] = num_encoder_embeds
+2511:                 external_load_encoder_input.append(i)
+2512:                 num_embeds_to_schedule += num_encoder_embeds
+2513:                 continue
+2514: 
+2515:             if self._reject_on_missing_encoder_input(request, i):
+2516:                 return [], 0, encoder_compute_budget, [], []
+2517: 
+2518:             num_embeds_to_schedule += num_encoder_embeds
+2519:             encoder_compute_budget -= num_encoder_embeds
+2520:             mm_hashes_to_schedule[item_identifier] = num_encoder_embeds
+2521:             encoder_inputs_to_schedule.append(i)
+2522: 
+2523:         return (
+2524:             encoder_inputs_to_schedule,
+2525:             num_new_tokens,
+2526:             encoder_compute_budget,
+2527:             external_load_encoder_input,
+2528:             duplicate_encoder_inputs,
+2529:         )
+2530: 
+
+=== vllm/v1/worker/gpu/mm/encoder_runner.py (L184-L211) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 184:     @torch.inference_mode()
+ 185:     def execute_mm_encoder(
+ 186:         self, mm_kwargs: list[tuple[str, MultiModalKwargsItem]]
+ 187:     ) -> list[torch.Tensor]:
+ 188:         # Stable-sort items by modality so each modality is encoded in as few
+ 189:         # batches as possible. The returned outputs are restored to input order.
+ 190:         order = sorted(range(len(mm_kwargs)), key=lambda i: mm_kwargs[i][0])
+ 191:         encoder_outputs: list[torch.Tensor] = []
+ 192:         for modality, num_items, mm_kwargs_batch in group_and_batch_mm_kwargs(
+ 193:             [mm_kwargs[i] for i in order], device=self.device, pin_memory=PIN_MEMORY
+ 194:         ):
+ 195:             cg_manager = self.cudagraph_manager
+ 196:             cudagraph_output = (
+ 197:                 cg_manager.execute(mm_kwargs_batch)
+ 198:                 if cg_manager is not None
+ 199:                 and cg_manager.is_captured()
+ 200:                 and cg_manager.supports_batch(modality, mm_kwargs_batch)
+ 201:                 else None
+ 202:             )
+ 203:             batch_outputs = (
+ 204:                 cudagraph_output
+ 205:                 if cudagraph_output is not None
+ 206:                 else self.model.embed_multimodal(**mm_kwargs_batch)
+ 207:             )
+ 208:             sanity_check_mm_encoder_outputs(batch_outputs, expected_num_items=num_items)
+ 209:             encoder_outputs.extend(batch_outputs)
+ 210:         return [encoder_outputs[i] for i in np.argsort(order)]
+ 211: 
+
+=== vllm/v1/worker/gpu/mm/encoder_runner.py (L242-L349) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 242:     def gather_mm_embeddings(
+ 243:         self,
+ 244:         req_ids: list[str],
+ 245:         total_num_scheduled_tokens: int,
+ 246:         num_scheduled_tokens: np.ndarray,
+ 247:         query_start_loc: np.ndarray,
+ 248:         prefill_lens: np.ndarray,
+ 249:         num_computed_tokens: np.ndarray,
+ 250:         draft_lookahead: int = 0,
+ 251:     ) -> tuple[list[torch.Tensor], torch.Tensor]:
+ 252:         if draft_lookahead:
+ 253:             num_computed_tokens = num_computed_tokens + draft_lookahead
+ 254: 
+ 255:         is_mm_embed = torch.zeros(
+ 256:             total_num_scheduled_tokens,
+ 257:             dtype=torch.bool,
+ 258:             device="cpu",
+ 259:             pin_memory=PIN_MEMORY,
+ 260:         )
+ 261: 
+ 262:         # Whether to gather media embeddings this step.
+ 263:         exclude_embeddings: list[bool] | None = None
+ 264:         if not self.is_realtime:
+ 265:             # Non-realtime models only have media embeddings within the prompt.
+ 266:             is_decode = num_computed_tokens >= prefill_lens
+ 267:             if is_decode.all():
+ 268:                 # All decode requests, so no need to gather any embeddings.
+ 269:                 return [], is_mm_embed
+ 270:             exclude_embeddings = is_decode.tolist()
+ 271: 
+ 272:         query_start = num_computed_tokens.tolist()
+ 273:         query_end = (num_computed_tokens + num_scheduled_tokens).tolist()
+ 274: 
+ 275:         mm_embeds: list[torch.Tensor] = []
+ 276:         for i, req_id in enumerate(req_ids):
+ 277:             if exclude_embeddings is not None and exclude_embeddings[i]:
+ 278:                 continue
+ 279: 
+ 280:             cur_query_start = query_start[i]
+ 281:             cur_query_end = query_end[i]
+ 282:             # An idle PCP rank can retain a request with no local tokens.
+ 283:             if cur_query_start == cur_query_end:
+ 284:                 continue
+ 285: 
+ 286:             mm_features = self.encoder_cache.mm_features[req_id]
+ 287:             lo, hi = get_mm_features_in_window(
+ 288:                 mm_features, start=cur_query_start, end=cur_query_end
+ 289:             )
+ 290:             for idx in range(lo, hi):
+ 291:                 mm_feature = mm_features[idx]
+ 292:                 pos_info = mm_feature.mm_position
+ 293:                 start_pos = pos_info.offset
+ 294:                 num_encoder_tokens = pos_info.length
+ 295: 
+ 296:                 start_idx = max(cur_query_start - start_pos, 0)
+ 297:                 end_idx = min(cur_query_end - start_pos, num_encoder_tokens)
+ 298:                 assert start_idx < end_idx
+ 299:                 curr_embeds_start, curr_embeds_end = (
+ 300:                     pos_info.get_embeds_indices_in_range(start_idx, end_idx)
+ 301:                 )
+ 302:                 # If there are no embeddings in the current range, we skip
+ 303:                 # gathering the embeddings.
+ 304:                 if curr_embeds_start == curr_embeds_end:
+ 305:                     continue
+ 306: 
+ 307:                 mm_hash = mm_feature.identifier
+ 308:                 encoder_output = self.encoder_cache.encoder_outputs.get(mm_hash, None)
+ 309:                 if encoder_output is None:
+ 310:                     # A feature starting at/after the processed boundary is only
+ 311:                     # reached via the drafter's +1 look-ahead and might not be
+ 312:                     # encoded yet; fall back to the token embedding for drafting.
+ 313:                     if start_pos + draft_lookahead >= cur_query_end:
+ 314:                         continue
+ 315:                     raise RuntimeError(f"Encoder cache miss for {mm_hash}.")
+ 316: 
+ 317:                 if (is_embed := pos_info.is_embed) is not None:
+ 318:                     is_embed = is_embed[start_idx:end_idx]
+ 319:                     mm_embeds_item = encoder_output[curr_embeds_start:curr_embeds_end]
+ 320:                 else:
+ 321:                     mm_embeds_item = encoder_output[start_idx:end_idx]
+ 322: 
+ 323:                 req_start_pos = int(query_start_loc[i]) + start_pos - cur_query_start
+ 324:                 # Attach modality and placement for the Omni interleaved merge.
+ 325:                 set_mm_embedding_modality(
+ 326:                     mm_embeds_item,
+ 327:                     mm_feature.modality,
+ 328:                     (req_start_pos + start_idx, req_start_pos + end_idx, is_embed),
+ 329:                 )
+ 330:                 is_mm_embed[req_start_pos + start_idx : req_start_pos + end_idx] |= (
+ 331:                     True if is_embed is None else is_embed
+ 332:                 )
+ 333:                 mm_embeds.append(mm_embeds_item)
+ 334: 
+ 335:         return mm_embeds, is_mm_embed
+ 336: 
+ 337:     @torch.inference_mode()
+ 338:     def get_inputs_embeds(
+ 339:         self,
+ 340:         input_ids: torch.Tensor,
+ 341:         mm_embeds: list[torch.Tensor],
+ 342:         is_mm_embed: torch.Tensor,
+ 343:     ) -> torch.Tensor:
+ 344:         x = self.model.embed_input_ids(
+ 345:             input_ids, multimodal_embeddings=mm_embeds, is_multimodal=is_mm_embed
+ 346:         )
+ 347:         # Copy to the pre-allocated buffer for CUDA graphs.
+ 348:         self.inputs_embeds[: x.shape[0]] = x
+ 349:         return self.inputs_embeds

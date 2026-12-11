@@ -1,0 +1,239 @@
+=== vllm/multimodal/inputs.py (L121-L206) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 121: @dataclass(frozen=True)
+ 122: class PlaceholderRange:
+ 123:     """Placeholder location information for multi-modal data.
+ 124: 
+ 125:     Example:
+ 126:     Prompt: `AAAA BBBB What is in these images?`
+ 127: 
+ 128:     Images A and B will have:
+ 129: 
+ 130:     ```
+ 131:     A: PlaceholderRange(offset=0, length=4)
+ 132:     B: PlaceholderRange(offset=5, length=4)
+ 133:     ```
+ 134: 
+ 135:     """
+ 136: 
+ 137:     offset: int
+ 138:     """The start index of the placeholder in the prompt."""
+ 139: 
+ 140:     length: int
+ 141:     """The length of the placeholder."""
+ 142: 
+ 143:     is_embed: "torch.Tensor | None" = None
+ 144:     """
+ 145:     A boolean mask of shape `(length,)` indicating which positions
+ 146:     between `offset` and `offset + length` to assign embeddings to.
+ 147:     """
+ 148: 
+ 149:     @cached_property
+ 150:     def embeds_cumsum(self) -> list[int] | None:
+ 151:         # python list so python indexing avoids torch C++ overhead/conversions/deallocs
+ 152:         return None if self.is_embed is None else self.is_embed.cumsum(dim=0).tolist()
+ 153: 
+ 154:     def get_num_embeds(self) -> int:
+ 155:         if self.embeds_cumsum is None:
+ 156:             return self.length
+ 157: 
+ 158:         return self.embeds_cumsum[-1] if self.embeds_cumsum else 0
+ 159: 
+ 160:     def get_embeds_indices_in_range(
+ 161:         self, start_idx: int, end_idx: int
+ 162:     ) -> tuple[int, int]:
+ 163:         """Returns the starting and ending indices of the embeddings of encoder outputs
+ 164:         in the range of [start_idx, end_idx) in the placeholders.
+ 165: 
+ 166:         For example, given:
+ 167:         PlaceholderRange(offset=2, length=5, is_embed=[False, True, False, True, True])
+ 168: 
+ 169:         If start_idx=3 and end_idx=5, the output is (1, 3) because we want to get
+ 170:         the second and the third embeddings from the encoder output.
+ 171:         """
+ 172:         if self.embeds_cumsum is None:
+ 173:             return start_idx, end_idx
+ 174: 
+ 175:         embeds_start_idx = self.embeds_cumsum[start_idx - 1] if start_idx > 0 else 0
+ 176:         embeds_end_idx = self.embeds_cumsum[end_idx - 1] if end_idx > 0 else 0
+ 177: 
+ 178:         return embeds_start_idx, embeds_end_idx
+ 179: 
+ 180:     def extract_embeds_range(self) -> list[tuple[int, int]]:
+ 181:         """Extract the start and end indices of the embedded region in prompt.
+ 182: 
+ 183:         For example, given `PlaceholderRange(offset=2, length=5)` and
+ 184:         `is_embed = [False, True, False, True, True]`, the output is
+ 185:         `[(1 + offset, 1 + offset), (3 + offset, 4 + offset)]`.
+ 186: 
+ 187:         Returns:
+ 188:             A tuple `(start, end)` representing the start and end
+ 189:             indices (inclusive) of the embedded region.
+ 190:             Returns full placeholder range if `is_embed` is `None`.
+ 191: 
+ 192:         """
+ 193:         if self.is_embed is None:
+ 194:             return [(self.offset, self.offset + self.length - 1)]
+ 195: 
+ 196:         mask_i = self.is_embed.int()
+ 197:         starts = torch.nonzero(
+ 198:             torch.diff(mask_i, prepend=mask_i.new_zeros(1)) == 1
+ 199:         ).flatten()
+ 200:         ends = torch.nonzero(
+ 201:             torch.diff(mask_i, append=mask_i.new_zeros(1)) == -1
+ 202:         ).flatten()
+ 203:         ranges = torch.stack((starts, ends), dim=1) + self.offset
+ 204:         return [tuple(x) for x in ranges.tolist()]
+ 205: 
+ 206:     def __eq__(self, other: object) -> bool:
+
+=== vllm/multimodal/hasher.py (L85-L165) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+  85: class MultiModalHasher:
+  86:     """Derives multi-modal cache keys.
+  87: 
+  88:     Every method here yields *framed* chunks: each chunk is preceded by its
+  89:     length and each container by its kind, so that the concatenation fed to the
+  90:     digest is uniquely decodable and distinct inputs cannot share a key.
+  91:     """
+  92: 
+  93:     @classmethod
+  94:     def serialize_item(cls, obj: object) -> Iterable[bytes | memoryview]:
+  95:         # Simple cases
+  96:         if isinstance(obj, (bytes, memoryview)):
+  97:             return _framed(obj)
+  98:         if isinstance(obj, str):
+  99:             return _framed(obj.encode("utf-8"))
+ 100:         if isinstance(obj, (int, float)):
+ 101:             return _framed(np.array(obj).tobytes())
+ 102: 
+ 103:         if isinstance(obj, Image.Image):
+ 104:             image_id = _get_image_id_bytes(obj)
+ 105:             if image_id is not None:
+ 106:                 return _framed(image_id)
+ 107: 
+ 108:             data = {"mode": obj.mode, "data": np.asarray(obj)}
+ 109:             palette = obj.palette
+ 110:             if palette is not None:
+ 111:                 data["palette"] = palette.palette
+ 112:                 if palette.rawmode is not None:
+ 113:                     data["palette_rawmode"] = palette.rawmode
+ 114: 
+ 115:             return cls.iter_item_to_bytes("image", data)
+ 116: 
+ 117:         # A 3D tensor is a CHW image decoded by torchcodec; video frames are 4D.
+ 118:         if isinstance(obj, MediaWithBytes) and (
+ 119:             isinstance(obj.media, Image.Image)
+ 120:             or (isinstance(obj.media, torch.Tensor) and obj.media.ndim == 3)
+ 121:         ):
+ 122:             if isinstance(obj.media, Image.Image):
+ 123:                 image_id = _get_image_id_bytes(obj.media)
+ 124:                 if image_id is not None:
+ 125:                     return _framed(image_id)
+ 126: 
+ 127:             if obj.io_config:
+ 128:                 return cls.iter_item_to_bytes(
+ 129:                     "image",
+ 130:                     {"io_config": obj.io_config, "data": obj.original_bytes},
+ 131:                 )
+ 132:             return cls.iter_item_to_bytes("image", obj.original_bytes)
+ 133: 
+ 134:         if isinstance(obj, MediaWithBytes) and isinstance(
+ 135:             obj.media, (np.ndarray, torch.Tensor)
+ 136:         ):
+ 137:             frames = obj.media
+ 138:             # Both np.ndarray and torch.Tensor expose .nbytes.
+ 139:             if frames.nbytes < len(obj.original_bytes):
+ 140:                 return cls.iter_item_to_bytes("video", frames)
+ 141:             return cls.iter_item_to_bytes("video", obj.original_bytes)
+ 142: 
+ 143:         if isinstance(obj, torch.Tensor):
+ 144:             tensor_obj: torch.Tensor = obj.detach().cpu()
+ 145:             tensor_dtype = tensor_obj.dtype
+ 146:             tensor_shape = tensor_obj.shape
+ 147: 
+ 148:             # NumPy does not support bfloat16.
+ 149:             # Workaround: View the tensor as a contiguous 1D array of bytes
+ 150:             if tensor_dtype == torch.bfloat16:
+ 151:                 tensor_obj = tensor_obj.contiguous()
+ 152:                 tensor_obj = tensor_obj.view((tensor_obj.numel(),)).view(torch.uint8)
+ 153: 
+ 154:                 return cls.iter_item_to_bytes(
+ 155:                     "tensor",
+ 156:                     {
+ 157:                         "original_dtype": str(tensor_dtype),
+ 158:                         "original_shape": tuple(tensor_shape),
+ 159:                         "data": tensor_obj.numpy(),
+ 160:                     },
+ 161:                 )
+ 162: 
+ 163:             return cls.iter_item_to_bytes("tensor", tensor_obj.numpy())
+ 164: 
+ 165:         if isinstance(obj, np.ndarray):
+
+=== vllm/v1/core/kv_cache_utils.py (L562-L628) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 562: def _gen_mm_extra_hash_keys(
+ 563:     request: Request, start_token_idx: int, end_token_idx: int, start_mm_idx: int
+ 564: ) -> tuple[list[Any], int]:
+ 565:     """Generate extra keys related to MultiModal request for block hash
+ 566:     computation. For multi-modal inputs, the extra keys are
+ 567:     ("mm", mm_hash, start_offset) tuples that indicate a mm input contained
+ 568:     in the block and its starting offset in the block tokens.
+ 569: 
+ 570:     Args:
+ 571:         request: The request object.
+ 572:         start_token_idx: The start token index of the block.
+ 573:         end_token_idx: The end token index of the block.
+ 574:         start_mm_idx: The start multi-modal index of the block.
+ 575: 
+ 576:     Returns:
+ 577:         A tuple of extra keys and the next multi-modal index.
+ 578: 
+ 579:     """
+ 580:     extra_keys: list[Any] = []
+ 581: 
+ 582:     mm_features = request.mm_features
+ 583:     if not mm_features:
+ 584:         return extra_keys, start_mm_idx
+ 585: 
+ 586:     # Note that we assume mm_features are sorted by mm_position.offset.
+ 587:     # We do not need to check all mm inputs if the start token index is out of
+ 588:     # range. This usually happens in the late prefill phase and decoding phase.
+ 589:     last_pos = mm_features[-1].mm_position
+ 590:     if last_pos.offset + last_pos.length <= start_token_idx:
+ 591:         return extra_keys, start_mm_idx
+ 592: 
+ 593:     # Support start_mm_idx == -1 to indicate the last mm input.
+ 594:     if start_mm_idx < 0:
+ 595:         assert -start_mm_idx <= len(mm_features)
+ 596:         start_mm_idx = len(mm_features) + start_mm_idx
+ 597: 
+ 598:     curr_mm_idx = start_mm_idx
+ 599:     while mm_features and curr_mm_idx < len(mm_features):
+ 600:         mm_feature = mm_features[curr_mm_idx]
+ 601:         assert mm_feature.identifier is not None
+ 602:         offset = mm_feature.mm_position.offset
+ 603:         length = mm_feature.mm_position.length
+ 604:         if end_token_idx > offset:
+ 605:             if start_token_idx >= offset + length:
+ 606:                 # This block has passed the current mm input.
+ 607:                 curr_mm_idx += 1
+ 608:                 continue
+ 609: 
+ 610:             # The block contains the current mm input. Include its offset
+ 611:             # relative to the start of the block so prefix-cache keys stay
+ 612:             # distinct when the same MM item appears at different positions
+ 613:             # within otherwise-identical placeholder blocks.
+ 614:             extra_keys.append(("mm", mm_feature.identifier, offset - start_token_idx))
+ 615: 
+ 616:             if end_token_idx >= offset + length:
+ 617:                 # If this block contains the end of the current mm input,
+ 618:                 # move to the next mm input as this block may also contain
+ 619:                 # the next mm input.
+ 620:                 curr_mm_idx += 1
+ 621:             else:
+ 622:                 # Otherwise this block is done with mm inputs.
+ 623:                 break
+ 624:         else:
+ 625:             # This block has not reached the current mm input.
+ 626:             break
+ 627:     return extra_keys, curr_mm_idx
+ 628: 

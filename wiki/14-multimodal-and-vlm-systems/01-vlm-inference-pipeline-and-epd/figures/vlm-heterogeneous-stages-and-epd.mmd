@@ -1,0 +1,19 @@
+flowchart TB
+  subgraph Mono["模式 A：共置推理（Colocated E+PD，单引擎共享 GPU）"]
+    direction TB
+    M_In["多模态请求<br/>文本 + 高分辨率多图"] --> M_ViT["1. ViT 视觉编码突发<br/>占用显存：MME 权重 + ViT 激活<br/>阻塞同步其他请求的 Decode"]
+    M_ViT --> M_EC["GPU EncoderCache<br/>(mm_hash -> embedding)"]
+    M_EC --> M_Pre["2. LLM Prefill<br/>与 MME 竞争 HBM，挤压 KV 容量"]
+    M_Pre --> M_Dec["3. LLM Decode<br/>被后续新请求的 ViT 脉冲打断<br/>ITL 出现长尾尖峰"]
+  end
+
+  subgraph EPD["模式 B：EPD 三阶段解耦（vLLM ECConnector / EPD 论文架构）"]
+    direction LR
+    E_Pool["Encoder 实例池 (--mm-encoder-only)<br/>只加载 MME 权重，无 KV Cache<br/>支持高 Batch / IRP 多卡并行编码"]
+    EC_Tx["ECConnector 异步迁移<br/>ECMooncakeConnector (RDMA/TCP)<br/>或 ECExampleConnector / ECCPUConnector<br/>按 mm_hash 缓存与事件路由"]
+    P_Pool["Prefill 实例池 (--enable-mm-embeds)<br/>只加载 LLM + MM 接收区 + KV Cache<br/>注入外部嵌入，跳过 ViT 计算"]
+    KV_Tx["KVConnector<br/>(NIXL / Mooncake)<br/>传输首 Token 后 KV"]
+    D_Pool["Decode 实例池<br/>纯自回归带宽优化<br/>不受 ViT 与 Prefill 脉冲干扰"]
+
+    E_Pool --> EC_Tx --> P_Pool --> KV_Tx --> D_Pool
+  end

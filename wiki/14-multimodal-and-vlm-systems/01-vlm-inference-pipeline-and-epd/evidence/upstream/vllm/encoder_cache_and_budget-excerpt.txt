@@ -1,0 +1,428 @@
+=== vllm/multimodal/encoder_budget.py (L44-L194) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+  44: class MultiModalBudget:
+  45:     """Helper class to calculate budget information for multi-modal models."""
+  46: 
+  47:     def __init__(
+  48:         self,
+  49:         vllm_config: VllmConfig,
+  50:         mm_registry: MultiModalRegistry,
+  51:         *,
+  52:         enable_cache: bool = True,
+  53:     ) -> None:
+  54:         super().__init__()
+  55: 
+  56:         self.model_config = model_config = vllm_config.model_config
+  57:         self.scheduler_config = scheduler_config = vllm_config.scheduler_config
+  58: 
+  59:         self.max_model_len = model_config.max_model_len
+  60:         self.max_num_reqs = scheduler_config.max_num_seqs
+  61: 
+  62:         with set_default_torch_num_threads():  # Avoid hang during startup
+  63:             cache = (
+  64:                 processor_only_cache_from_config(vllm_config) if enable_cache else None
+  65:             )
+  66:             processor = mm_registry.create_processor(model_config)
+  67: 
+  68:             self.cache = cache
+  69:             self.processor = processor
+  70:             mm_config = model_config.get_multimodal_config()
+  71: 
+  72:             supported_mm_limits = processor.info.supported_mm_limits
+  73:             self.mm_limits = mm_limits = processor.info.allowed_mm_limits
+  74: 
+  75:             # Modalities that pass through the MM encoder tower
+  76:             tower_modalities = {
+  77:                 modality
+  78:                 for modality in supported_mm_limits
+  79:                 if mm_limits.get(modality, 0) > 0
+  80:             }
+  81:             # Modalities that bypass the tower (pre-computed embeddings only)
+  82:             embed_only_modalities = {
+  83:                 modality
+  84:                 for modality in supported_mm_limits
+  85:                 if mm_limits.get(modality, 0) == 0
+  86:                 and mm_config is not None
+  87:                 and mm_config.is_mm_embeds_enabled(modality)
+  88:             }
+  89: 
+  90:             active_modalities = tower_modalities | embed_only_modalities
+  91: 
+  92:             all_mm_max_toks_per_item = get_mm_max_toks_per_item(
+  93:                 processor,
+  94:                 cache=cache,
+  95:                 mm_counts=dict.fromkeys(active_modalities, 1),
+  96:             )
+  97: 
+  98:         if embed_only_modalities:
+  99:             logger.info_once(
+ 100:                 "enable_mm_embeds is True; modalities handled as embedding-only: %s",
+ 101:                 tuple(embed_only_modalities),
+ 102:             )
+ 103: 
+ 104:         # Some models (e.g., Qwen3Omni with use_audio_in_video=True) share
+ 105:         # placeholders between modalities, so not all active modalities will
+ 106:         # have their own entry in the returned dict. We filter to only include
+ 107:         # modalities that have independent placeholder tokens.
+ 108:         active_mm_max_toks_per_item = {
+ 109:             modality: all_mm_max_toks_per_item[modality]
+ 110:             for modality in active_modalities
+ 111:             if modality in all_mm_max_toks_per_item
+ 112:         }
+ 113:         tower_mm_max_toks_per_item = {
+ 114:             modality: active_mm_max_toks_per_item[modality]
+ 115:             for modality in tower_modalities
+ 116:             if modality in active_mm_max_toks_per_item
+ 117:         }
+ 118: 
+ 119:         # Encoder budget is computed from all active modalities (including
+ 120:         # embedding-only ones that need encoder cache space).
+ 121:         encoder_compute_budget, encoder_cache_size = compute_mm_encoder_budget(
+ 122:             scheduler_config,
+ 123:             active_mm_max_toks_per_item,
+ 124:         )
+ 125: 
+ 126:         self.encoder_compute_budget = encoder_compute_budget
+ 127:         self.encoder_cache_size = encoder_cache_size
+ 128: 
+ 129:         mm_max_items_per_prompt = dict[str, int]()
+ 130:         mm_max_items_per_batch = dict[str, int]()
+ 131: 
+ 132:         # Per-prompt/per-batch limits are only relevant for tower modalities
+ 133:         # (embedding-only modalities don't go through the encoder tower).
+ 134:         for modality, max_toks_per_item in tower_mm_max_toks_per_item.items():
+ 135:             (
+ 136:                 mm_max_items_per_prompt[modality],
+ 137:                 mm_max_items_per_batch[modality],
+ 138:             ) = self._get_max_items(modality, max_toks_per_item)
+ 139: 
+ 140:         self.mm_max_toks_per_item = tower_mm_max_toks_per_item
+ 141:         self.mm_max_items_per_prompt: Mapping[str, int] = mm_max_items_per_prompt
+ 142:         self.mm_max_items_per_batch: Mapping[str, int] = mm_max_items_per_batch
+ 143: 
+ 144:     def _get_max_items(
+ 145:         self,
+ 146:         modality: str,
+ 147:         max_tokens_per_item: int,
+ 148:     ) -> tuple[int, int]:
+ 149:         if max_tokens_per_item == 0:
+ 150:             return 0, 0
+ 151: 
+ 152:         # Check how many items of this modality can be supported by
+ 153:         # the encoder budget.
+ 154:         if (encoder_budget := self.get_encoder_budget()) == 0:
+ 155:             return 0, 0
+ 156: 
+ 157:         max_encoder_items_per_batch = encoder_budget // max_tokens_per_item
+ 158: 
+ 159:         # Check how many items of this modality can be supported by
+ 160:         # the decoder budget.
+ 161:         mm_limit = self.mm_limits[modality]
+ 162: 
+ 163:         max_items_per_prompt = max(
+ 164:             1,
+ 165:             min(mm_limit, self.max_model_len // max_tokens_per_item),
+ 166:         )
+ 167: 
+ 168:         scheduler_config = self.scheduler_config
+ 169:         max_num_reqs = self.max_num_reqs
+ 170: 
+ 171:         if not scheduler_config.enable_chunked_prefill:
+ 172:             max_num_reqs = min(
+ 173:                 max_num_reqs,
+ 174:                 scheduler_config.max_num_batched_tokens // max_tokens_per_item,
+ 175:             )
+ 176: 
+ 177:         max_decoder_items_per_batch = max_num_reqs * max_items_per_prompt
+ 178: 
+ 179:         max_items_per_batch = max(
+ 180:             1,
+ 181:             min(max_encoder_items_per_batch, max_decoder_items_per_batch),
+ 182:         )
+ 183: 
+ 184:         return max_items_per_prompt, max_items_per_batch
+ 185: 
+ 186:     def get_modality_with_max_tokens(self) -> str:
+ 187:         mm_max_toks_per_item = self.mm_max_toks_per_item
+ 188:         modality, _ = max(mm_max_toks_per_item.items(), key=lambda x: (x[1], x[0]))
+ 189: 
+ 190:         return modality
+ 191: 
+ 192:     def get_encoder_budget(self) -> int:
+ 193:         return min(self.encoder_compute_budget, self.encoder_cache_size)
+ 194: 
+
+=== vllm/v1/core/encoder_cache_manager.py (L204-L313) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 204:     def check_and_update_cache(self, request: Request, input_id: int) -> bool:
+ 205:         """Check if encoder output for a specific multimodal input is cached.
+ 206: 
+ 207:         If the encoder output is cached, update `cached` to add the request id
+ 208:         to the set of request ids that reference the cached encoder output.
+ 209:         If the encoder output was previously not referenced by any request,
+ 210:         update `freeable` and `num_freeable_slots` accordingly.
+ 211: 
+ 212:         Args:
+ 213:             request: The request containing the multimodal input
+ 214:             input_id: Index of the multimodal input within the request
+ 215: 
+ 216:         Returns:
+ 217:             True if the encoder output for this input is already cached
+ 218: 
+ 219:         """
+ 220:         mm_hash = request.mm_features[input_id].identifier
+ 221:         # Not cached at all
+ 222:         if mm_hash not in self.cached:
+ 223:             return False
+ 224: 
+ 225:         # Cached but currently not referenced by any request
+ 226:         if not self.cached[mm_hash]:
+ 227:             num_encoder_embeds = self.freeable.pop(mm_hash)
+ 228:             self.num_freeable_slots -= num_encoder_embeds
+ 229: 
+ 230:         self.cached[mm_hash].add(request.request_id)
+ 231:         self._add_cached_input_id(request.request_id, input_id, mm_hash)
+ 232:         return True
+ 233: 
+ 234:     def get_cached_num_encoder_embeds(
+ 235:         self, request: Request, input_id: int
+ 236:     ) -> int | None:
+ 237:         """Return the encoder-embedding count stored for a cached input."""
+ 238:         mm_hash = request.mm_features[input_id].identifier
+ 239:         return self.num_embeds_by_hash.get(mm_hash)
+ 240: 
+ 241:     def can_allocate(
+ 242:         self,
+ 243:         request: Request,
+ 244:         input_id: int,
+ 245:         encoder_compute_budget: int,
+ 246:         num_embeds_to_schedule: int,
+ 247:         *,
+ 248:         pending_evictions: list[tuple[str, int]] | None = None,
+ 249:     ) -> bool:
+ 250:         """Check if there's sufficient cache space for a multimodal input.
+ 251:         If there is, return True and update EncoderCacheManager state.
+ 252: 
+ 253:         If there is not enough free space in `num_free_slots` but there is
+ 254:         enough reclaimable space in `num_freeable_slots`, entries will be
+ 255:         evicted from `freeable` until enough space is available, and then
+ 256:         this method returns True.
+ 257:         Older entries are evicted first.
+ 258: 
+ 259:         Returns False only if the requested number of tokens exceeds both
+ 260:         the free and reclaimable capacities combined.
+ 261: 
+ 262:         Args:
+ 263:             request: The request containing the multimodal input.
+ 264:             input_id: Index of the multimodal input within the request.
+ 265:             encoder_compute_budget: Number of encoder embeddings allowed to be
+ 266:                 computed when this method is invoked.
+ 267:             num_embeds_to_schedule: Number of encoder embeddings already scheduled to be
+ 268:                 allocated with cache space when this method is invoked.
+ 269:             pending_evictions: If provided by `plan_evictions`, stage evictions
+ 270:                 without reporting them to the runner.
+ 271: 
+ 272:         Returns:
+ 273:             True if there's enough capacity to hold the encoder output for this
+ 274:             input (possibly after reclaiming `freeable` entries); otherwise
+ 275:             False.
+ 276: 
+ 277:         Note: This method does not allocate physical memory for the encoder
+ 278:         output but only the state of EncoderCacheManager.
+ 279: 
+ 280:         """
+ 281:         num_embeds = request.get_num_encoder_embeds(input_id)
+ 282: 
+ 283:         # Not enough compute budget
+ 284:         if num_embeds > encoder_compute_budget:
+ 285:             return False
+ 286: 
+ 287:         num_embeds += num_embeds_to_schedule
+ 288: 
+ 289:         # Enough free slots
+ 290:         if num_embeds <= self.num_free_slots:
+ 291:             return True
+ 292: 
+ 293:         # Not enough reclaimable slots
+ 294:         if num_embeds > self.num_freeable_slots:
+ 295:             return False
+ 296: 
+ 297:         while num_embeds > self.num_free_slots:
+ 298:             mm_hash = next(iter(self.freeable))
+ 299:             num_free_embeds = self._evict(mm_hash, report=pending_evictions is None)
+ 300:             if pending_evictions is not None:
+ 301:                 pending_evictions.append((mm_hash, num_free_embeds))
+ 302:         return True
+ 303: 
+ 304:     def _evict(self, mm_hash: str, *, report: bool) -> int:
+ 305:         num_embeds = self.freeable.pop(mm_hash)
+ 306:         del self.cached[mm_hash]
+ 307:         del self.num_embeds_by_hash[mm_hash]
+ 308:         self.num_free_slots += num_embeds
+ 309:         if report:
+ 310:             self.freed.append(mm_hash)
+ 311:             self._record_event(ECRemoved([mm_hash], MEDIUM_GPU))
+ 312:         return num_embeds
+ 313: 
+
+=== vllm/v1/core/encoder_cache_manager.py (L355-L456) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 355:     def allocate(self, request: Request, input_id: int) -> None:
+ 356:         """Allocate cache space for a multimodal input's encoder output.
+ 357: 
+ 358:         This reserves cache space for storing the encoder output of the
+ 359:         specified multimodal input. The actual encoder output storage happens in
+ 360:         the model runner; this method updates the manager's bookkeeping.
+ 361: 
+ 362:         Note:
+ 363:             This method assumes can_allocate() returned True for the same input.
+ 364: 
+ 365:         """
+ 366:         mm_hash = request.mm_features[input_id].identifier
+ 367:         request_id = request.request_id
+ 368:         if mm_hash not in self.cached:
+ 369:             self.cached[mm_hash] = set()
+ 370: 
+ 371:         num_encoder_embeds = request.get_num_encoder_embeds(input_id)
+ 372:         cached_num_encoder_embeds = self.num_embeds_by_hash.setdefault(
+ 373:             mm_hash, num_encoder_embeds
+ 374:         )
+ 375:         # _try_schedule_encoder_inputs rejects local-hit and same-step
+ 376:         # identifier/count mismatches before allocation.
+ 377:         assert cached_num_encoder_embeds == num_encoder_embeds
+ 378: 
+ 379:         # NOTE: Encoder cache should always have enough space for encoder inputs
+ 380:         # that are scheduled since eviction takes place at can_allocate().
+ 381:         assert self.num_free_slots >= num_encoder_embeds
+ 382:         assert self.num_freeable_slots >= num_encoder_embeds
+ 383: 
+ 384:         self.cached[mm_hash].add(request_id)
+ 385:         self._add_cached_input_id(request_id, input_id, mm_hash)
+ 386:         self.num_free_slots -= num_encoder_embeds
+ 387:         self.num_freeable_slots -= num_encoder_embeds
+ 388:         self._record_event(ECStored([mm_hash], MEDIUM_GPU))
+ 389: 
+ 390:     def _add_cached_input_id(
+ 391:         self, request_id: str, input_id: int, mm_hash: str
+ 392:     ) -> None:
+ 393:         cached_ids = self.request_cached_ids.setdefault(request_id, set())
+ 394:         if input_id in cached_ids:
+ 395:             return
+ 396:         cached_ids.add(input_id)
+ 397:         hash_refs = self.request_hash_refs.setdefault(request_id, {})
+ 398:         hash_refs[mm_hash] = hash_refs.get(mm_hash, 0) + 1
+ 399: 
+ 400:     def get_cached_input_ids(self, request: Request) -> set[int]:
+ 401:         """Get all cached multimodal input IDs for a request."""
+ 402:         return self.request_cached_ids.get(request.request_id, set())
+ 403: 
+ 404:     def free_encoder_input(self, request: Request, input_id: int) -> None:
+ 405:         """Free the request's reference to the encoder input (`mm_data`).
+ 406: 
+ 407:         When the reference set for the corresponding `mm_hash` becomes empty,
+ 408:         the entry is appended to `freeable` and `num_freeable_slots` is
+ 409:         increased by the number of encoder embeddings for that input.
+ 410: 
+ 411:         The entry is NOT physically freed until capacity is needed (e.g., by
+ 412:         `can_allocate`).
+ 413:         """
+ 414:         req_id = request.request_id
+ 415:         mm_hash = request.mm_features[input_id].identifier
+ 416:         # Always clean up request_cached_ids, even if the mm_hash was
+ 417:         # already evicted from cache (e.g. by can_allocate).
+ 418:         cached_ids = self.request_cached_ids.get(req_id)
+ 419:         if cached_ids is not None and input_id in cached_ids:
+ 420:             cached_ids.remove(input_id)
+ 421:             hash_refs = self.request_hash_refs[req_id]
+ 422:             hash_refs[mm_hash] -= 1
+ 423:             if not hash_refs[mm_hash]:
+ 424:                 del hash_refs[mm_hash]
+ 425:             if not cached_ids:
+ 426:                 del self.request_cached_ids[req_id]
+ 427:                 del self.request_hash_refs[req_id]
+ 428:         # The mm_hash not in cache or the req_id set is empty
+ 429:         if not self.cached.get(mm_hash, None):
+ 430:             return
+ 431:         # `cached` counts referencing requests, not positions, so one request
+ 432:         # that repeats an item (an image carried across conversation turns) has
+ 433:         # a single reference covering every occurrence. Hold it until the last
+ 434:         # occurrence is freed: dropping it at the first makes the entry
+ 435:         # evictable while the request still needs it, and the encoder then
+ 436:         # recomputes an item it already has.
+ 437:         if mm_hash in self.request_hash_refs.get(req_id, ()):
+ 438:             return
+ 439:         self.cached[mm_hash].discard(req_id)
+ 440:         if not self.cached[mm_hash]:
+ 441:             num_encoder_embeds = self.num_embeds_by_hash[mm_hash]
+ 442:             self.freeable[mm_hash] = num_encoder_embeds
+ 443:             self.num_freeable_slots += num_encoder_embeds
+ 444: 
+ 445:     def free(self, request: Request) -> None:
+ 446:         """Free all encoder input cache reference held by *request*.
+ 447: 
+ 448:         For each cached input ID, `free_encoder_input` is invoked.
+ 449:         The data stays in memory until eviction is triggered by a future
+ 450:         attempt allocation called by 'can_allocate'.
+ 451: 
+ 452:         Typically called when a request is finished, cancelled, or aborted.
+ 453:         """
+ 454:         for input_id in list(self.get_cached_input_ids(request)):
+ 455:             self.free_encoder_input(request, input_id)
+ 456: 
+
+=== vllm/v1/core/encoder_cache_manager.py (L485-L542) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+ 485: def compute_mm_encoder_budget(
+ 486:     scheduler_config: "SchedulerConfig",
+ 487:     mm_max_toks_per_item: Mapping[str, int],
+ 488: ) -> tuple[int, int]:
+ 489:     """Compute the encoder cache budget based on the model and scheduler
+ 490:     configurations for a multimodal model.
+ 491: 
+ 492:     Args:
+ 493:         scheduler_config: Scheduler configuration.
+ 494:         mm_max_toks_per_item: The maximum number of tokens per item for each
+ 495:             non-text modality.
+ 496: 
+ 497:     Returns:
+ 498:         - Compute budget for encoder execution, measured in number of tokens
+ 499:             from the input sequence.
+ 500:         - Space budget for encoder cache size, measured in number of tokens
+ 501:             from the input sequence.
+ 502: 
+ 503:     """
+ 504:     if not mm_max_toks_per_item:
+ 505:         logger.warning(
+ 506:             "All non-text modalities supported by the model have been "
+ 507:             "explicitly disabled via limit_mm_per_prompt. Encoder cache will "
+ 508:             "not be initialized."
+ 509:         )
+ 510:         return 0, 0
+ 511: 
+ 512:     max_tokens_per_mm_item = max(mm_max_toks_per_item.values())
+ 513: 
+ 514:     if (
+ 515:         scheduler_config.disable_chunked_mm_input
+ 516:         and max_tokens_per_mm_item > scheduler_config.max_num_batched_tokens
+ 517:     ):
+ 518:         raise ValueError(
+ 519:             "Chunked MM input disabled but max_tokens_per_mm_item "
+ 520:             f"({max_tokens_per_mm_item}) is larger than max_num_batched_tokens"
+ 521:             f" ({scheduler_config.max_num_batched_tokens}). Please increase "
+ 522:             "max_num_batched_tokens."
+ 523:         )
+ 524: 
+ 525:     encoder_compute_budget = max(
+ 526:         scheduler_config.max_num_encoder_input_tokens, max_tokens_per_mm_item
+ 527:     )
+ 528:     # None when a config was built without `__post_init__` resolution.
+ 529:     requested_cache_size = (
+ 530:         scheduler_config.encoder_cache_size or scheduler_config.max_num_batched_tokens
+ 531:     )
+ 532:     encoder_cache_size = max(requested_cache_size, max_tokens_per_mm_item)
+ 533:     if encoder_cache_size > requested_cache_size:
+ 534:         logger.warning(
+ 535:             "Raising encoder_cache_size from %d to %d tokens so one %s item fits.",
+ 536:             requested_cache_size,
+ 537:             encoder_cache_size,
+ 538:             max(mm_max_toks_per_item, key=lambda m: mm_max_toks_per_item[m]),
+ 539:         )
+ 540: 
+ 541:     return encoder_compute_budget, encoder_cache_size
+ 542: 

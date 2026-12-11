@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—13 章，截至 `2026-12-10` 共 69 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-11` 共 70 篇已发布）
 
-截至 `2026-12-10`，AI Infra 教科书第 1—13 章核心主干已全部成形闭环，全书共 69 篇完整小节通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
+截至 `2026-12-11`，AI Infra 教科书第 1—13 章核心主干已全部成形闭环，第 14 章（多模态与长视频 VLM 推理与训练系统）已正式开篇并发布首节 `14.01`，全书共 70 篇完整小节通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -27,16 +27,18 @@
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 4／4 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU |
 | 第 12 章 | [大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) | 4／4 | 集群筛卡与静默计算错误 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 路由、自动扩缩容与成本建模 |
 | 第 13 章 | [AI 存储系统与分级 KV Offload](wiki/13-storage-and-kv-offload/README.md) | 4／4 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）→ 分布式 KV 池（Mooncake Store／LMCache P2P）→ 训练数据分布式缓存（MDS／JuiceFS／CoorDL／Quiver）→ 并行存储 Checkpoint I/O（Lustre／3FS／S3） |
+| 第 14 章 | [多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md) | 1／4 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存与 EPD 分离（连载中） |
 
 ---
 
-## 下一章开启队列与后续扩展方向
+## 当前活跃连载章与下一篇候选
 
-- **第 13 章已于 `2026-12-10` 闭环**（`4／4` 已发布并补全横向对比总结）；下一个工作日将按以下扩展队列开启新专题章或已有章进阶小节：
+- **当前活跃章**：[第 14 章：多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md)（已发布 `1／4`，规划 `14.01`—`14.04`）。
+- **下一工作日候选**：`14.02` — 长视频与高帧率流式 VLM 怎样通过时间采样、M-RoPE、Token 剪枝与多模态 KV Cache 突破显存墙？
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 多模态与长视频 VLM 推理与训练系统 | 新开第 14 章 `14.01` | 视觉 Encoder 与 LLM 异构流水、动态分辨率 Token 打包与多模态 KV Cache 管理 | 第 4、7、10 章 |
+| 长视频与高帧率流式 VLM 推理系统 | 第 14 章 `14.02`（活跃优先） | M-RoPE 3D 位置编码、3D Conv Tube、帧采样／EVS 视觉剪枝与视频流 KV 淘汰 | `14.01`、`13.01` |
 | 投机解码与异步 Agentic 长上下文调度扩展 | 第 4 章进阶 `04.10` | 多分支树状校验（Medusa／EAGLE-3）与工具调用等待期间 KV 抢占／卸载协同 | `04.04`、`04.09`、`13.01` |
 | 深度学习编译器后端深化（Triton / Inductor / CUTLASS） | 第 3 章或第 11 章进阶 | 动态形状 Symbolic Shape 符号推导、CUDA Graph + Triton 融合调度与代码生成边界 | `03.02`、`11.01`、`11.03` |
 

@@ -1,0 +1,81 @@
+{
+  "exercise_1": {
+    "dynamic_grids": {
+      "224x224": [
+        16,
+        16,
+        64
+      ],
+      "448x448": [
+        32,
+        32,
+        256
+      ],
+      "1008x672": [
+        72,
+        48,
+        864
+      ]
+    },
+    "cu_seqlens": [
+      0,
+      16,
+      24
+    ],
+    "first_merged_2x2_group": [
+      0.0,
+      1.0,
+      4.0,
+      5.0
+    ],
+    "chunk1_mm_mask": [
+      false,
+      false,
+      true,
+      true
+    ],
+    "chunk2_mm_mask": [
+      true,
+      false,
+      false
+    ],
+    "prefix_hash_img_a_blk0": "1f58bd26fbfa4e1e",
+    "prefix_hash_img_b_blk0": "e554abd8cce9d203"
+  },
+  "exercise_2": {
+    "scheduler_partial_chunk_rollback": {
+      "scheduled_input_ids": [
+        0
+      ],
+      "scheduled_new_tokens": 300,
+      "remaining_encoder_budget": 768
+    },
+    "colocated": {
+      "mode_name": "colocated_epd",
+      "prefill_kv_capacity_gib": 49.0,
+      "prefill_kv_tokens": 401408,
+      "mean_ttft_ms": 159.5,
+      "p99_ttft_ms": 235.0,
+      "max_decode_itl_ms": 185.0,
+      "total_makespan_ms": 250.0
+    },
+    "epd_1_worker": {
+      "mode_name": "disaggregated_epd_irp_1w",
+      "prefill_kv_capacity_gib": 64.0,
+      "prefill_kv_tokens": 524288,
+      "mean_ttft_ms": 137.47,
+      "p99_ttft_ms": 192.294,
+      "max_decode_itl_ms": 25.0,
+      "total_makespan_ms": 207.294
+    },
+    "epd_4_workers_irp": {
+      "mode_name": "disaggregated_epd_irp_4w",
+      "prefill_kv_capacity_gib": 64.0,
+      "prefill_kv_tokens": 524288,
+      "mean_ttft_ms": 59.97,
+      "p99_ttft_ms": 82.294,
+      "max_decode_itl_ms": 25.0,
+      "total_makespan_ms": 97.294
+    }
+  }
+}

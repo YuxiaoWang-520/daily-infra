@@ -1,0 +1,517 @@
+=== vllm/distributed/ec_transfer/ec_connector/base.py (L48-L200) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+  48: class ECConnectorRole(enum.Enum):
+  49:     # Connector running in the scheduler process
+  50:     SCHEDULER = 0
+  51: 
+  52:     # Connector running in the worker process
+  53:     WORKER = 1
+  54: 
+  55: 
+  56: class ECConnectorMetadata(ABC):  # noqa: B024
+  57:     """Abstract Metadata used to communicate between the
+  58:     Scheduler ECConnector and Worker ECConnector.
+  59:     """
+  60: 
+  61:     pass
+  62: 
+  63: 
+  64: class ECConnectorWorkerMetadata(ABC):
+  65:     """Abstract Metadata used to communicate back
+  66:     Worker ECConnector -> Scheduler ECConnector.
+  67: 
+  68:     Each worker can output its own metadata.
+  69:     For a single engine step, all metadata objects returned by workers
+  70:     will be aggregated using the `aggregate` method below, before
+  71:     being passed to the Scheduler ECConnector.
+  72:     """
+  73: 
+  74:     @abstractmethod
+  75:     def aggregate(
+  76:         self, other: "ECConnectorWorkerMetadata"
+  77:     ) -> "ECConnectorWorkerMetadata":
+  78:         """Aggregate metadata with another `ECConnectorWorkerMetadata` object."""
+  79:         pass
+  80: 
+  81: 
+  82: class ECConnectorBase(ABC):
+  83:     def __init__(self, vllm_config: "VllmConfig", role: ECConnectorRole):
+  84:         self._connector_metadata: ECConnectorMetadata | None = None
+  85:         self._vllm_config = vllm_config
+  86:         self._role = role
+  87:         if vllm_config.ec_transfer_config is not None:
+  88:             self._is_producer = vllm_config.ec_transfer_config.is_ec_producer
+  89:             self._is_consumer = vllm_config.ec_transfer_config.is_ec_consumer
+  90:         else:
+  91:             raise ValueError("ec_transfer_config must be set for ECConnectorBase")
+  92: 
+  93:     @property
+  94:     def role(self) -> ECConnectorRole:
+  95:         return self._role
+  96: 
+  97:     @property
+  98:     def is_producer(self) -> bool:
+  99:         return self._is_producer
+ 100: 
+ 101:     @property
+ 102:     def is_consumer(self) -> bool:
+ 103:         return self._is_consumer
+ 104: 
+ 105:     def shutdown(self) -> None:
+ 106:         """Shutdown the connector. This is called when the process
+ 107:         is shutting down to ensure that all the async operations are
+ 108:         completed and the connector is cleaned up properly.
+ 109:         """
+ 110:         return None
+ 111: 
+ 112:     def reset(self) -> None:
+ 113:         """Invalidate connector-side encoder cache bookkeeping.
+ 114: 
+ 115:         Called from `Scheduler.reset_encoder_cache` after the
+ 116:         EncoderCacheManager is cleared, and from the worker
+ 117:         `reset_encoder_cache` path after the local encoder cache is
+ 118:         cleared. The default is a no-op; connectors that mirror local
+ 119:         cache residency must drop that state so a later request cannot
+ 120:         skip a necessary Load or Encode.
+ 121:         """
+ 122:         return
+ 123: 
+ 124:     # ==============================
+ 125:     # Worker-side methods
+ 126:     # ==============================
+ 127: 
+ 128:     def bind_connector_metadata(self, connector_metadata: ECConnectorMetadata) -> None:
+ 129:         """Set the connector metadata from the scheduler.
+ 130: 
+ 131:         This function should be called by the model runner every time
+ 132:         before the model execution. The metadata will be used for runtime
+ 133:         EC cache loading.
+ 134: 
+ 135:         Args:
+ 136:             connector_metadata (dict): the connector metadata.
+ 137: 
+ 138:         """
+ 139:         self._connector_metadata = connector_metadata
+ 140: 
+ 141:     def clear_connector_metadata(self) -> None:
+ 142:         """Clear the connector metadata.
+ 143: 
+ 144:         This function should be called by the model runner every time
+ 145:         after the model execution.
+ 146:         """
+ 147:         self._connector_metadata = None
+ 148: 
+ 149:     def _get_connector_metadata(self) -> ECConnectorMetadata:
+ 150:         """Get the connector metadata.
+ 151: 
+ 152:         This function should only be called inside the connector.
+ 153: 
+ 154:         Returns:
+ 155:             ConnectorMetadata: the connector metadata.
+ 156: 
+ 157:         """
+ 158:         # Should only be called while set to valid metadata.
+ 159:         assert self._connector_metadata is not None
+ 160:         return self._connector_metadata
+ 161: 
+ 162:     def register_caches(
+ 163:         self,
+ 164:         ec_caches: dict[str, torch.Tensor],
+ 165:     ):
+ 166:         """Initialize with the EC caches.
+ 167: 
+ 168:         Args:
+ 169:             ec_caches: dictionary of encoder cache
+ 170: 
+ 171:         """
+ 172:         # TODO: Implement this later for P2P feature
+ 173:         return
+ 174: 
+ 175:     @abstractmethod
+ 176:     def start_load_caches(
+ 177:         self, encoder_cache: dict[str, torch.Tensor], **kwargs
+ 178:     ) -> None:
+ 179:         """Start loading the cache from the connector into vLLM's encoder cache.
+ 180: 
+ 181:         This method loads the encoder cache based on metadata provided by the scheduler.
+ 182:         It is called before `gather_mm_embeddings` for the EC Connector. For EC,
+ 183:         the `encoder_cache` and `mm_hash` are stored in `kwargs`.
+ 184: 
+ 185:         Args:
+ 186:             encoder_cache (dict[str, torch.Tensor]): A dictionary mapping multimodal
+ 187:                 data hashes (`mm_hash`) to encoder cache tensors.
+ 188:             kwargs (dict): Additional keyword arguments for the connector.
+ 189: 
+ 190:         """
+ 191:         pass
+ 192: 
+ 193:     @abstractmethod
+ 194:     def save_caches(
+ 195:         self, encoder_cache: dict[str, torch.Tensor], mm_hash: str, **kwargs
+ 196:     ) -> None:
+ 197:         """Save the encoder cache to the connector.
+ 198: 
+ 199:         This method saves the encoder cache from the worker's local storage
+ 200:         to shared storage or another external connector.
+
+=== vllm/distributed/ec_transfer/ec_connector/example_connector.py (L69-L192) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+  69:     def start_load_caches(self, encoder_cache, **kwargs) -> None:
+  70:         """Start loading the cache from the connector into vLLM's encoder cache.
+  71: 
+  72:         This method loads the encoder cache based on metadata provided by the scheduler.
+  73:         It is called before `gather_mm_embeddings` for the EC Connector. For EC,
+  74:         the `encoder_cache` and `mm_hash` are stored in `kwargs`.
+  75: 
+  76:         Args:
+  77:             encoder_cache (dict[str, torch.Tensor]): A dictionary mapping multimodal
+  78:                 data hashes (`mm_hash`) to encoder cache tensors.
+  79:             kwargs (dict): Additional keyword arguments for the connector.
+  80: 
+  81:         """
+  82:         from vllm.platforms import current_platform
+  83: 
+  84:         # Get the metadata
+  85:         metadata: ECConnectorMetadata = self._get_connector_metadata()
+  86:         assert isinstance(metadata, ECExampleConnectorMetadata)
+  87:         assert encoder_cache is not None
+  88:         if metadata is None:
+  89:             logger.warning(
+  90:                 "In connector.start_load_caches, but the connector metadata is None"
+  91:             )
+  92:             return
+  93:         # A bare "cuda" makes safetensors load onto cuda:0. Pin the load to the
+  94:         # selected device so tensor-parallel workers load the cache locally.
+  95:         device = current_platform.device_type
+  96:         if current_platform.is_cuda_alike():
+  97:             device = f"{device}:{current_platform.current_device()}"
+  98:         # Load the EC for each mm data
+  99:         for mm_data in metadata.mm_datas:
+ 100:             if mm_data.mm_hash in encoder_cache:
+ 101:                 continue
+ 102:             filename = self._generate_filename_debug(mm_data.mm_hash)
+ 103:             with gpu_sync_allowed():
+ 104:                 ec_cache = safetensors.torch.load_file(filename, device=device)[
+ 105:                     "ec_cache"
+ 106:                 ]
+ 107:             encoder_cache[mm_data.mm_hash] = ec_cache
+ 108:             logger.debug("Success load encoder cache for hash %s", mm_data.mm_hash)
+ 109: 
+ 110:     def save_caches(self, encoder_cache, mm_hash, **kwargs) -> None:
+ 111:         """Save the encoder cache to the connector.
+ 112: 
+ 113:         This method saves the encoder cache from the worker's local storage
+ 114:         to shared storage or another external connector.
+ 115: 
+ 116:         Args:
+ 117:             encoder_cache (dict[str, torch.Tensor]): A dictionary mapping multimodal
+ 118:                 data hashes (`mm_hash`) to encoder cache tensors.
+ 119:             mm_hash (str): The hash of the multimodal data whose cache is being saved.
+ 120:             kwargs (dict): Additional keyword arguments for the connector.
+ 121: 
+ 122:         """
+ 123:         # Return if it is PD Instance
+ 124:         if not self.is_producer:
+ 125:             return
+ 126:         filename = self._generate_filename_debug(mm_hash)
+ 127:         ec_cache = encoder_cache[mm_hash]
+ 128:         with gpu_sync_allowed():
+ 129:             tensors = {"ec_cache": ec_cache.detach().cpu()}
+ 130:         safetensors.torch.save_file(tensors, filename)
+ 131:         logger.debug("Save cache successful for mm_hash %s", mm_hash)
+ 132: 
+ 133:     def has_cache_item(
+ 134:         self,
+ 135:         identifier: str,
+ 136:     ) -> bool:
+ 137:         """Return whether this connector can load the item from shared storage."""
+ 138:         return self.is_consumer and self._found_match_for_mm_data(identifier)
+ 139: 
+ 140:     def update_state_after_alloc(
+ 141:         self,
+ 142:         request: "Request",
+ 143:         index: int,
+ 144:     ) -> None:
+ 145:         """Update ECConnector state after encoder cache allocation."""
+ 146:         mm_hash = request.mm_features[index].identifier
+ 147:         if not self.has_cache_item(mm_hash):
+ 148:             return
+ 149:         num_encoder_token = request.get_num_encoder_embeds(index)
+ 150:         self._mm_datas_need_loads[mm_hash] = num_encoder_token
+ 151: 
+ 152:     def cancel_pending_load(self, identifier: str) -> bool:
+ 153:         return self._mm_datas_need_loads.pop(identifier, None) is not None
+ 154: 
+ 155:     def build_connector_meta(
+ 156:         self,
+ 157:         scheduler_output: SchedulerOutput,
+ 158:     ) -> ECConnectorMetadata:
+ 159:         """Build the connector metadata for this step.
+ 160: 
+ 161:         This function should NOT modify any fields in the scheduler_output.
+ 162:         Also, calling this function will reset the state of the connector.
+ 163:         This only build for load mm_data only
+ 164:         Args:
+ 165:             scheduler_output (SchedulerOutput): the scheduler output object.
+ 166:         """
+ 167:         meta = ECExampleConnectorMetadata()
+ 168:         for mm_hash, num_encoder_token in self._mm_datas_need_loads.items():
+ 169:             meta.add_mm_data(MMMeta.make_meta(mm_hash, num_encoder_token))
+ 170:         self._mm_datas_need_loads.clear()
+ 171:         return meta
+ 172: 
+ 173:     def request_finished(
+ 174:         self,
+ 175:         request: "Request",
+ 176:     ) -> tuple[bool, dict[str, Any] | None]:
+ 177:         """Report each item's cache key and grid so a consumer can skip the
+ 178:         image transform.
+ 179: 
+ 180:         A consumer only needs the grid to size the prompt's placeholder range;
+ 181:         the embedding itself arrives through this connector. Reporting the grid
+ 182:         the producer actually computed keeps the two sides in agreement without
+ 183:         the caller re-deriving it from the raw media.
+ 184:         """
+ 185:         if not self.is_producer:
+ 186:             return False, None
+ 187: 
+ 188:         items = collect_ec_item_metadata(request.mm_features, self._metadata_resolver)
+ 189:         if not items:
+ 190:             return False, None
+ 191:         return False, items
+ 192: 
+
+=== vllm/distributed/ec_transfer/ec_connector/mooncake_ec_connector.py (L32-L136) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+  32: class ECMooncakeConnector(ECConnectorBase):
+  33:     """Preserve the public API while delegating to one process-role component."""
+  34: 
+  35:     def __init__(self, vllm_config: VllmConfig, role: ECConnectorRole):
+  36:         super().__init__(vllm_config=vllm_config, role=role)
+  37: 
+  38:         self._scheduler: ECMooncakeScheduler | None = None
+  39:         self._worker: ECMooncakeWorker | None = None
+  40:         self._closed = False
+  41: 
+  42:         if role == ECConnectorRole.SCHEDULER:
+  43:             self._scheduler = ECMooncakeScheduler(vllm_config)
+  44:         elif role == ECConnectorRole.WORKER:
+  45:             self._worker = ECMooncakeWorker(vllm_config)
+  46:         else:
+  47:             raise ValueError(f"Unknown EC connector role: {role}")
+  48: 
+  49:     def start_worker_services(self) -> None:
+  50:         assert self._worker is not None
+  51:         self._worker.start_services()
+  52: 
+  53:     def start_save_caches(self, **kwargs: Any) -> None:
+  54:         assert self._worker is not None
+  55:         metadata = self._get_connector_metadata()
+  56:         assert isinstance(metadata, ECMooncakeConnectorMetadata)
+  57:         self._worker.start_save_caches(metadata, **kwargs)
+  58: 
+  59:     def start_load_caches(
+  60:         self, encoder_cache: dict[str, torch.Tensor], **kwargs: Any
+  61:     ) -> None:
+  62:         assert self._worker is not None
+  63:         metadata = self._get_connector_metadata()
+  64:         assert isinstance(metadata, ECMooncakeConnectorMetadata)
+  65:         self._worker.start_load_caches(metadata, encoder_cache, **kwargs)
+  66: 
+  67:     def save_caches(
+  68:         self, encoder_cache: dict[str, torch.Tensor], mm_hash: str, **kwargs: Any
+  69:     ) -> None:
+  70:         assert self._worker is not None
+  71:         self._worker.save_caches(encoder_cache, mm_hash, **kwargs)
+  72: 
+  73:     def get_finished(
+  74:         self, finished_req_ids: set[str]
+  75:     ) -> tuple[set[str] | None, set[str] | None]:
+  76:         assert self._worker is not None
+  77:         return self._worker.get_finished(finished_req_ids)
+  78: 
+  79:     def build_connector_worker_meta(self) -> ECConnectorWorkerMetadata | None:
+  80:         assert self._worker is not None
+  81:         return self._worker.build_connector_worker_meta()
+  82: 
+  83:     def take_unavailable_requests(self) -> set[str]:
+  84:         assert self._scheduler is not None
+  85:         return self._scheduler.take_unavailable_requests()
+  86: 
+  87:     def has_cache_item(self, identifier: str) -> bool:
+  88:         assert self._scheduler is not None
+  89:         return self._scheduler.has_cache_item(identifier)
+  90: 
+  91:     def ensure_cache_available(
+  92:         self, request: Request, num_computed_tokens: int
+  93:     ) -> bool:
+  94:         assert self._scheduler is not None
+  95:         return self._scheduler.ensure_cache_available(request, num_computed_tokens)
+  96: 
+  97:     def update_state_after_alloc(self, request: Request, index: int) -> None:
+  98:         assert self._scheduler is not None
+  99:         self._scheduler.update_state_after_alloc(request, index)
+ 100: 
+ 101:     def update_state_after_free(self, request: Request, index: int) -> None:
+ 102:         assert self._scheduler is not None
+ 103:         self._scheduler.update_state_after_free(request, index)
+ 104: 
+ 105:     def build_connector_meta(
+ 106:         self, scheduler_output: SchedulerOutput
+ 107:     ) -> ECConnectorMetadata:
+ 108:         assert self._scheduler is not None
+ 109:         return self._scheduler.build_connector_meta(scheduler_output)
+ 110: 
+ 111:     def update_connector_output(self, connector_output: ECConnectorOutput) -> None:
+ 112:         assert self._scheduler is not None
+ 113:         self._scheduler.update_connector_output(connector_output)
+ 114: 
+ 115:     def has_pending_push_work(self) -> bool:
+ 116:         assert self._scheduler is not None
+ 117:         return self._scheduler.has_pending_push_work()
+ 118: 
+ 119:     def request_finished(self, request: Request) -> tuple[bool, dict[str, Any] | None]:
+ 120:         assert self._scheduler is not None
+ 121:         return self._scheduler.request_finished(request)
+ 122: 
+ 123:     def reset(self) -> None:
+ 124:         if self._scheduler is not None:
+ 125:             self._scheduler.reset()
+ 126:         if self._worker is not None:
+ 127:             self._worker.reset()
+ 128: 
+ 129:     def shutdown(self) -> None:
+ 130:         if self._closed:
+ 131:             return
+ 132:         self._closed = True
+ 133:         if self._scheduler is not None:
+ 134:             self._scheduler.close()
+ 135:         if self._worker is not None:
+ 136:             self._worker.close()
+
+=== vllm/v1/worker/mm_encoder_model_runner.py (L38-L165) @ 479741e5b4066245cba005ed9ce7a9f23c7396fc ===
+  38: class MMEncoderModelRunner(GPUModelRunner):
+  39:     """Encoder-only variant of the V2 GPU model runner."""
+  40: 
+  41:     def __init__(self, vllm_config: VllmConfig, device: torch.device):
+  42:         super().__init__(vllm_config, device)
+  43:         assert self.supports_mm_inputs, (
+  44:             "An encoder-only instance must serve a multi-modal model."
+  45:         )
+  46:         assert self.dp_size == 1, "An encoder-only instance does not support DP."
+  47: 
+  48:         depth = vllm_config.max_concurrent_batches
+  49:         # Blocking (sleep) events: busy-polling the driver lock can make this
+  50:         # rank a straggler under contention.
+  51:         self._input_events = [torch.Event(blocking=True) for _ in range(depth)]
+  52:         self._input_event_idx = 0
+  53: 
+  54:     @contextmanager
+  55:     def input_tensor_semaphore(self) -> Generator[None]:
+  56:         """Guard the host writes into the pooled input buffers.
+  57: 
+  58:         `UvaBufferPool` recycles a slot every `max_concurrent_batches` steps and
+  59:         the device reads the pooled host buffers in place. A sampling step is
+  60:         ordered by the device wait in `AsyncOutput.get_output()`; this one never
+  61:         waits, so entering blocks until the step that last wrote these slots is
+  62:         done with them and leaving records this step's last write.
+  63:         """
+  64:         idx = self._input_event_idx
+  65:         input_event = self._input_events[idx]
+  66:         input_event.synchronize()
+  67:         try:
+  68:             yield
+  69:         finally:
+  70:             input_event.record()
+  71:             self._input_event_idx = (idx + 1) % len(self._input_events)
+  72: 
+  73:     def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
+  74:         return {}
+  75: 
+  76:     @torch.inference_mode()
+  77:     def capture_model(self, *, profile_only: bool = False) -> int:
+  78:         encoder_runner = self.model_state.encoder_runner
+  79:         if not encoder_runner.has_cudagraph():
+  80:             return 0
+  81: 
+  82:         start_time = time.perf_counter()
+  83:         with freeze_gc_for_cudagraph_capture():
+  84:             torch.accelerator.empty_cache()
+  85:             start_free_memory = torch.accelerator.get_memory_info()[0]
+  86:             encoder_runner.capture()
+  87:             graph_memory = start_free_memory - torch.accelerator.get_memory_info()[0]
+  88: 
+  89:         if not profile_only:
+  90:             lock_workspace()
+  91: 
+  92:         manager = encoder_runner.cudagraph_manager
+  93:         assert manager is not None
+  94:         logger.info(
+  95:             "Encoder graph capturing finished in %.0f secs, took %.2f GiB (%d graphs)",
+  96:             time.perf_counter() - start_time,
+  97:             graph_memory / (1 << 30),
+  98:             manager.get_num_graphs_to_capture(),
+  99:         )
+ 100:         return graph_memory
+ 101: 
+ 102:     def needs_cudagraph_capture(self) -> bool:
+ 103:         return False
+ 104: 
+ 105:     def _dummy_run(
+ 106:         self, *args: Any, **kwargs: Any
+ 107:     ) -> tuple[torch.Tensor, torch.Tensor]:
+ 108:         empty = torch.empty(0, device=self.device)
+ 109:         return empty, empty
+ 110: 
+ 111:     def _dummy_sampler_run(self, hidden_states: torch.Tensor) -> None:
+ 112:         return
+ 113: 
+ 114:     def _dummy_pooler_run(self, hidden_states: torch.Tensor) -> None:
+ 115:         return
+ 116: 
+ 117:     def _no_forward(self, scheduler_output: "SchedulerOutput") -> ModelRunnerOutput:
+ 118:         return self._merge_ec_connector_no_forward(
+ 119:             scheduler_output, self.kv_connector.no_forward(scheduler_output)
+ 120:         )
+ 121: 
+ 122:     @torch.inference_mode()
+ 123:     def execute_model(
+ 124:         self,
+ 125:         scheduler_output: "SchedulerOutput",
+ 126:         intermediate_tensors: IntermediateTensors | None = None,
+ 127:         dummy_run: bool = False,
+ 128:         skip_attn_for_dummy_run: bool = False,
+ 129:         is_profile: bool = False,
+ 130:         context_len: int = 0,
+ 131:     ) -> ModelRunnerOutput:
+ 132:         assert not dummy_run, "An encoder-only instance runs no dummy batch."
+ 133: 
+ 134:         self.kv_connector.handle_preemptions(scheduler_output)
+ 135:         with self.input_tensor_semaphore():
+ 136:             self.update_pp_decode_requests()
+ 137:             self.finish_requests(scheduler_output)
+ 138:             self.free_states(scheduler_output)
+ 139:             self.add_requests(scheduler_output)
+ 140:             self.update_requests(scheduler_output)
+ 141:             self.block_tables.apply_staged_writes()
+ 142:             if scheduler_output.total_num_scheduled_tokens == 0:
+ 143:                 return self._no_forward(scheduler_output)
+ 144: 
+ 145:             batch_req_state, _ = self.gather_batch_req_state(scheduler_output, False)
+ 146:             assert batch_req_state is not None
+ 147:             # No decoder graph or DP padding; encoder graphs run independently.
+ 148:             batch_desc = BatchExecutionDescriptor(
+ 149:                 cg_mode=CUDAGraphMode.NONE,
+ 150:                 num_tokens=batch_req_state.num_tokens,
+ 151:                 num_reqs=None,
+ 152:             )
+ 153:             self.prepare_inputs(
+ 154:                 scheduler_output, batch_req_state, batch_desc, num_active_loras=0
+ 155:             )
+ 156: 
+ 157:         scheduled_encoder_inputs = scheduler_output.scheduled_encoder_inputs
+ 158:         if self.lora_config is not None:
+ 159:             set_active_mm_loras(
+ 160:                 model=self.model,
+ 161:                 lora_manager=self.lora_manager,
+ 162:                 encoder_cache=self.encoder_cache,
+ 163:                 req_id_to_index=self.req_states.req_id_to_index,
+ 164:                 lora_state=self.lora_state,
+ 165:                 scheduled_encoder_inputs=scheduled_encoder_inputs,

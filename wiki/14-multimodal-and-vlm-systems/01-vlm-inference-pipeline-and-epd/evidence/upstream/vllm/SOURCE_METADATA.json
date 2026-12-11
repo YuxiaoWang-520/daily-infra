@@ -1,0 +1,9 @@
+{
+  "repo": "https://github.com/vllm-project/vllm.git",
+  "branch": "main",
+  "commit": "479741e5b4066245cba005ed9ce7a9f23c7396fc",
+  "latest_release_tag": "v0.35.0",
+  "retrieved_at": "2026-12-11T11:02:02+08:00",
+  "license": "Apache-2.0",
+  "notes": "Main branch head checked out via shallow sparse clone; v0.35.0 is the latest release tag observed on origin. Used to trace Qwen2-VL/Qwen2.5-VL dynamic resolution ViT packing, PlaceholderRange, EncoderCacheManager, Scheduler._try_schedule_encoder_inputs, kv_cache_utils._gen_mm_extra_hash_keys, and ECConnector/ECMooncakeConnector."
+}
