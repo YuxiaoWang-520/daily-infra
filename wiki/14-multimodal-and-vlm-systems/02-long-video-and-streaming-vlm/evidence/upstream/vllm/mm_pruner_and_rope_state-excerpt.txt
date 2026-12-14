@@ -1,0 +1,876 @@
+=== vllm/v1/worker/gpu/model_states/mm_pruning.py @ 42dfe1d2 L18-151 ===
+  18: class MultiModalPruner:
+  19:     """Recomputes M-RoPE positions for multimodal models that prune embeddings
+  20:     (e.g. Qwen2.5-VL / Qwen3-VL / Nemotron-Nano-VL Efficient Video Sampling).
+  21: 
+  22:     Pruning models append their mrope-position channels to the (variable-count)
+  23:     media embeddings from `embed_multimodal`. Those channels must be split off and
+  24:     used to recompute mrope positions before the embeddings are merged.
+  25:     """
+  26: 
+  27:     def __init__(
+  28:         self,
+  29:         model: nn.Module,
+  30:         rope_state: RopeState,
+  31:         encoder_cache: EncoderCache,
+  32:         inputs_embeds_size: int,
+  33:     ) -> None:
+  34:         self.model = model
+  35:         self.rope_state = rope_state
+  36:         self.encoder_cache = encoder_cache
+  37:         # The cleaned embedding width: pruning models append their mrope-position
+  38:         # channels as trailing columns, so embeds[:, :inputs_embeds_size] strips them.
+  39:         self.inputs_embeds_size = inputs_embeds_size
+  40: 
+  41:     def strip(self, mm_embeds: list[torch.Tensor]) -> list[torch.Tensor]:
+  42:         """Draft forward: strip the appended position channels only.
+  43: 
+  44:         Stripping is per-embedding, so no per-request segmentation is needed. The
+  45:         speculator reuses the target's already-recomputed positions, hence there is
+  46:         no position write-back here.
+  47:         """
+  48:         stripped: list[torch.Tensor] = []
+  49:         for mm in mm_embeds:
+  50:             out = mm[:, : self.inputs_embeds_size]
+  51:             stripped.append(copy_mm_embedding_modality(mm, out))
+  52:         return stripped
+  53: 
+  54:     def recompute(
+  55:         self,
+  56:         mm_embeds: list[torch.Tensor],
+  57:         input_batch: InputBatch,
+  58:         req_states: RequestState,
+  59:     ) -> list[torch.Tensor]:
+  60:         """Target forward: split the appended mrope-position channels off each
+  61:         request's media embeddings, recompute the corrected mrope positions, and
+  62:         stage them back into RopeState. Returns the cleaned, flattened embeddings.
+  63:         """
+  64:         cleaned: list[torch.Tensor] = []
+  65:         pos = 0
+  66:         req_idx_list = input_batch.idx_mapping_np.tolist()
+  67:         prefill_lens_list = input_batch.prefill_len_np.tolist()
+  68:         num_computed_list = input_batch.num_computed_prefill_tokens_np.tolist()
+  69:         num_scheduled_list = input_batch.num_scheduled_tokens.tolist()
+  70:         for batch_idx, req_id in enumerate(input_batch.req_ids):
+  71:             num_computed = num_computed_list[batch_idx]
+  72:             query_end = num_computed + num_scheduled_list[batch_idx]
+  73:             num_req_embeds = self._num_window_embeds(req_id, num_computed, query_end)
+  74:             if num_req_embeds == 0:
+  75:                 continue
+  76:             req_embeds = mm_embeds[pos : pos + num_req_embeds]
+  77:             pos += num_req_embeds
+  78: 
+  79:             req_idx = req_idx_list[batch_idx]
+  80:             prefill_len = prefill_lens_list[batch_idx]
+  81:             input_ids = req_states.all_token_ids.gpu[req_idx, :prefill_len]
+  82:             mrope_positions = self.rope_state.read_prefill_positions(
+  83:                 req_idx, prefill_len
+  84:             ).long()
+  85:             req_cleaned, new_positions, delta = self.model.recompute_mrope_positions(
+  86:                 input_ids=input_ids,
+  87:                 multimodal_embeddings=req_embeds,
+  88:                 mrope_positions=mrope_positions,
+  89:                 num_computed_tokens=num_computed,
+  90:             )
+  91:             self.rope_state.update_prefill_positions(req_idx, new_positions, delta)
+  92:             cleaned.extend(
+  93:                 copy_mm_embedding_modality(src, dst)
+  94:                 for src, dst in zip(req_embeds, req_cleaned)
+  95:             )
+  96: 
+  97:         assert pos == len(mm_embeds)
+  98:         return cleaned
+  99: 
+ 100:     def _num_window_embeds(self, req_id: str, query_start: int, query_end: int) -> int:
+ 101:         """Count the media items contributing embeddings to [query_start,
+ 102:         query_end), mirroring EncoderRunner.gather_mm_embeddings' per-request
+ 103:         windowing so the flat mm_embeds list can be re-segmented per request.
+ 104: 
+ 105:         Note: This logic is intentionally duplicated here rather than being emitted
+ 106:         from gather_mm_embeddings, to keep the main path cleaner, since this is a niche
+ 107:         feature.
+ 108:         """
+ 109:         mm_features = self.encoder_cache.mm_features[req_id]
+ 110:         lo, hi = get_mm_features_in_window(
+ 111:             mm_features, start=query_start, end=query_end
+ 112:         )
+ 113:         count = 0
+ 114:         for mm_feature in mm_features[lo:hi]:
+ 115:             pos_info = mm_feature.mm_position
+ 116:             start_idx = max(query_start - pos_info.offset, 0)
+ 117:             end_idx = min(query_end - pos_info.offset, pos_info.length)
+ 118:             embeds_start, embeds_end = pos_info.get_embeds_indices_in_range(
+ 119:                 start_idx, end_idx
+ 120:             )
+ 121:             if embeds_start != embeds_end:
+ 122:                 count += 1
+ 123:         return count
+ 124: 
+ 125: 
+ 126: def uses_multimodal_pruning(model_config: ModelConfig, model: nn.Module) -> bool:
+ 127:     """Whether the model prunes multimodal embeddings (e.g. EVS)."""
+ 128:     return (
+ 129:         model_config.multimodal_config is not None
+ 130:         and model_config.multimodal_config.is_multimodal_pruning_enabled()
+ 131:         and supports_multimodal_pruning(model)
+ 132:     )
+ 133: 
+ 134: 
+ 135: def maybe_create_mm_pruner(
+ 136:     model_config: ModelConfig,
+ 137:     model: nn.Module,
+ 138:     rope_state: RopeState | None,
+ 139:     encoder_cache: EncoderCache | None,
+ 140: ) -> MultiModalPruner | None:
+ 141:     """Create a MultiModalPruner if the model prunes embeddings and uses M-RoPE."""
+ 142:     if (
+ 143:         rope_state is None
+ 144:         or encoder_cache is None
+ 145:         or not uses_multimodal_pruning(model_config, model)
+ 146:     ):
+ 147:         return None
+ 148: 
+ 149:     return MultiModalPruner(
+ 150:         model, rope_state, encoder_cache, model_config.get_inputs_embeds_size()
+ 151:     )
+
+=== vllm/v1/worker/gpu/mm/rope.py @ 42dfe1d2 L14-213 ===
+  14: class RopeState:
+  15:     """State for multi-dimensional (M-RoPE) positions.
+  16: 
+  17:     `num_dims` is the number of position channels the model consumes, which
+  18:     the model config derives from its M-RoPE sections.
+  19: 
+  20:     NOTE: `positions` is implemented with one additional dummy position on
+  21:     purpose to make it non-contiguous so that it can work with torch compile.
+  22:     See detailed explanation in
+  23:     https://github.com/vllm-project/vllm/pull/12128#discussion_r1926431923
+  24: 
+  25:     NOTE: For text-only inputs, each dimension has identical position IDs,
+  26:     making M-RoPE functionally equivalent to 1D-RoPE.
+  27:     See page 5 of https://arxiv.org/abs/2409.12191
+  28:     """
+  29: 
+  30:     def __init__(
+  31:         self,
+  32:         num_dims: int,
+  33:         max_num_reqs: int,
+  34:         max_num_tokens: int,
+  35:         max_model_len: int,
+  36:         device: torch.device,
+  37:     ):
+  38:         self.num_dims = num_dims
+  39:         self.max_num_reqs = max_num_reqs
+  40:         self.max_num_tokens = max_num_tokens
+  41:         self.max_model_len = max_model_len
+  42:         self.device = device
+  43: 
+  44:         # NOTE(woosuk): This tensor can be extremely large (e.g., several GBs)
+  45:         # wasting a lot of CPU memory.
+  46:         self.prefill_positions = StagedWriteTensor(
+  47:             (max_num_reqs * num_dims, max_model_len),
+  48:             dtype=torch.int32,
+  49:             device=device,
+  50:             uva_instead_of_gpu=True,
+  51:         )
+  52:         self.positions = torch.zeros(
+  53:             (num_dims, max_num_tokens + 1), dtype=torch.int64, device=device
+  54:         )
+  55: 
+  56:         self.prefill_delta = UvaBackedTensor(max_num_reqs, dtype=torch.int32)
+  57: 
+  58:     def init_prefill_positions(
+  59:         self,
+  60:         req_idx: int,
+  61:         model: nn.Module,
+  62:         prefill_token_ids: list[int],
+  63:         mm_features: list,
+  64:         position_delta: int | None = None,
+  65:     ) -> None:
+  66:         """Stage the request's prefill positions and decode delta.
+  67: 
+  68:         `position_delta` is the delta a P/D prefill instance reported for a
+  69:         prompt whose multimodal inputs never reached this instance. It is only
+  70:         applied when `mm_features` is empty.
+  71:         """
+  72:         mrope_model = cast(SupportsMRoPE, model)
+  73:         prefill_positions, delta = mrope_model.get_mrope_input_positions(
+  74:             prefill_token_ids, mm_features
+  75:         )
+  76:         if position_delta is not None and not mm_features:
+  77:             # Past the last media item, text positions advance by one per token
+  78:             # from `index + delta`, so shifting the text-only positions gives
+  79:             # the positions prefill computed for every token this instance
+  80:             # will compute. Tokens before it arrive as KV and are never read;
+  81:             # clamp so none index below 0.
+  82:             prefill_positions = (prefill_positions + position_delta).clamp_(min=0)
+  83:             delta = position_delta
+  84:         self.prefill_delta.np[req_idx] = delta
+  85: 
+  86:         for i in range(self.num_dims):
+  87:             pos = prefill_positions[i].numpy()
+  88:             self.prefill_positions.stage_write(self.num_dims * req_idx + i, 0, pos)
+  89: 
+  90:     def apply_staged_writes(self) -> None:
+  91:         self.prefill_positions.apply_write()
+  92:         self.prefill_delta.copy_to_uva()
+  93: 
+  94:     def get_prefill_delta(self, req_idx: int) -> int:
+  95:         return int(self.prefill_delta.np[req_idx])
+  96: 
+  97:     def get_positions(self, num_tokens: int) -> torch.Tensor:
+  98:         return self.positions[:, :num_tokens]
+  99: 
+ 100:     def read_prefill_positions(self, req_idx: int, length: int) -> torch.Tensor:
+ 101:         """Return staged per-request prefill positions as [num_dims, length]."""
+ 102:         base = self.num_dims * req_idx
+ 103:         return self.prefill_positions.gpu[base : base + self.num_dims, :length]
+ 104: 
+ 105:     def update_prefill_positions(
+ 106:         self, req_idx: int, positions: torch.Tensor, delta: int
+ 107:     ) -> None:
+ 108:         """Overwrite a request's staged prefill positions with recomputed values."""
+ 109:         base = self.num_dims * req_idx
+ 110:         length = positions.shape[1]
+ 111:         self.prefill_positions.gpu[base : base + self.num_dims, :length].copy_(
+ 112:             positions
+ 113:         )
+ 114:         self.prefill_delta.np[req_idx] = delta
+ 115: 
+ 116:     def prepare_positions(
+ 117:         self,
+ 118:         idx_mapping: torch.Tensor,
+ 119:         query_start_loc: torch.Tensor,
+ 120:         prefill_lens: torch.Tensor,
+ 121:         input_positions: torch.Tensor,
+ 122:     ) -> None:
+ 123:         """Prepare M-RoPE positions from global token indices in batch order."""
+ 124:         num_reqs = idx_mapping.shape[0]
+ 125:         _prepare_rope_positions_kernel[(num_reqs,)](
+ 126:             self.positions,
+ 127:             self.positions.stride(0),
+ 128:             self.prefill_positions.gpu,
+ 129:             self.num_dims * self.max_model_len,
+ 130:             self.max_model_len,
+ 131:             self.prefill_delta.gpu,
+ 132:             idx_mapping,
+ 133:             query_start_loc,
+ 134:             prefill_lens,
+ 135:             input_positions,
+ 136:             BLOCK_SIZE=1024,
+ 137:             NUM_DIMS=self.num_dims,
+ 138:         )
+ 139: 
+ 140: 
+ 141: def get_rope_state(
+ 142:     model_config: ModelConfig,
+ 143:     model: nn.Module,
+ 144:     max_num_reqs: int,
+ 145:     max_num_tokens: int,
+ 146:     max_model_len: int,
+ 147:     device: torch.device,
+ 148: ) -> RopeState | None:
+ 149:     """Create a RopeState if the model uses multi-dimensional RoPE."""
+ 150:     if not model_config.uses_mrope:
+ 151:         return None
+ 152: 
+ 153:     assert isinstance(model, SupportsMRoPE)
+ 154:     return RopeState(
+ 155:         num_dims=model_config.mrope_num_dims,
+ 156:         max_num_reqs=max_num_reqs,
+ 157:         max_num_tokens=max_num_tokens,
+ 158:         max_model_len=max_model_len,
+ 159:         device=device,
+ 160:     )
+ 161: 
+ 162: 
+ 163: @triton.jit
+ 164: def _prepare_rope_positions_kernel(
+ 165:     positions_ptr,
+ 166:     positions_stride,
+ 167:     prefill_positions_ptr,
+ 168:     prefill_positions_stride0,
+ 169:     prefill_positions_stride1,
+ 170:     prefill_delta_ptr,
+ 171:     idx_mapping_ptr,
+ 172:     query_start_loc_ptr,
+ 173:     prefill_lens_ptr,
+ 174:     input_positions_ptr,
+ 175:     BLOCK_SIZE: tl.constexpr,
+ 176:     NUM_DIMS: tl.constexpr,
+ 177: ):
+ 178:     batch_idx = tl.program_id(0)
+ 179:     req_state_idx = tl.load(idx_mapping_ptr + batch_idx)
+ 180: 
+ 181:     prefill_len = tl.load(prefill_lens_ptr + req_state_idx)
+ 182: 
+ 183:     query_start = tl.load(query_start_loc_ptr + batch_idx)
+ 184:     query_end = tl.load(query_start_loc_ptr + batch_idx + 1)
+ 185:     query_len = query_end - query_start
+ 186:     start = tl.load(input_positions_ptr + query_start, mask=query_len > 0, other=0)
+ 187:     is_prefill = start < prefill_len
+ 188: 
+ 189:     delta = tl.load(prefill_delta_ptr + req_state_idx)
+ 190: 
+ 191:     for i in range(0, query_len, BLOCK_SIZE):
+ 192:         block = i + tl.arange(0, BLOCK_SIZE)
+ 193:         mask = block < query_len
+ 194:         orig_pos = tl.load(
+ 195:             input_positions_ptr + query_start + block, mask=mask, other=0
+ 196:         )
+ 197: 
+ 198:         for j in tl.static_range(NUM_DIMS):
+ 199:             if is_prefill:
+ 200:                 pos = tl.load(
+ 201:                     prefill_positions_ptr
+ 202:                     + req_state_idx * prefill_positions_stride0
+ 203:                     + j * prefill_positions_stride1
+ 204:                     + orig_pos,
+ 205:                     mask=mask,
+ 206:                 ).to(tl.int64)
+ 207:             else:
+ 208:                 pos = orig_pos + delta
+ 209:             tl.store(
+ 210:                 positions_ptr + j * positions_stride + query_start + block,
+ 211:                 pos,
+ 212:                 mask=mask,
+ 213:             )
+
+=== vllm/model_executor/models/qwen3_vl.py @ 42dfe1d2 L1678-1824 ===
+1678:         def get_video_replacement_qwen3vl(item_idx: int):
+1679:             out_item = out_mm_kwargs["video"][item_idx]
+1680:             grid_thw = out_item["video_grid_thw"].data
+1681:             assert isinstance(grid_thw, torch.Tensor)
+1682: 
+1683:             timestamps = out_item["timestamps"].data
+1684:             assert isinstance(timestamps, (list, torch.Tensor))
+1685:             assert len(timestamps) == grid_thw[0], (
+1686:                 f"The timestamps length({len(timestamps)}) should be equal "
+1687:                 f"video length ({grid_thw[0]})."
+1688:             )
+1689: 
+1690:             # Compute tokens per frame, with EVS / VidCom2 support
+1691:             num_frames = int(grid_thw[0])
+1692:             tokens_per_frame_base = int(grid_thw[1:].prod()) // merge_length
+1693: 
+1694:             pruning_spec = self.info.ctx.get_mm_config().get_video_pruning_spec()
+1695:             if pruning_spec is not None:
+1696:                 method, prune_q = pruning_spec
+1697:                 count_fn = (
+1698:                     vidcom2_compute_retained_tokens_count
+1699:                     if method == "vidcom2"
+1700:                     else compute_retained_tokens_count
+1701:                 )
+1702:                 num_tokens = count_fn(
+1703:                     tokens_per_frame=tokens_per_frame_base,
+1704:                     num_frames=num_frames,
+1705:                     q=prune_q,
+1706:                 )
+1707:                 tokens_per_frame = [num_tokens] + [0] * (num_frames - 1)
+1708:                 select_token_id = False
+1709:             else:
+1710:                 tokens_per_frame = [tokens_per_frame_base] * num_frames
+1711:                 select_token_id = True
+1712: 
+1713:             return Qwen3VLMultiModalProcessor.get_video_repl(
+1714:                 tokens_per_frame=tokens_per_frame,
+1715:                 timestamps=timestamps,
+1716:                 tokenizer=tokenizer,
+1717:                 vision_start_token_id=vision_start_token_id,
+1718:                 vision_end_token_id=vision_end_token_id,
+1719:                 video_token_id=video_token_id,
+1720:                 select_token_id=select_token_id,
+1721:             )
+1722: 
+1723:         video_targets = [[video_token_id]]
+1724:         if not self._expands_only_video_token:
+1725:             # Tried first, the bare token remains for prompts without the wrapper
+1726:             wrapper = [vision_start_token_id, video_token_id, vision_end_token_id]
+1727:             video_targets.insert(0, wrapper)
+1728: 
+1729:         return [
+1730:             PromptReplacement(
+1731:                 modality="image",
+1732:                 target=[hf_processor.image_token_id],
+1733:                 replacement=get_image_replacement_qwen3vl,
+1734:             ),
+1735:             *(
+1736:                 PromptReplacement(
+1737:                     modality="video",
+1738:                     target=target,
+1739:                     replacement=get_video_replacement_qwen3vl,
+1740:                 )
+1741:                 for target in video_targets
+1742:             ),
+1743:         ]
+1744: 
+1745:     @staticmethod
+1746:     def get_video_repl(
+1747:         *,
+1748:         tokens_per_frame: list[int],
+1749:         timestamps: Sequence[float] | torch.Tensor,
+1750:         tokenizer: TokenizerLike,
+1751:         vision_start_token_id: int,
+1752:         vision_end_token_id: int,
+1753:         video_token_id: int,
+1754:         select_token_id: bool = False,
+1755:     ) -> PromptUpdateDetails:
+1756:         """Build prompt replacement for a video in Qwen3VL format.
+1757: 
+1758:         The replacement structure for each frame is:
+1759:         timestamp_tokens + vision_start_token + video_tokens + vision_end_token
+1760: 
+1761:         Args:
+1762:             tokens_per_frame: Number of video tokens per frame (can vary per frame for
+1763:                 EVS).
+1764:             timestamps: List of timestamps in seconds for each frame
+1765:             tokenizer: Tokenizer to encode timestamp strings
+1766:             vision_start_token_id: Token ID for vision start marker
+1767:             vision_end_token_id: Token ID for vision end marker
+1768:             video_token_id: Token ID for video content
+1769:             select_token_id: Whether to return token ids instead of text
+1770: 
+1771:         Returns:
+1772:             PromptUpdateDetails with full token sequence
+1773: 
+1774:         """
+1775:         assert len(timestamps) == len(tokens_per_frame), (
+1776:             "timestamps and tokens_per_frame must have the same length"
+1777:         )
+1778: 
+1779:         # Tokenize timestamp strings independently to avoid tokenizer merging
+1780:         # tokens across boundaries.
+1781:         timestamp_token_ids = [
+1782:             tokenizer.encode(f"<{timestamp:.1f} seconds>", add_special_tokens=False)
+1783:             for timestamp in timestamps
+1784:         ]
+1785: 
+1786:         # Build the full token sequence
+1787:         all_token_ids = []
+1788:         for frame_timestamp_ids, num_tokens in zip(
+1789:             timestamp_token_ids, tokens_per_frame
+1790:         ):
+1791:             # Add timestamp tokens
+1792:             all_token_ids.extend(frame_timestamp_ids)
+1793: 
+1794:             # Add vision tokens: vision_start + video_tokens + vision_end
+1795:             all_token_ids.append(vision_start_token_id)
+1796:             all_token_ids.extend([video_token_id] * num_tokens)
+1797:             all_token_ids.append(vision_end_token_id)
+1798: 
+1799:         if select_token_id:
+1800:             return PromptUpdateDetails.select_token_id(all_token_ids, video_token_id)
+1801: 
+1802:         # NOTE: we use `from_seq` instead of `select_token_id` because we want all
+1803:         # tokens in the placeholder to be initially marked as candidates. Then
+1804:         # in `get_input_embeddings``, we refine the mask to only replace
+1805:         # `video_token_id` / `image_token_id`` positions with video/image embeddings,
+1806:         # keeping text embeddings for timestamps and structural tokens.
+1807:         return PromptUpdateDetails.from_seq(all_token_ids)
+1808: 
+1809: 
+1810: def mrope_positions_factor(vllm_config: VllmConfig) -> int:
+1811:     # Video pruning keeps the positions of the tokens it drops. A drafter gets
+1812:     # the target's positions, so it follows the target.
+1813:     spec = vllm_config.speculative_config
+1814:     model_config = (spec and spec.target_model_config) or vllm_config.model_config
+1815:     mm_config = model_config.multimodal_config
+1816:     pruned = mm_config is not None and mm_config.is_multimodal_pruning_enabled()
+1817:     return 4 if pruned else 1
+1818: 
+1819: 
+1820: class Qwen3VLDecoderLayer(Qwen3DecoderLayer):
+1821:     def __init__(self, **kwargs) -> None:
+1822:         factor = mrope_positions_factor(get_current_vllm_config())
+1823:         super().__init__(**kwargs, mrope_positions_factor=factor)
+1824: 
+
+=== vllm/model_executor/models/qwen3_vl.py @ 42dfe1d2 L2345-2582 ===
+2345:     def _postprocess_video_embeds_evs(
+2346:         self,
+2347:         video_embeds_split: tuple[torch.Tensor, ...],
+2348:         video_input: Qwen2_5_VLVideoInputs,
+2349:     ) -> tuple[torch.Tensor, ...]:
+2350:         """Prunes video embeddings via Efficient Video Sampling (EVS)
+2351:         and then appends mrope positions for each retained embeddings
+2352: 
+2353:         Args:
+2354:             video_embeds_split: Tuple of video embeddings for each video item.
+2355:             video_input: Video input data.
+2356: 
+2357:         Returns:
+2358:             Tuple of video embeddings for each video item.
+2359:             Resulting embeddings will have extra 5 channels for computed mrope
+2360:             positions, and whether the index corresponds to a video embedding.
+2361: 
+2362:         """
+2363:         grid_thw = video_input["video_grid_thw"]
+2364:         assert grid_thw.ndim == 2
+2365:         grid_thw_list = grid_thw.tolist()
+2366:         merge_size = self.visual.spatial_merge_size
+2367: 
+2368:         # Apply EVS to each video.
+2369:         video_embeds_out = []
+2370:         assert video_input.timestamps is not None
+2371:         for video_idx, (emb, size) in enumerate(zip(video_embeds_split, grid_thw_list)):
+2372:             # Compute positions.
+2373:             timestamps = video_input.timestamps[video_idx]
+2374:             num_frames = len(timestamps)
+2375: 
+2376:             t, h, w = size
+2377:             if self.is_multimodal_pruning_enabled:
+2378:                 assert self.video_pruning_rate is not None
+2379:                 # Compute the retention mask for each video (EVS or VidCom2).
+2380:                 if self.video_pruning_method == "vidcom2":
+2381:                     mask_fn = vidcom2_compute_retention_mask
+2382:                 else:
+2383:                     mask_fn = compute_retention_mask
+2384:                 # Pruning picks the kept tokens and the per-frame counts on the
+2385:                 # host, so this step syncs by design (this method runs only with
+2386:                 # pruning enabled).
+2387:                 with gpu_sync_allowed():
+2388:                     retention_mask = mask_fn(
+2389:                         emb,
+2390:                         size,
+2391:                         spatial_merge_size=self.visual.spatial_merge_size,
+2392:                         q=self.video_pruning_rate,
+2393:                     )
+2394: 
+2395:                     # Apply retention mask.
+2396:                     emb = emb[retention_mask]
+2397: 
+2398:                     # Calculate the actual number of retained tokens per frame.
+2399:                     num_frames, rows, cols = t, h // merge_size, w // merge_size
+2400:                     retention_mask_thw = retention_mask.reshape(num_frames, rows, cols)
+2401:                     num_tokens_per_frame = (
+2402:                         retention_mask_thw.sum(dim=(1, 2)).long().tolist()
+2403:                     )
+2404:             else:
+2405:                 feature_size = emb.shape[0] // num_frames
+2406:                 num_tokens_per_frame = [feature_size] * num_frames
+2407:                 retention_mask = None
+2408: 
+2409:             # The replacement token ids are built on the host from the kept
+2410:             # per-frame counts.
+2411:             with gpu_sync_allowed():
+2412:                 emb = self._create_final_video_embeddings(
+2413:                     video_embeddings=emb,
+2414:                     num_tokens_per_frame=num_tokens_per_frame,
+2415:                     timestamps=timestamps,
+2416:                     video_grid_thw=size,
+2417:                     retention_mask=retention_mask,
+2418:                 )
+2419: 
+2420:             video_embeds_out.append(emb)
+2421: 
+2422:         return tuple(video_embeds_out)
+2423: 
+2424:     def _create_final_video_embeddings(
+2425:         self,
+2426:         video_embeddings: torch.Tensor,
+2427:         num_tokens_per_frame: list[int],
+2428:         timestamps: list[float],
+2429:         video_grid_thw: list[int],
+2430:         retention_mask: torch.Tensor,
+2431:     ) -> torch.Tensor:
+2432:         """Create final embeddings that combine video embeddings with
+2433:         text embeddings of indicator tokens.
+2434: 
+2435:         These final embeddings contain:
+2436:         - Actual video embeddings in positions corresponding to video content
+2437:         - Text embeddings for indicator tokens (<img>, </img>, and
+2438:           frame separation text) in their respective positions
+2439: 
+2440:         These embeddings will replace the placeholder embeddings to create
+2441:         input_embeds for the LLM.
+2442:         """
+2443:         device = video_embeddings.device
+2444: 
+2445:         # Generate video replacement token IDs using get_video_repl
+2446:         # This tokenizes each frame separator independently, then uses pre-tokenized
+2447:         # special tokens to ensure consistent tokenization regardless of
+2448:         # num_tokens_per_frame values.
+2449:         video_repl = Qwen3VLMultiModalProcessor.get_video_repl(
+2450:             tokens_per_frame=num_tokens_per_frame,
+2451:             tokenizer=self._tokenizer,
+2452:             timestamps=timestamps,
+2453:             vision_start_token_id=self.config.vision_start_token_id,
+2454:             vision_end_token_id=self.config.vision_end_token_id,
+2455:             video_token_id=self.config.video_token_id,
+2456:             select_token_id=self.is_multimodal_pruning_enabled,
+2457:         )
+2458: 
+2459:         repl_token_ids = torch.tensor(video_repl.full, device=device)
+2460:         embed_token_id = _cached_tensor(self.config.video_token_id, device=device)
+2461:         is_video_embed = torch.isin(repl_token_ids, embed_token_id)
+2462: 
+2463:         # Get text embeddings for indicator tokens (has only `visual_dim``).
+2464:         text_embeddings = self._embed_marker_tokens(repl_token_ids)
+2465: 
+2466:         if self.use_deepstack:
+2467:             (
+2468:                 deepstack_input_embeds,
+2469:                 multimodal_embeddings,
+2470:             ) = self._compute_deepstack_embeds(
+2471:                 inputs_embeds=text_embeddings,
+2472:                 multimodal_embeddings=[video_embeddings],
+2473:                 is_multimodal=is_video_embed,
+2474:             )
+2475:         else:
+2476:             deepstack_input_embeds = None
+2477:             multimodal_embeddings = [video_embeddings]
+2478: 
+2479:         merged_embeddings = _merge_multimodal_embeddings(
+2480:             inputs_embeds=text_embeddings,
+2481:             multimodal_embeddings=multimodal_embeddings,
+2482:             is_multimodal=is_video_embed,
+2483:         )
+2484: 
+2485:         to_concat = [merged_embeddings]
+2486:         if deepstack_input_embeds is not None:
+2487:             to_concat.append(
+2488:                 deepstack_input_embeds.permute(1, 0, 2).reshape(
+2489:                     deepstack_input_embeds.shape[1], -1
+2490:                 )
+2491:             )
+2492: 
+2493:         expanded_positions = None
+2494:         if self.is_multimodal_pruning_enabled:
+2495:             is_vision_start = repl_token_ids.eq(self.config.vision_start_token_id)
+2496:             expanded_positions = self._get_expanded_positions(
+2497:                 device=merged_embeddings.device,
+2498:                 seq_len=merged_embeddings.shape[0],
+2499:                 video_grid_thw=video_grid_thw,
+2500:                 num_tokens_per_frame=num_tokens_per_frame,
+2501:                 timestamps=timestamps,
+2502:                 is_video_embed=is_video_embed,
+2503:                 is_vision_start=is_vision_start,
+2504:                 retention_mask=retention_mask,
+2505:             )
+2506:             to_concat.append(expanded_positions)
+2507: 
+2508:         final_video_embeddings = torch.cat(to_concat, dim=-1)
+2509: 
+2510:         return final_video_embeddings
+2511: 
+2512:     def _get_expanded_positions(
+2513:         self,
+2514:         device,
+2515:         seq_len,
+2516:         video_grid_thw,
+2517:         num_tokens_per_frame,
+2518:         timestamps,
+2519:         is_video_embed,
+2520:         is_vision_start,
+2521:         retention_mask,
+2522:     ):
+2523:         embed_token_id = _cached_tensor(self.config.video_token_id, device=device)
+2524: 
+2525:         # Expand positions to match the full sequence length
+2526:         # (includes both video tokens and indicator tokens)
+2527:         # Shape: [full_length, 5] where positions are filled for video tokens
+2528:         # and zeros for indicator tokens.
+2529:         # Channel 3 flags VISION_START tokens so that
+2530:         # recompute_mrope_positions can reliably count timestamp tokens
+2531:         # (even when early frames have all video tokens pruned).
+2532:         # Channel 4 flags video-embedding tokens.
+2533:         expanded_positions = torch.zeros(
+2534:             seq_len,
+2535:             5,  # [t_index, h_index, w_index, is_vision_start, is_video]
+2536:             device=device,
+2537:             dtype=torch.long,
+2538:         )
+2539:         _, h, w = video_grid_thw
+2540:         merge_size = self.visual.spatial_merge_size
+2541:         num_frames = len(num_tokens_per_frame)
+2542:         unpruned_token_ids = Qwen3VLMultiModalProcessor.get_video_repl(
+2543:             tokens_per_frame=[(h // merge_size) * (w // merge_size)] * num_frames,
+2544:             tokenizer=self._tokenizer,
+2545:             timestamps=timestamps,
+2546:             vision_start_token_id=self.config.vision_start_token_id,
+2547:             vision_end_token_id=self.config.vision_end_token_id,
+2548:             video_token_id=self.config.video_token_id,
+2549:         ).full
+2550:         unpruned_token_ids_tensor = torch.tensor(unpruned_token_ids, device=device)
+2551:         mm_feature = MultiModalFeatureSpec(
+2552:             data=MultiModalKwargsItem(
+2553:                 {
+2554:                     "video_grid_thw": MultiModalFieldElem(
+2555:                         data=torch.tensor(video_grid_thw),
+2556:                         field=MultiModalFieldConfig.batched("video").field,
+2557:                     ),
+2558:                 }
+2559:             ),
+2560:             modality="video",
+2561:             identifier="DUMMY",
+2562:             mm_position=PlaceholderRange(offset=0, length=len(unpruned_token_ids)),
+2563:         )
+2564:         original_mrope_cpu = self.get_mrope_input_positions(
+2565:             input_tokens=unpruned_token_ids,
+2566:             mm_features=[mm_feature],
+2567:         )[0]
+2568:         original_mrope = async_tensor_h2d(original_mrope_cpu, device).permute(1, 0)
+2569:         full_is_video_embed = unpruned_token_ids_tensor == embed_token_id
+2570: 
+2571:         with gpu_sync_allowed():
+2572:             expanded_positions[is_video_embed, :3] = original_mrope[
+2573:                 full_is_video_embed
+2574:             ][retention_mask]
+2575:             expanded_positions[~is_video_embed, :3] = original_mrope[
+2576:                 ~full_is_video_embed
+2577:             ]
+2578:         expanded_positions[..., 3] = is_vision_start
+2579:         expanded_positions[..., 4] = is_video_embed
+2580: 
+2581:         return expanded_positions
+2582: 
+
+=== vllm/model_executor/models/qwen3_vl.py @ 42dfe1d2 L2604-2751 ===
+2604:     @staticmethod
+2605:     def _iter_mm_grid_hw(
+2606:         input_tokens: list[int],
+2607:         mm_features: list[MultiModalFeatureSpec],
+2608:         video_token_id: int,
+2609:         vision_start_token_id: int,
+2610:         vision_end_token_id: int,
+2611:         spatial_merge_size: int,
+2612:     ) -> Iterator[tuple[int, int, int, int]]:
+2613:         """Iterate over multimodal features and yield position info.
+2614: 
+2615:         Args:
+2616:             input_tokens: List of token IDs in the input sequence.
+2617:             mm_features: List of multimodal feature specifications containing
+2618:                 image/video data and position information.
+2619:             video_token_id: Token ID used for video tokens.
+2620:             vision_start_token_id: Token ID marking the start of a vision sequence.
+2621:             vision_end_token_id: Token ID marking the end of a vision sequence.
+2622:             spatial_merge_size: Size of the spatial merge operation used to
+2623:                 compute logical grid dimensions from the original feature grid.
+2624: 
+2625:         Yields:
+2626:             offset: Position of the first video/image token in the sequence.
+2627:             llm_grid_h: Logical grid height (may not match actual token count with EVS).
+2628:             llm_grid_w: Logical grid width (may not match actual token count with EVS).
+2629:             actual_num_tokens: Actual number of video/image tokens in the placeholder.
+2630: 
+2631:         """
+2632:         for mm_feature in sorted(mm_features, key=lambda f: f.mm_position.offset):
+2633:             offset = mm_feature.mm_position.offset
+2634:             data = mm_feature.data
+2635:             assert data is not None
+2636:             if mm_feature.modality == "image":
+2637:                 grid = data["image_grid_thw"].data
+2638:                 assert isinstance(grid, torch.Tensor)
+2639:                 t, h, w = grid.tolist()
+2640:                 assert t == 1, f"Image must have 1 frame, got {t}"
+2641:                 llm_grid_h = h // spatial_merge_size
+2642:                 llm_grid_w = w // spatial_merge_size
+2643:                 yield offset, llm_grid_h, llm_grid_w, llm_grid_h * llm_grid_w
+2644:             elif mm_feature.modality == "video":
+2645:                 grid = data["video_grid_thw"].data
+2646:                 assert isinstance(grid, torch.Tensor)
+2647:                 t, h, w = grid.tolist()
+2648:                 llm_grid_h = h // spatial_merge_size
+2649:                 llm_grid_w = w // spatial_merge_size
+2650: 
+2651:                 for _ in range(t):
+2652:                     # When EVS is enabled, some frames may have 0 video tokens in the
+2653:                     # placeholder. We use `vision_start_token_id` to locate each frame
+2654:                     # since it is always present for every frame.
+2655:                     # We then look for the first `video_token_id` after
+2656:                     # `vision_start_token_id` and before `vision_end_token_id`.
+2657:                     offset = input_tokens.index(vision_start_token_id, offset)
+2658:                     vision_end_offset = input_tokens.index(vision_end_token_id, offset)
+2659: 
+2660:                     try:
+2661:                         actual_num_tokens = 0
+2662:                         video_offset = input_tokens.index(
+2663:                             video_token_id, offset, vision_end_offset
+2664:                         )
+2665:                         # NOTE: looking at the
+2666:                         # `Qwen3VLMultiModalProcessor.get_video_repl` code, we can
+2667:                         # see that we can use the below formula to get the token
+2668:                         # count, since everything in between `video_offset` and
+2669:                         # `vision_end_offset` is populated as `video_token_id`.
+2670:                         # This saves us from manually counting the number tokens
+2671:                         # that match `video_token_id` in between.
+2672:                         actual_num_tokens += vision_end_offset - video_offset
+2673:                     except ValueError:
+2674:                         # No `video_token_id` in this frame (EVS with 0 tokens for
+2675:                         # this frame) -> use `offset + 1`` to move past
+2676:                         # `vision_start_token_id`.
+2677:                         video_offset = offset + 1
+2678: 
+2679:                     yield video_offset, llm_grid_h, llm_grid_w, actual_num_tokens
+2680:                     # Move offset past this frame for next iteration.
+2681:                     offset = vision_end_offset + 1
+2682:             else:
+2683:                 raise ValueError(f"Unsupported modality: {mm_feature.modality}")
+2684: 
+2685:     def get_mrope_input_positions(
+2686:         self,
+2687:         input_tokens: list[int],
+2688:         mm_features: list[MultiModalFeatureSpec],
+2689:     ) -> tuple[torch.Tensor, int]:
+2690:         return self._get_mrope_input_positions(
+2691:             input_tokens=input_tokens,
+2692:             mm_features=mm_features,
+2693:             config=self.config,
+2694:         )
+2695: 
+2696:     @staticmethod
+2697:     def _get_mrope_input_positions(
+2698:         input_tokens: list[int],
+2699:         mm_features: list[MultiModalFeatureSpec],
+2700:         config: Qwen3VLConfig,
+2701:     ):
+2702:         llm_pos_ids_list: list[np.ndarray] = []
+2703:         st = 0
+2704:         st_idx = 0
+2705:         for (
+2706:             offset,
+2707:             llm_grid_h,
+2708:             llm_grid_w,
+2709:             actual_num_tokens,
+2710:         ) in Qwen3VLForConditionalGeneration._iter_mm_grid_hw(
+2711:             input_tokens,
+2712:             mm_features,
+2713:             video_token_id=config.video_token_id,
+2714:             vision_start_token_id=config.vision_start_token_id,
+2715:             vision_end_token_id=config.vision_end_token_id,
+2716:             spatial_merge_size=config.vision_config.spatial_merge_size,
+2717:         ):
+2718:             text_len = offset - st
+2719:             llm_pos_ids_list.append(
+2720:                 np.broadcast_to(np.arange(text_len), (3, text_len)) + st_idx
+2721:             )
+2722:             st_idx += text_len
+2723: 
+2724:             # With video pruning, the retained tokens of all frames are lumped
+2725:             # into the first frame (see `Qwen3VLMultiModalProcessor.get_video_repl`)
+2726:             # and laid out on consecutive grids until `recompute_mrope_positions`
+2727:             # replaces them. Every frame still advances by one grid, as without
+2728:             # pruning: the positions after the video are used as computed here
+2729:             # when the video is a prefix cache hit.
+2730:             grid_extent = max(llm_grid_h, llm_grid_w)
+2731:             num_grids, remainder = divmod(actual_num_tokens, llm_grid_h * llm_grid_w)
+2732:             if actual_num_tokens > 0:
+2733:                 grid_indices = np.indices((1, llm_grid_h, llm_grid_w)).reshape(3, -1)
+2734:                 for i in range(num_grids):
+2735:                     llm_pos_ids_list.append(grid_indices + st_idx + i * grid_extent)
+2736:                 if remainder > 0:
+2737:                     llm_pos_ids_list.append(
+2738:                         grid_indices[:, :remainder] + st_idx + num_grids * grid_extent
+2739:                     )
+2740:             st_idx += grid_extent
+2741:             st = offset + actual_num_tokens
+2742: 
+2743:         text_len = len(input_tokens) - st
+2744:         llm_pos_ids_list.append(
+2745:             np.broadcast_to(np.arange(text_len), (3, text_len)) + st_idx
+2746:         )
+2747: 
+2748:         llm_positions = np.concatenate(llm_pos_ids_list, axis=1).reshape(3, -1)
+2749:         mrope_position_delta = (llm_positions.max() + 1 - len(input_tokens)).item()
+2750:         return torch.from_numpy(llm_positions), mrope_position_delta
+2751: 

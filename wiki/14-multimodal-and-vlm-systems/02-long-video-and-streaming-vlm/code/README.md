@@ -1,0 +1,33 @@
+# 第 14 章 `14.02` 代码练习与参考实现
+
+本目录提供与正文配套的可在普通 CPU 环境直接运行的 PyTorch／Python 练习骨架、完整参考答案、CLI 数值验证脚本与单元测试，对应主题为**长视频采样、3D Conv Tube、M-RoPE、EVS 视觉剪枝与流式多模态 KV Cache 管理**。
+
+## 文件说明
+
+| 文件 | 用途 |
+| --- | --- |
+| [exercises.py](exercises.py) | 供读者自测的练习骨架（包含数据结构定义与待实现函数签名） |
+| [answers.py](answers.py) | 完整参考实现（含动态 FPS 采样、3D Tube KV 计算、Chunked/Interleaved M-RoPE、EVS 剪枝位置重算及 4 种流式策略仿真） |
+| [run_answers.py](run_answers.py) | CLI 演示脚本，输出实算结果并写入 JSON 证据文件 |
+| [test_answers.py](test_answers.py) | 覆盖正常路径、极值锚点、布局差异与边界异常的 `unittest` 用例 |
+| [.ruff.toml](.ruff.toml) | Ruff 代码规范与 import 排序配置 |
+
+## 运行命令
+
+在仓库根目录或本节目录执行（推荐先进入本节目录，使用带 PyTorch 2.x 的 Python 环境）：
+
+```bash
+cd wiki/14-multimodal-and-vlm-systems/02-long-video-and-streaming-vlm
+
+# 1. 运行单元测试（含 -O 优化断言模式）
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s code -p "test_*.py" -v
+PYTHONDONTWRITEBYTECODE=1 python3 -O -m unittest discover -s code -p "test_*.py" -v
+
+# 2. 运行 CLI 数值演示并导出 JSON
+PYTHONDONTWRITEBYTECODE=1 python3 code/run_answers.py --output-dir evidence/runs/cpu
+
+# 3. 静态代码与类型检查
+ruff check --no-cache code
+ruff format --no-cache --check code
+mypy --no-incremental --cache-dir=/dev/null --strict --ignore-missing-imports code
+```

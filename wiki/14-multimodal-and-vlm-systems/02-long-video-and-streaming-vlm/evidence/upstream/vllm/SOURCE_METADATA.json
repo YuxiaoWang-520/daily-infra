@@ -1,0 +1,9 @@
+{
+  "repo": "https://github.com/vllm-project/vllm.git",
+  "branch": "main",
+  "commit": "42dfe1d2f5c77d81d1d85f36690f6712cb4bc22a",
+  "latest_release_tag": "v0.35.0",
+  "retrieved_at": "2026-12-14T11:02:00+08:00",
+  "license": "Apache-2.0",
+  "notes": "Main branch head checked out via shallow sparse clone; v0.35.0 is the latest release tag observed on origin. Used to trace Qwen2VLVideoBackend / Qwen3VLVideoBackend dynamic FPS sampling, Conv3d temporal tube, MRotaryEmbedding (chunked & interleaved), RopeState, EVS / VidCom2 video pruning, and MultiModalPruner / recompute_mrope_positions."
+}

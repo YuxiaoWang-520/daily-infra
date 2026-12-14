@@ -15,7 +15,7 @@ source_checked_at: "2026-12-11T11:02:02+08:00，固定 vLLM main (479741e5，最
 
 <!-- textbook-nav -->
 > 所属章节：[第 14 章：多模态与长视频 VLM 推理与训练系统](../README.md) ｜ 本节编号：`14.01` ｜ 发布日期：`2026-12-11`
-> 上一节：无（本章首节） ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：无（本章首节） ｜ 下一节：[14.02 长视频与高帧率流式 VLM](../02-long-video-and-streaming-vlm/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：把多模态视觉语言模型（VLM／LMM）推向高并发在线服务时，纯文本推理的优化假设会同时在三个位置失效：**① 异构算力与显存耦合**——ViT 视觉编码器是无 KV Cache 的高算术强度双向注意力脉冲，和带宽受限的 LLM Decode 以及长序列 Prefill 绑在同一张卡上，既挤占 KV 显存，又会在混合批次里拖垮正在解码请求的 ITL（Inter-Token Latency）；**② 动态分辨率打包与 Chunked Prefill 切分对齐**——以 `Qwen2-VL` 为代表的 Naive Dynamic Resolution 允许任意长宽比图像输入，必须把空间相邻 `2×2` patch 在内存中预先聚拢（使 `PatchMerger` 的 `view` 合法）、用 `cu_seqlens` 打包变长视觉序列，并在跨图像切块的 Chunked Prefill 与 Prefix Cache 中引入 `is_embed` 掩码及 `("mm", mm_hash, rel_offset)` 盐值键，防止相同占位符 token ID 引发缓存误命中；**③ 编码缓存与 EPD 三阶段解耦**——vLLM V1 在单机内通过 `MultiModalBudget`、`EncoderCacheManager` 引用计数缓存和块边界回退护住调度稳定性，而在高分辨率多图负载下，进一步借助 `ECConnector`（如 `ECMooncakeConnector`）把推理拆成 **Encoder → Prefill → Decode（EPD）** 独立池配合请求内并行（IRP），才能同时释放 KV 容量、消除跨阶段长尾干扰并压低 TTFT。
 

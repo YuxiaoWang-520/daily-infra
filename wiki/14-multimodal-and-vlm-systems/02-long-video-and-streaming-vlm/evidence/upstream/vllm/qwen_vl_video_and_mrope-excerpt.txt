@@ -1,0 +1,557 @@
+=== vllm/model_executor/models/qwen2_5_vl.py @ 42dfe1d2 L502-529 ===
+ 502: class Qwen2_5_VisionPatchEmbed(nn.Module):
+ 503:     def __init__(
+ 504:         self,
+ 505:         patch_size: int = 14,
+ 506:         temporal_patch_size: int = 2,
+ 507:         in_channels: int = 3,
+ 508:         hidden_size: int = 1152,
+ 509:     ) -> None:
+ 510:         super().__init__()
+ 511:         self.patch_size = patch_size
+ 512:         self.temporal_patch_size = temporal_patch_size
+ 513:         self.hidden_size = hidden_size
+ 514: 
+ 515:         kernel_size = (temporal_patch_size, patch_size, patch_size)
+ 516:         self.proj = Conv3dLayer(
+ 517:             in_channels,
+ 518:             hidden_size,
+ 519:             kernel_size=kernel_size,
+ 520:             stride=kernel_size,
+ 521:             bias=False,
+ 522:         )
+ 523: 
+ 524:     def forward(self, x: torch.Tensor) -> torch.Tensor:
+ 525:         L, C = x.shape
+ 526:         x = x.view(L, -1, self.temporal_patch_size, self.patch_size, self.patch_size)
+ 527:         x = self.proj(x).view(L, self.hidden_size)
+ 528:         return x
+ 529: 
+
+=== vllm/model_executor/models/qwen2_5_vl.py @ 42dfe1d2 L1183-1236 ===
+1183:     def _get_prompt_updates(
+1184:         self,
+1185:         mm_items: MultiModalDataItems,
+1186:         hf_processor_mm_kwargs: Mapping[str, Any],
+1187:         out_mm_kwargs: MultiModalKwargsItems,
+1188:     ) -> Sequence[PromptUpdate]:
+1189:         hf_processor = self.info.get_hf_processor(**hf_processor_mm_kwargs)
+1190:         image_processor = self.info.get_image_processor(**hf_processor_mm_kwargs)
+1191:         tokenizer = self.info.get_tokenizer()
+1192:         vocab = tokenizer.get_vocab()
+1193: 
+1194:         placeholder = {
+1195:             "image": vocab[hf_processor.image_token],
+1196:             "video": vocab[hf_processor.video_token],
+1197:         }
+1198: 
+1199:         merge_length = image_processor.merge_size**2
+1200: 
+1201:         def get_replacement_qwen2vl(item_idx: int, modality: str):
+1202:             out_item = out_mm_kwargs[modality][item_idx]
+1203:             grid_thw = out_item[f"{modality}_grid_thw"].data
+1204:             assert isinstance(grid_thw, torch.Tensor)
+1205: 
+1206:             num_tokens = int(grid_thw.prod()) // merge_length
+1207: 
+1208:             # EVS-specific code
+1209:             video_pruning_rate = self.info.ctx.get_mm_config().video_pruning_rate
+1210:             if (
+1211:                 modality == "video"
+1212:                 and video_pruning_rate is not None
+1213:                 and video_pruning_rate > 0.0
+1214:             ):
+1215:                 T, H, W = map(int, grid_thw)
+1216:                 tokens_per_frame = (H // image_processor.merge_size) * (
+1217:                     W // image_processor.merge_size
+1218:                 )
+1219:                 num_tokens = compute_retained_tokens_count(
+1220:                     tokens_per_frame,
+1221:                     T,
+1222:                     video_pruning_rate,
+1223:                 )
+1224:             # End of EVS-specific code
+1225: 
+1226:             return [placeholder[modality]] * num_tokens
+1227: 
+1228:         return [
+1229:             PromptReplacement(
+1230:                 modality=modality,
+1231:                 target=[placeholder[modality]],
+1232:                 replacement=partial(get_replacement_qwen2vl, modality=modality),
+1233:             )
+1234:             for modality in ("image", "video")
+1235:         ]
+1236: 
+
+=== vllm/model_executor/models/qwen2_5_vl.py @ 42dfe1d2 L1277-1358 ===
+1277:     def iter_mm_grid_thw(
+1278:         self, mm_features: list[MultiModalFeatureSpec]
+1279:     ) -> Iterator[tuple[int, int, int, int, float]]:
+1280:         """Iterate over multimodal features and yield grid information.
+1281: 
+1282:         Args:
+1283:             mm_features: List of multimodal feature specifications
+1284: 
+1285:         Yields:
+1286:             Tuple of (offset, grid_t, grid_h, grid_w, t_factor) for each frame/image
+1287: 
+1288:         """
+1289:         spatial_merge_size = self.config.vision_config.spatial_merge_size
+1290:         tokens_per_second = getattr(self.config.vision_config, "tokens_per_second", 1.0)
+1291:         for mm_feature in sorted(mm_features, key=lambda f: f.mm_position.offset):
+1292:             offset = mm_feature.mm_position.offset
+1293:             data = mm_feature.data
+1294:             assert data is not None
+1295:             if mm_feature.modality == "image":
+1296:                 grid = data["image_grid_thw"].data
+1297:                 assert isinstance(grid, torch.Tensor)
+1298:                 t, h, w = grid.tolist()
+1299:                 assert t == 1, f"Image must have 1 frame, got {t}"
+1300:                 yield offset, 1, h // spatial_merge_size, w // spatial_merge_size, 1.0
+1301:             elif mm_feature.modality == "video":
+1302:                 grid = data["video_grid_thw"].data
+1303:                 assert isinstance(grid, torch.Tensor)
+1304:                 t, h, w = grid.tolist()
+1305:                 second_per_grid_ts = 1.0
+1306:                 if seconds := data.get("second_per_grid_ts"):
+1307:                     assert isinstance(seconds.data, torch.Tensor)
+1308:                     second_per_grid_ts = seconds.data.item()
+1309:                 t_factor = second_per_grid_ts * tokens_per_second
+1310:                 yield (
+1311:                     offset,
+1312:                     t,
+1313:                     h // spatial_merge_size,
+1314:                     w // spatial_merge_size,
+1315:                     t_factor,
+1316:                 )
+1317:             else:
+1318:                 raise ValueError(f"Unsupported modality: {mm_feature.modality}")
+1319: 
+1320:     def get_mrope_input_positions(
+1321:         self,
+1322:         input_tokens: list[int],
+1323:         mm_features: list[MultiModalFeatureSpec],
+1324:     ) -> tuple[torch.Tensor, int]:
+1325:         llm_pos_ids_list: list = []
+1326:         st = 0
+1327: 
+1328:         for (
+1329:             offset,
+1330:             llm_grid_t,
+1331:             llm_grid_h,
+1332:             llm_grid_w,
+1333:             t_factor,
+1334:         ) in self.iter_mm_grid_thw(mm_features):
+1335:             text_len = offset - st
+1336:             st_idx = llm_pos_ids_list[-1].max() + 1 if len(llm_pos_ids_list) > 0 else 0
+1337:             llm_pos_ids_list.append(
+1338:                 np.broadcast_to(np.arange(text_len), (3, text_len)) + st_idx
+1339:             )
+1340: 
+1341:             grid_indices = np.indices((llm_grid_t, llm_grid_h, llm_grid_w))
+1342:             if t_factor != 1.0:
+1343:                 grid_indices[0] = (grid_indices[0] * t_factor).astype(np.int64)
+1344:             llm_pos_ids_list.append(grid_indices.reshape(3, -1) + text_len + st_idx)
+1345:             st = offset + llm_grid_t * llm_grid_h * llm_grid_w
+1346: 
+1347:         if st < len(input_tokens):
+1348:             st_idx = llm_pos_ids_list[-1].max() + 1 if len(llm_pos_ids_list) > 0 else 0
+1349:             text_len = len(input_tokens) - st
+1350:             llm_pos_ids_list.append(
+1351:                 np.broadcast_to(np.arange(text_len), (3, text_len)) + st_idx
+1352:             )
+1353: 
+1354:         llm_positions = np.concatenate(llm_pos_ids_list, axis=1).reshape(3, -1)
+1355:         mrope_position_delta = (llm_positions.max() + 1 - len(input_tokens)).item()
+1356: 
+1357:         return torch.from_numpy(llm_positions), mrope_position_delta
+1358: 
+
+=== vllm/model_executor/models/qwen2_5_vl.py @ 42dfe1d2 L1540-1730 ===
+1540:     def _postprocess_video_embeds_evs(
+1541:         self,
+1542:         video_embeds_split: tuple[torch.Tensor, ...],
+1543:         video_input: Qwen2_5_VLVideoInputs,
+1544:     ) -> tuple[torch.Tensor, ...]:
+1545:         """Prunes video embeddings via Efficient Video Sampling (EVS)
+1546:         and then appends mrope positions for each retained embeddings
+1547: 
+1548:         Args:
+1549:             video_embeds_split: Tuple of video embeddings for each video item.
+1550:             video_input: Video input data.
+1551: 
+1552:         Returns:
+1553:             Tuple of video embeddings for each video item.
+1554:             Resulting embeddings will have extra 4 channels for
+1555:             computed mrope positions.
+1556: 
+1557:         """
+1558:         grid_thw = video_input["video_grid_thw"]
+1559:         assert grid_thw.ndim == 2
+1560:         grid_thw_list = grid_thw.tolist()
+1561:         merge_size = self.visual.spatial_merge_size
+1562: 
+1563:         # Cast to long to match the original code
+1564:         # https://github.com/huggingface/transformers/blob/41980ce93e775f6c88500c51c8db7946fc6a2add/src/transformers/models/qwen2_5_vl/modular_qwen2_5_vl.py#L491
+1565:         second_per_grid_ts = video_input.get("second_per_grid_ts")
+1566:         if second_per_grid_ts is None:
+1567:             raise ValueError(
+1568:                 "second_per_grid_ts is required when video_pruning_rate > 0 "
+1569:                 "is enabled for video inputs, including the video_embeds path."
+1570:             )
+1571:         second_per_grid_ts = second_per_grid_ts.long()
+1572:         tokens_per_second = self.config.vision_config.tokens_per_second
+1573: 
+1574:         video_embeds_out = []
+1575:         assert self.video_pruning_rate is not None
+1576:         for emb, size, video_second_per_grid_t in zip(
+1577:             video_embeds_split, grid_thw_list, second_per_grid_ts
+1578:         ):
+1579:             # For each video, we compute retention mask using EVS
+1580:             retention_mask = compute_retention_mask(
+1581:                 emb,
+1582:                 size,
+1583:                 spatial_merge_size=self.visual.spatial_merge_size,
+1584:                 q=self.video_pruning_rate,
+1585:             )
+1586:             positions_cpu = compute_mrope_for_media(
+1587:                 size,
+1588:                 merge_size,
+1589:                 tokens_per_second=tokens_per_second,
+1590:                 video_second_per_grid=video_second_per_grid_t.item(),
+1591:             )
+1592:             positions = async_tensor_h2d(positions_cpu, emb.device)
+1593: 
+1594:             with gpu_sync_allowed():
+1595:                 emb = emb[retention_mask]
+1596:                 positions = positions[retention_mask]
+1597:             emb = torch.cat([emb, positions], dim=1)
+1598:             video_embeds_out.append(emb)
+1599:         return tuple(video_embeds_out)
+1600: 
+1601:     def recompute_mrope_positions(
+1602:         self,
+1603:         input_ids: list[int] | torch.Tensor,
+1604:         multimodal_embeddings: Sequence[torch.Tensor],
+1605:         mrope_positions: torch.LongTensor,
+1606:         num_computed_tokens: int,
+1607:     ) -> tuple[Sequence[torch.Tensor], torch.Tensor, int]:
+1608:         """Update part of input mrope positions (starting with
+1609:         num_computed_tokens index). Original mrope_positions are computed
+1610:         for unpruned sequence and becomes incorrect once pruning occurs,
+1611:         so once we prune media tokens we should reflect this in the
+1612:         mrope_positions before we feed it to LLM.
+1613: 
+1614:         Args:
+1615:             input_ids: (N,) All input tokens of the prompt (Containing
+1616:                 entire sequence).
+1617:             multimodal_embeddings: Tuple of multimodal embeddings.
+1618:             mrope_positions: Existing mrope positions (3, N) for entire
+1619:                 sequence
+1620:             num_computed_tokens: A number of computed tokens so far.
+1621: 
+1622:         Returns:
+1623:             Tuple of (multimodal_embeddings, mrope_positions,
+1624:                 mrope_position_delta).
+1625: 
+1626:         """
+1627:         image_token_id = self.config.image_token_id
+1628:         video_token_id = self.config.video_token_id
+1629:         vision_start_token_id = self.config.vision_start_token_id
+1630: 
+1631:         # Device
+1632:         device = (
+1633:             multimodal_embeddings[0].device
+1634:             if len(multimodal_embeddings)
+1635:             else mrope_positions.device
+1636:         )
+1637: 
+1638:         # Tensors. input_ids may already be a (device-side) tensor.
+1639:         if isinstance(input_ids, torch.Tensor):
+1640:             assert input_ids.device == device
+1641:             input_ids_t = input_ids.to(torch.long)
+1642:         else:
+1643:             input_ids_t = async_tensor_h2d(input_ids, dtype=torch.long, device=device)
+1644: 
+1645:         mm_embeddings_out = [mm[:, :-4] for mm in multimodal_embeddings]
+1646:         mm_embeddings_pos = [
+1647:             mm[:, -4:].permute(1, 0).long() for mm in multimodal_embeddings
+1648:         ]
+1649: 
+1650:         with gpu_sync_allowed():
+1651:             positions, mrope_positions_delta = recompute_mrope_positions(
+1652:                 input_ids_t,
+1653:                 mm_embeddings_pos,
+1654:                 mrope_positions,
+1655:                 num_computed_tokens,
+1656:                 vision_start_token_id,
+1657:                 image_token_id,
+1658:                 video_token_id,
+1659:             )
+1660: 
+1661:         return mm_embeddings_out, positions, mrope_positions_delta
+1662: 
+1663:     def _parse_and_validate_multimodal_inputs(self, **kwargs: object) -> dict:
+1664:         mm_input_by_modality: dict[
+1665:             str, Qwen2_5_VLImageInputs | Qwen2_5_VLVideoInputs | None
+1666:         ] = {}
+1667: 
+1668:         # Preserve the order of modalities if there are multiple of them
+1669:         # from the order of kwargs.
+1670:         for input_key in kwargs:
+1671:             if (
+1672:                 input_key in ("pixel_values", "image_embeds")
+1673:                 and "image" not in mm_input_by_modality
+1674:             ):
+1675:                 mm_input_by_modality["image"] = self._parse_and_validate_image_input(
+1676:                     **kwargs
+1677:                 )
+1678:             if (
+1679:                 input_key in ("pixel_values_videos", "video_embeds")
+1680:                 and "video" not in mm_input_by_modality
+1681:             ):
+1682:                 mm_input_by_modality["video"] = self._parse_and_validate_video_input(
+1683:                     **kwargs
+1684:                 )
+1685:         return mm_input_by_modality
+1686: 
+1687:     def embed_multimodal(self, **kwargs: object) -> MultiModalEmbeddings:
+1688:         mm_input_by_modality = self._parse_and_validate_multimodal_inputs(**kwargs)
+1689:         if not mm_input_by_modality:
+1690:             return []
+1691: 
+1692:         # The result multimodal_embeddings is tuple of tensors, with each
+1693:         # tensor correspoending to a multimodal data item (image or video).
+1694:         multimodal_embeddings: tuple[torch.Tensor, ...] = ()
+1695: 
+1696:         # NOTE: It is important to iterate over the keys in this dictionary
+1697:         # to preserve the order of the modalities.
+1698:         for modality in mm_input_by_modality:
+1699:             multimodal_input = mm_input_by_modality[modality]
+1700:             if modality == "image":
+1701:                 image_embeddings = self._process_image_input(multimodal_input)
+1702:                 if self.is_multimodal_pruning_enabled:
+1703:                     image_embeddings = self._postprocess_image_embeds_evs(
+1704:                         image_embeddings, multimodal_input
+1705:                     )
+1706:                 multimodal_embeddings += tuple(image_embeddings)
+1707:             if modality == "video":
+1708:                 video_embeddings = self._process_video_input(multimodal_input)
+1709:                 if self.is_multimodal_pruning_enabled:
+1710:                     video_embeddings = self._postprocess_video_embeds_evs(
+1711:                         video_embeddings, multimodal_input
+1712:                     )
+1713:                 multimodal_embeddings += tuple(video_embeddings)
+1714:         return multimodal_embeddings
+1715: 
+1716:     # -- SupportsEncoderCudaGraph protocol methods --
+1717: 
+1718:     def get_encoder_cudagraph_config(self):
+1719:         from vllm.v1.worker.encoder_cudagraph_defs import (
+1720:             EncoderCudaGraphConfig,
+1721:         )
+1722: 
+1723:         # NOTE: With EVS pruning enabled, multimodal embeddings are post-processed
+1724:         # (append positions for image and prune+append positions for video) in
+1725:         # embed_multimodal(). The encoder CUDA graph path bypasses that postprocess
+1726:         # hook, so disable CUDA graph for all modalities to avoid inconsistent
+1727:         # embedding formats between eager and cudagraph paths.
+1728:         modalities = [] if self.is_multimodal_pruning_enabled else ["image", "video"]
+1729: 
+1730:         max_frames = self.get_max_frames_per_video() if "video" in modalities else 1
+
+=== vllm/model_executor/layers/rotary_embedding/mrope.py @ 42dfe1d2 L64-90 ===
+  64:     cos_offsets = tl.arange(0, pad_rd // 2)
+  65:     if is_interleaved:
+  66:         valid_mask = cos_offsets < half_rd
+  67:         h_mask = (
+  68:             valid_mask & ((cos_offsets % 3) == 1) & (cos_offsets <= 3 * mrope_section_h)
+  69:         )
+  70:         w_mask = (
+  71:             valid_mask & ((cos_offsets % 3) == 2) & (cos_offsets <= 3 * mrope_section_w)
+  72:         )
+  73:         t_mask = valid_mask & ~(h_mask | w_mask)
+  74:     else:
+  75:         t_end = mrope_section_t
+  76:         h_end = t_end + mrope_section_h
+  77:         t_mask = cos_offsets < mrope_section_t
+  78:         h_mask = (t_end <= cos_offsets) & (cos_offsets < h_end)
+  79:         w_mask = (h_end <= cos_offsets) & (cos_offsets < half_rd)
+  80: 
+  81:     t_cos_row = tl.load(t_cos + cos_offsets, mask=t_mask, other=0)
+  82:     h_cos_row = tl.load(h_cos + cos_offsets, mask=h_mask, other=0)
+  83:     w_cos_row = tl.load(w_cos + cos_offsets, mask=w_mask, other=0)
+  84:     t_sin_row = tl.load(t_sin + cos_offsets, mask=t_mask, other=0)
+  85:     h_sin_row = tl.load(h_sin + cos_offsets, mask=h_mask, other=0)
+  86:     w_sin_row = tl.load(w_sin + cos_offsets, mask=w_mask, other=0)
+  87: 
+  88:     cos_row = t_cos_row + h_cos_row + w_cos_row
+  89:     sin_row = t_sin_row + h_sin_row + w_sin_row
+  90: 
+
+=== vllm/model_executor/layers/rotary_embedding/mrope.py @ 42dfe1d2 L235-246 ===
+ 235: def apply_interleaved_rope(x: torch.Tensor, mrope_section: list[int]) -> torch.Tensor:
+ 236:     """Apply interleaved MRoPE to 3D rotary embeddings.
+ 237:     Reorganizes frequency layout from chunked [TTT...HHH...WWW] to
+ 238:     interleaved [THWTHWTHW...TT], preserving frequency continuity.
+ 239:     """
+ 240:     channels = torch.arange(x.shape[-1], device=x.device)
+ 241:     is_height = (channels % 3 == 1) & (channels < mrope_section[1] * 3)
+ 242:     is_width = (channels % 3 == 2) & (channels < mrope_section[2] * 3)
+ 243: 
+ 244:     result = torch.where(is_height, x[1], x[0])
+ 245:     return torch.where(is_width, x[2], result)
+ 246: 
+
+=== vllm/model_executor/layers/rotary_embedding/mrope.py @ 42dfe1d2 L304-437 ===
+ 304: class MRotaryEmbedding(RotaryEmbeddingBase):
+ 305:     """Rotary Embedding with Multimodal Sections."""
+ 306: 
+ 307:     def __init__(
+ 308:         self,
+ 309:         head_size: int,
+ 310:         rotary_dim: int,
+ 311:         max_position_embeddings: int,
+ 312:         base: float,
+ 313:         is_neox_style: bool,
+ 314:         dtype: torch.dtype,
+ 315:         mrope_section: list[int] | None = None,
+ 316:         mrope_interleaved: bool = False,
+ 317:         *,
+ 318:         positions_factor: int = 4,
+ 319:         # YaRN parameters.
+ 320:         scaling_factor: float | None = None,
+ 321:         beta_fast: int = 32,
+ 322:         beta_slow: int = 1,
+ 323:         mscale: float | None = None,
+ 324:         mscale_all_dim: float | None = None,
+ 325:         attention_factor: float | None = None,
+ 326:         truncate: bool = True,
+ 327:     ) -> None:
+ 328:         self.scaling_factor = scaling_factor
+ 329:         self.beta_fast = beta_fast
+ 330:         self.beta_slow = beta_slow
+ 331:         self.truncate = truncate
+ 332:         if self.scaling_factor is not None:
+ 333:             # Get n-d magnitude scaling corrected for interpolation
+ 334:             if attention_factor is not None:
+ 335:                 self.mscale = float(attention_factor)
+ 336:             elif mscale and mscale_all_dim:
+ 337:                 self.mscale = float(
+ 338:                     yarn_get_mscale(self.scaling_factor, mscale)
+ 339:                     / yarn_get_mscale(self.scaling_factor, mscale_all_dim)
+ 340:                 )
+ 341:             else:
+ 342:                 self.mscale = float(yarn_get_mscale(self.scaling_factor))
+ 343:         else:
+ 344:             self.mscale = 1.0
+ 345: 
+ 346:         # In Qwen2.5-VL, the maximum index value is related to the duration of
+ 347:         # the input video. We enlarge max_position_embeddings to 4 times to get
+ 348:         # a larger the cos and sin cache. Models whose positions never exceed
+ 349:         # the token count pass `positions_factor=1`.
+ 350:         self.cache_max_position_num = max_position_embeddings * positions_factor
+ 351:         super().__init__(
+ 352:             head_size,
+ 353:             rotary_dim,
+ 354:             self.cache_max_position_num,
+ 355:             base,
+ 356:             is_neox_style,
+ 357:             dtype,
+ 358:         )
+ 359: 
+ 360:         self.mrope_section = mrope_section
+ 361:         self.mrope_interleaved = mrope_interleaved
+ 362:         if self.mrope_section:
+ 363:             assert sum(self.mrope_section) == rotary_dim // 2
+ 364: 
+ 365:     def _compute_inv_freq(self, base: float) -> torch.Tensor:
+ 366:         if self.scaling_factor is None:
+ 367:             return super()._compute_inv_freq(base)
+ 368:         return YaRNScalingRotaryEmbedding._compute_inv_freq(self, base)
+ 369: 
+ 370:     def _compute_cos_sin_cache(self) -> torch.Tensor:
+ 371:         if self.scaling_factor is None:
+ 372:             return super()._compute_cos_sin_cache()
+ 373:         return YaRNScalingRotaryEmbedding._compute_cos_sin_cache(self)
+ 374: 
+ 375:     def forward_native(
+ 376:         self,
+ 377:         positions: torch.Tensor,
+ 378:         query: torch.Tensor,
+ 379:         key: torch.Tensor | None = None,
+ 380:         offsets: torch.Tensor | None = None,
+ 381:     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+ 382:         """PyTorch-native implementation equivalent to forward().
+ 383: 
+ 384:         Args:
+ 385:             positions:
+ 386:                 [num_tokens,] (text only) or
+ 387:                 [3, num_tokens] (T/H/W positions with multimodal inputs)
+ 388:             query: [num_tokens, num_heads * head_size]
+ 389:             key: [num_tokens, num_kv_heads * head_size]
+ 390:             offsets: Optional per-token position offsets added to positions.
+ 391: 
+ 392:         """
+ 393:         assert positions.ndim == 1 or positions.ndim == 2
+ 394:         assert key is not None
+ 395: 
+ 396:         cos_sin_cache = self._match_cos_sin_cache_dtype(query)
+ 397:         num_tokens = positions.shape[-1]
+ 398:         cos_sin = cos_sin_cache[positions]
+ 399:         cos, sin = cos_sin.chunk(2, dim=-1)
+ 400:         if positions.ndim == 2:
+ 401:             assert self.mrope_section
+ 402:             if self.mrope_interleaved:
+ 403:                 cos = apply_interleaved_rope(cos, self.mrope_section)
+ 404:                 sin = apply_interleaved_rope(sin, self.mrope_section)
+ 405:             else:
+ 406:                 cos = torch.cat(
+ 407:                     [m[i] for i, m in enumerate(cos.split(self.mrope_section, dim=-1))],
+ 408:                     dim=-1,
+ 409:                 )
+ 410:                 sin = torch.cat(
+ 411:                     [m[i] for i, m in enumerate(sin.split(self.mrope_section, dim=-1))],
+ 412:                     dim=-1,
+ 413:                 )
+ 414: 
+ 415:         query_shape = query.shape
+ 416:         query = query.view(num_tokens, -1, self.head_size)
+ 417:         query_rot = query[..., : self.rotary_dim]
+ 418:         query_pass = query[..., self.rotary_dim :]
+ 419:         query_rot = self.apply_rotary_emb.forward_native(
+ 420:             query_rot,
+ 421:             cos,
+ 422:             sin,
+ 423:         )
+ 424:         query = torch.cat((query_rot, query_pass), dim=-1).reshape(query_shape)
+ 425: 
+ 426:         key_shape = key.shape
+ 427:         key = key.view(num_tokens, -1, self.head_size)
+ 428:         key_rot = key[..., : self.rotary_dim]
+ 429:         key_pass = key[..., self.rotary_dim :]
+ 430:         key_rot = self.apply_rotary_emb.forward_native(
+ 431:             key_rot,
+ 432:             cos,
+ 433:             sin,
+ 434:         )
+ 435:         key = torch.cat((key_rot, key_pass), dim=-1).reshape(key_shape)
+ 436:         return query, key
+ 437: 
+
+=== vllm/model_executor/layers/rotary_embedding/mrope.py @ 42dfe1d2 L553-566 ===
+ 553:     @staticmethod
+ 554:     def get_next_input_positions(
+ 555:         mrope_position_delta: int,
+ 556:         context_len: int,
+ 557:         seq_len: int,
+ 558:     ) -> list[list[int]]:
+ 559:         return [
+ 560:             list(
+ 561:                 range(
+ 562:                     context_len + mrope_position_delta, seq_len + mrope_position_delta
+ 563:                 )
+ 564:             )
+ 565:             for _ in range(3)
+ 566:         ]

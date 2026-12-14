@@ -1,0 +1,190 @@
+=== vllm/multimodal/video.py @ 42dfe1d2 L209-247 ===
+ 209: @VIDEO_LOADER_REGISTRY.register("opencv")
+ 210: class VideoBackend(VideoLoader):
+ 211:     """Uniform-sampling video backend.
+ 212: 
+ 213:     Samples `num_frames` uniformly across the video (or one frame every
+ 214:     `1/fps` seconds, whichever produces fewer frames). The decoding codec
+ 215:     is selected via the `backend` kwarg (`"opencv"`, `"torchcodec"`,
+ 216:     `"pynvvideocodec"`, or `"deepstream"`),
+ 217:     which can be passed through `--media-io-kwargs`. Defaults to `"opencv"`.
+ 218:     """
+ 219: 
+ 220:     _sampling_suffix: ClassVar[str] = ""
+ 221: 
+ 222:     @classmethod
+ 223:     def compute_frames_index_to_sample(
+ 224:         cls,
+ 225:         source: VideoSourceMetadata,
+ 226:         target: VideoTargetMetadata,
+ 227:         **kwargs,
+ 228:     ) -> list[int]:
+ 229:         total_frames_num = source.total_frames_num
+ 230:         duration = source.duration
+ 231:         num_frames = target.num_frames
+ 232:         fps = target.fps
+ 233:         # resample video to target num_frames and fps
+ 234:         # - the minimum of the two will be used
+ 235:         num_frames_to_sample = total_frames_num
+ 236:         if num_frames > 0:
+ 237:             num_frames_to_sample = min(num_frames, total_frames_num)
+ 238:         if fps > 0:
+ 239:             num_frames_to_sample = min(num_frames_to_sample, math.floor(duration * fps))
+ 240:         num_frames_to_sample = max(1, num_frames_to_sample)
+ 241: 
+ 242:         if num_frames_to_sample == total_frames_num:
+ 243:             return list(range(num_frames_to_sample))
+ 244:         return np.linspace(
+ 245:             0, total_frames_num - 1, num_frames_to_sample, dtype=int
+ 246:         ).tolist()
+ 247: 
+
+=== vllm/multimodal/video.py @ 42dfe1d2 L370-434 ===
+ 370: @VIDEO_LOADER_REGISTRY.register(
+ 371:     "qwen3_vl",
+ 372:     video_processor=(
+ 373:         "Qwen3VLVideoProcessor",
+ 374:         "Cosmos3EdgeVideoProcessor",
+ 375:         "Lfm3VlVideoProcessor",
+ 376:     ),
+ 377: )
+ 378: class Qwen3VLVideoBackend(VideoBackend):
+ 379:     _MAX_FRAMES: ClassVar[int] = 768
+ 380:     _MAX_FPS: ClassVar[int] = 30
+ 381: 
+ 382:     @classmethod
+ 383:     def _prepare_source(cls, source: VideoSourceMetadata) -> VideoSourceMetadata:
+ 384:         # vLLM reports an unknown source fps as 0. HF's Qwen3VLVideoProcessor
+ 385:         # assumes a 24 fps source then, and keeps it in the metadata for the
+ 386:         # frame timestamps.
+ 387:         if source.original_fps > 0:
+ 388:             return source
+ 389:         return VideoSourceMetadata(source.total_frames_num, 24.0, source.duration)
+ 390: 
+ 391:     @classmethod
+ 392:     def compute_frames_index_to_sample(
+ 393:         cls,
+ 394:         source: VideoSourceMetadata,
+ 395:         target: VideoTargetMetadata,
+ 396:         **kwargs,
+ 397:     ) -> list[int]:
+ 398:         source = cls._prepare_source(source)
+ 399:         total_frames_num = source.total_frames_num
+ 400:         original_fps = source.original_fps
+ 401:         fps = min(target.fps, cls._MAX_FPS)
+ 402:         max_frame_idx = source.total_frames_num - 1
+ 403:         min_frames = kwargs.get("min_frames", 4)
+ 404:         max_frames = min(kwargs.get("max_frames", cls._MAX_FRAMES), cls._MAX_FRAMES)
+ 405: 
+ 406:         # Refer to:
+ 407:         # https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/qwen3_vl/video_processing_qwen3_vl.py#L119-L125
+ 408:         num_frames = int(total_frames_num / original_fps * fps)
+ 409:         num_frames = min(max(num_frames, min_frames), max_frames, total_frames_num)
+ 410:         indices = np.linspace(0, max_frame_idx, num_frames).round().astype(int).tolist()
+ 411:         return indices
+ 412: 
+ 413:     @classmethod
+ 414:     def load_bytes(
+ 415:         cls,
+ 416:         data: bytes,
+ 417:         num_frames: int = -1,
+ 418:         fps: int = 2,
+ 419:         max_duration: int = 300,
+ 420:         frame_recovery: bool = False,
+ 421:         *,
+ 422:         backend: VideoDecoderBackend = "opencv",
+ 423:         **kwargs,
+ 424:     ) -> tuple[npt.NDArray, dict[str, Any]]:
+ 425:         return super().load_bytes(
+ 426:             data,
+ 427:             num_frames=num_frames,
+ 428:             fps=fps,
+ 429:             max_duration=max_duration,
+ 430:             frame_recovery=frame_recovery,
+ 431:             backend=backend,
+ 432:             **kwargs,
+ 433:         )
+ 434: 
+
+=== vllm/multimodal/video.py @ 42dfe1d2 L616-696 ===
+ 616: @VIDEO_LOADER_REGISTRY.register(
+ 617:     "qwen2_vl",
+ 618:     video_processor="Qwen2VLVideoProcessor",
+ 619: )
+ 620: class Qwen2VLVideoBackend(VideoBackend):
+ 621:     """Qwen2-VL / Qwen2.5-VL fps-based video backend.
+ 622: 
+ 623:     Ports transformers' `Qwen2VLVideoProcessor.sample_frames` (fps mode),
+ 624:     shared by Qwen2-VL and Qwen2.5-VL (the latter has no video processor of its
+ 625:     own): sample `total / original_fps * fps` frames, clamp to
+ 626:     `[min_frames, max_frames]` (4 and 768), floor to a multiple of
+ 627:     `temporal_patch_size` (2), and take indices with the exact
+ 628:     `torch.arange(0, total, total / n)` call so they match HF byte-for-byte.
+ 629: 
+ 630:     `num_frames` is ignored (fps-driven, like the Qwen3-VL loader). The
+ 631:     float32 step can emit an out-of-range tail index (e.g. 451 for a 451-frame
+ 632:     clip); it is clamped to the last valid frame.
+ 633:     """
+ 634: 
+ 635:     _MAX_FRAMES: ClassVar[int] = 768
+ 636:     _MAX_FPS: ClassVar[int] = 30
+ 637: 
+ 638:     @classmethod
+ 639:     def compute_frames_index_to_sample(
+ 640:         cls,
+ 641:         source: VideoSourceMetadata,
+ 642:         target: VideoTargetMetadata,
+ 643:         **kwargs,
+ 644:     ) -> list[int]:
+ 645:         # Refer to:
+ 646:         # https://github.com/huggingface/transformers/blob/v5.7.0/src/transformers/models/qwen2_vl/video_processing_qwen2_vl.py#L122-L190
+ 647:         total_frames_num = source.total_frames_num
+ 648:         original_fps = source.original_fps
+ 649:         temporal_patch_size = kwargs.get("temporal_patch_size", 2)
+ 650:         min_frames = kwargs.get("min_frames", 4)
+ 651:         max_frames = min(kwargs.get("max_frames", cls._MAX_FRAMES), cls._MAX_FRAMES)
+ 652: 
+ 653:         # vLLM reports original_fps == 0 for clips with unknown/variable fps
+ 654:         # (VFR, malformed, streaming); fail loudly instead of dividing by zero.
+ 655:         if original_fps <= 0:
+ 656:             raise ValueError(
+ 657:                 "Qwen2-VL video sampling needs a known source fps, but the "
+ 658:                 "container reported 0 (variable or unknown frame rate)."
+ 659:             )
+ 660: 
+ 661:         max_frames = (
+ 662:             math.floor(min(max_frames, total_frames_num) / temporal_patch_size)
+ 663:             * temporal_patch_size
+ 664:         )
+ 665:         n = total_frames_num / original_fps * min(target.fps, cls._MAX_FPS)
+ 666:         n = min(max(n, min_frames), max_frames, total_frames_num)
+ 667:         n = math.floor(n / temporal_patch_size) * temporal_patch_size
+ 668: 
+ 669:         # ``torch.arange`` matches transformers' float32 index math exactly
+ 670:         # (numpy's float64 diverges by a frame on some inputs); clamp the tail
+ 671:         # because that step can emit an index == total_frames_num.
+ 672:         indices = torch.arange(0, total_frames_num, total_frames_num / n).int()
+ 673:         return torch.clamp(indices, max=total_frames_num - 1).tolist()
+ 674: 
+ 675:     @classmethod
+ 676:     def load_bytes(
+ 677:         cls,
+ 678:         data: bytes,
+ 679:         num_frames: int = -1,
+ 680:         fps: int = 2,
+ 681:         max_duration: int = 300,
+ 682:         frame_recovery: bool = False,
+ 683:         *,
+ 684:         backend: VideoDecoderBackend = "opencv",
+ 685:         **kwargs,
+ 686:     ) -> tuple[npt.NDArray, dict[str, Any]]:
+ 687:         return super().load_bytes(
+ 688:             data,
+ 689:             num_frames=num_frames,
+ 690:             fps=fps,
+ 691:             max_duration=max_duration,
+ 692:             frame_recovery=frame_recovery,
+ 693:             backend=backend,
+ 694:             **kwargs,
+ 695:         )
+ 696: 

@@ -1,0 +1,12 @@
+flowchart LR
+  V["原始视频流<br/>24-60 FPS, 变长分辨率"] --> S["① 动态 FPS 采样<br/>Qwen2VL/Qwen3VL Backend<br/>clamp 到 [min, max_frames]"]
+  S --> T["② 3D Conv Tube + ViT<br/>kernel=(2,14,14) 压半<br/>28/32 层 112×112 窗口注意力"]
+  T --> P{"③ 是否启用 Token 剪枝?<br/>--video-pruning-rate q"}
+  P -- "关闭 (常规离线)" --> M1["M-RoPE 物理时间坐标<br/>t = idx × second_per_grid × tps"]
+  P -- "开启 (EVS / VidCom2)" --> PR["保底第 0 帧 / 帧均配额<br/>尾部附加 4/5 维位置通道"]
+  PR --> MP["MultiModalPruner<br/>recompute_mrope_positions<br/>散回原 (t,h,w) + 平移后缀文本"]
+  M1 --> L{"④ 上下文是否超限<br/>(小时级 / 无限流)?"}
+  MP --> L
+  L -- "有界长视频 (vLLM V1 主干)" --> KV1["Paged KV + Prefix Cache<br/>(见 04.03 / 14.01)"]
+  L -- "实时连续解说 (StreamingVLM)" --> KV2["T_sink + T_window + V_window<br/>Contiguous 3D RoPE 左移封顶"]
+  L -- "随机历史问答 (ReKV)" --> KV3["滑窗编码 + RAM/Disk 卸载<br/>层内 Key-Query 检索回载 Top-r"]
