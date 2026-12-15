@@ -1,0 +1,305 @@
+# Source: https://github.com/NVIDIA/Megatron-LM/blob/9c48e9786aed7a7bfe1e716d8af14d9507b379d2/megatron/core/models/multimodal/llava_model.py
+# Commit: 9c48e9786aed7a7bfe1e716d8af14d9507b379d2
+# Extracted ranges: L625-L686, L1283-L1412, L1623-L1685, L1787-L1825
+
+--- L625-L686 ---
+ 625:     def freeze(
+ 626:         self,
+ 627:         freeze_language_model: bool,
+ 628:         freeze_vision_model: bool,
+ 629:         freeze_vision_projection: bool,
+ 630:         freeze_sound_model: bool = False,
+ 631:         freeze_sound_projection: bool = False,
+ 632:         unfreeze_router: bool = False,
+ 633:     ):
+ 634:         """Freeze model modules.
+ 635: 
+ 636:         Make specific modules non-trainable by setting requires_grad to False.
+ 637: 
+ 638:         Args:
+ 639:             freeze_language_model (bool): Freeze the language model module.
+ 640:             freeze_vision_model (bool): Freeze the vision model module.
+ 641:             freeze_vision_projection (bool): Freeze the vision projection module.
+ 642:             freeze_sound_model (bool): Freeze the sound model module.
+ 643:             freeze_sound_projection (bool): Freeze the sound projection module.
+ 644:             unfreeze_router (bool): Keep router weights trainable when freezing the language model.
+ 645:         """
+ 646:         modules = []
+ 647:         if freeze_language_model and self.language_model is not None:
+ 648:             modules.append(self.language_model)
+ 649:         if freeze_vision_model and self.vision_model is not None:
+ 650:             modules.append(self.vision_model)
+ 651:         if freeze_vision_projection and self.vision_projection is not None:
+ 652:             modules.append(self.vision_projection)
+ 653:         if freeze_sound_model and self.sound_model is not None:
+ 654:             modules.append(self.sound_model)
+ 655:         if freeze_sound_projection and self.sound_projection is not None:
+ 656:             modules.append(self.sound_projection)
+ 657: 
+ 658:         for module in modules:
+ 659:             for name, param in module.named_parameters():
+ 660:                 if unfreeze_router and "router" in name:
+ 661:                     continue
+ 662:                 param.requires_grad = False
+ 663: 
+ 664:     def _vision_projection_dtype(self) -> torch.dtype:
+ 665:         for module in (self.vision_projection, self.vision_model):
+ 666:             if module is None:
+ 667:                 continue
+ 668:             for param in module.parameters():
+ 669:                 return param.dtype
+ 670:         return torch.float32
+ 671: 
+ 672:     def _build_zero_projection_anchor(self, device):
+ 673:         if self.vision_projection is None or self._vision_projection_input_size is None:
+ 674:             return None
+ 675:         if not any(param.requires_grad for param in self.vision_projection.parameters()):
+ 676:             return None
+ 677: 
+ 678:         projection_input = torch.zeros(
+ 679:             1,
+ 680:             1,
+ 681:             self._vision_projection_input_size,
+ 682:             dtype=self._vision_projection_dtype(),
+ 683:             device=device,
+ 684:         )
+ 685:         return self.vision_projection(projection_input)
+ 686: 
+
+--- L1283-L1412 ---
+1283:         has_images = images is not None and images.shape[0] > 0
+1284:         dataset_has_pad_img = bool(
+1285:             has_pad_img.item() if torch.is_tensor(has_pad_img) else has_pad_img
+1286:         )
+1287:         media_token_counts = None
+1288:         vision_tokens_retention_mask = None
+1289:         dynamic_vision_cp = False
+1290:         local_vision_has_padding = dataset_has_pad_img
+1291:         num_padded_vision_ranks = 0
+1292:         static_vision_cp_pad = None
+1293: 
+1294:         if num_image_tiles is None and has_images:
+1295:             num_image_tiles = torch.ones(images.shape[0], dtype=torch.int, device=input_ids.device)
+1296: 
+1297:         # If running inference, we can skip image token computation
+1298:         # if they were computed already earlier for this sample.
+1299:         if use_inference_kv_cache:
+1300:             image_embeddings = None
+1301:         elif self.add_encoder and not has_images:
+1302:             # Keep trainable projection/adapters in the graph for DDP even when
+1303:             # Energon drops every image from this microbatch.
+1304:             image_device = images.device if images is not None else input_ids.device
+1305:             image_embeddings = self._build_zero_projection_anchor(image_device)
+1306:         elif self.add_encoder and has_images:
+1307:             vision_images = images
+1308:             # Build packed_seq_params for dynamic-resolution vision fprop.
+1309:             if (
+1310:                 vision_packed_seq_params is None
+1311:                 and imgs_sizes is not None
+1312:                 and getattr(self.vision_model, 'dynamic_resolution', False)
+1313:             ):
+1314:                 patch_dim = self.vision_model.patch_dim
+1315:                 if torch.is_tensor(imgs_sizes):
+1316:                     seq_lens = torch.prod(imgs_sizes // patch_dim, dim=-1)
+1317:                 else:
+1318:                     seq_lens = torch.tensor(
+1319:                         [(h // patch_dim) * (w // patch_dim) for h, w in imgs_sizes],
+1320:                         device=images.device,
+1321:                     )
+1322:                 cu_seqlens = torch.zeros(
+1323:                     seq_lens.shape[0] + 1, dtype=torch.int32, device=images.device
+1324:                 )
+1325:                 torch.cumsum(seq_lens.int(), dim=0, out=cu_seqlens[1:])
+1326:                 max_seqlen = int(seq_lens.max().item())
+1327:                 vision_packed_seq_params = PackedSeqParams(
+1328:                     qkv_format='thd',
+1329:                     cu_seqlens_q=cu_seqlens,
+1330:                     cu_seqlens_kv=cu_seqlens,
+1331:                     max_seqlen_q=max_seqlen,
+1332:                     max_seqlen_kv=max_seqlen,
+1333:                 )
+1334: 
+1335:             if self.temporal_patch_dim > 1 and imgs_sizes is not None and num_frames is None:
+1336:                 num_frames = [1] * (len(imgs_sizes) - int(dataset_has_pad_img))
+1337:             if num_frames is not None:
+1338:                 if imgs_sizes is None:
+1339:                     raise ValueError("Video inputs require imgs_sizes.")
+1340:                 if isinstance(num_frames, int):
+1341:                     num_frames = [num_frames]
+1342:                 elif torch.is_tensor(num_frames):
+1343:                     values = num_frames.tolist()
+1344:                     num_frames = (
+1345:                         [int(values)] if num_frames.ndim == 0 else [int(value) for value in values]
+1346:                     )
+1347:                 else:
+1348:                     num_frames = [int(value) for value in num_frames]
+1349:                 if any(value <= 0 for value in num_frames):
+1350:                     raise ValueError("num_frames entries must be positive.")
+1351:                 expected_frames = len(imgs_sizes) - int(dataset_has_pad_img)
+1352:                 if sum(num_frames) != expected_frames:
+1353:                     raise ValueError(
+1354:                         "num_frames must partition imgs_sizes exactly: "
+1355:                         f"sum(num_frames)={sum(num_frames)}, imgs_sizes={len(imgs_sizes)}."
+1356:                     )
+1357: 
+1358:             real_imgs_sizes = imgs_sizes[:-1] if dataset_has_pad_img else imgs_sizes
+1359:             global_imgs_sizes = (
+1360:                 real_imgs_sizes.clone()
+1361:                 if torch.is_tensor(real_imgs_sizes)
+1362:                 else list(real_imgs_sizes) if real_imgs_sizes is not None else None
+1363:             )
+1364:             global_num_frames = list(num_frames) if num_frames is not None else None
+1365:             dynamic_vision_cp = (
+1366:                 self.context_parallel_lm > 1
+1367:                 and imgs_sizes is not None
+1368:                 and getattr(self.vision_model, 'dynamic_resolution', False)
+1369:             )
+1370:             if dynamic_vision_cp:
+1371:                 if dataset_has_pad_img:
+1372:                     raise ValueError(
+1373:                         "Dynamic-resolution CP expects per-rank FP8 padding; the dataloader "
+1374:                         "provided a global padding image."
+1375:                     )
+1376:                 dummy_image_size = self.vision_model.patch_dim
+1377:                 if self._pixel_shuffle:
+1378:                     dummy_image_size *= 2
+1379:                 if self._conv_merging:
+1380:                     dummy_image_size *= 2
+1381:                 (
+1382:                     vision_images,
+1383:                     imgs_sizes,
+1384:                     vision_packed_seq_params,
+1385:                     local_vision_has_padding,
+1386:                     num_padded_vision_ranks,
+1387:                     local_num_frames,
+1388:                 ) = split_to_context_parallel_ranks_dynamic_res(
+1389:                     vision_images,
+1390:                     imgs_sizes,
+1391:                     vision_packed_seq_params,
+1392:                     cp_group=self.pg_collection.cp,
+1393:                     patch_dim=self.vision_model.patch_dim,
+1394:                     dummy_image_size=dummy_image_size,
+1395:                     fp8_enabled=self._vision_fp8,
+1396:                     fp8_recipe=self._vision_fp8_recipe,
+1397:                     num_frames=num_frames,
+1398:                     temporal_patch_size=self.temporal_patch_dim,
+1399:                     balance_by_tokens=self._balance_vision_context_parallel_by_tokens,
+1400:                     profile_partition=(
+1401:                         self._profile_vision_context_parallel_partition
+1402:                         and get_pg_rank(self.pg_collection.tp) == 0
+1403:                     ),
+1404:                 )
+1405:                 if local_num_frames is not None:
+1406:                     num_frames = local_num_frames.tolist()
+1407:             elif self.context_parallel_lm > 1 and imgs_sizes is None and images.shape[0] >= 2:
+1408:                 vision_images, static_vision_cp_pad = split_to_context_parallel_ranks(
+1409:                     images, cp_group=self.pg_collection.cp
+1410:                 )
+1411: 
+1412:             use_temporal = self.temporal_patch_dim > 1 and imgs_sizes is not None
+
+--- L1623-L1685 ---
+1623:             # map vision model output size to language model input size.
+1624:             image_embeddings = self.vision_projection(
+1625:                 image_embeddings
+1626:             )  # [img_seq_len, num_tiles, h_language]
+1627:             if vision_projection_padding > 0:
+1628:                 image_embeddings = image_embeddings[:-vision_projection_padding]
+1629: 
+1630:             if dynamic_vision_cp:
+1631:                 image_embeddings = gather_from_context_parallel_ranks_dynamic_res(
+1632:                     image_embeddings,
+1633:                     cp_group=self.pg_collection.cp,
+1634:                     num_padded_imgs=num_padded_vision_ranks,
+1635:                 )
+1636:                 if use_temporal:
+1637:                     imgs_sizes = gather_from_context_parallel_ranks_dynamic_res(
+1638:                         imgs_sizes,
+1639:                         cp_group=self.pg_collection.cp,
+1640:                         num_padded_imgs=num_padded_vision_ranks,
+1641:                     )
+1642:                     if tubelet_token_counts is not None:
+1643:                         tubelet_token_counts = gather_from_context_parallel_ranks_dynamic_res(
+1644:                             tubelet_token_counts.unsqueeze(-1),
+1645:                             cp_group=self.pg_collection.cp,
+1646:                             num_padded_imgs=num_padded_vision_ranks,
+1647:                         ).squeeze(-1)
+1648:                         media_token_counts = _align_temporal_token_counts_to_placeholders(
+1649:                             tubelet_token_counts,
+1650:                             media_tubelet_counts,
+1651:                             input_ids,
+1652:                             self.image_token_index,
+1653:                         )
+1654:                 else:
+1655:                     imgs_sizes = global_imgs_sizes
+1656:                     if global_num_frames is not None and self.add_decoder:
+1657:                         if torch.is_tensor(imgs_sizes):
+1658:                             frame_token_counts = torch.prod(
+1659:                                 imgs_sizes // self.patch_dim, dim=-1, dtype=torch.int32
+1660:                             )
+1661:                         else:
+1662:                             frame_token_counts = torch.tensor(
+1663:                                 [
+1664:                                     (int(height) // self.patch_dim) * (int(width) // self.patch_dim)
+1665:                                     for height, width in imgs_sizes
+1666:                                 ],
+1667:                                 dtype=torch.int32,
+1668:                                 device=image_embeddings.device,
+1669:                             )
+1670:                         if not self._drop_vision_class_token:
+1671:                             frame_token_counts = frame_token_counts + int(
+1672:                                 getattr(self.vision_model, "class_token_len", 0)
+1673:                             )
+1674:                         if self._pixel_shuffle:
+1675:                             frame_token_counts = frame_token_counts // 4
+1676:                         if self._conv_merging:
+1677:                             frame_token_counts = frame_token_counts // 4
+1678:                         media_token_counts = _align_temporal_token_counts_to_placeholders(
+1679:                             frame_token_counts, global_num_frames, input_ids, self.image_token_index
+1680:                         )
+1681:                 num_frames = global_num_frames
+1682:                 num_image_tiles = torch.ones(
+1683:                     len(imgs_sizes), dtype=torch.int32, device=image_embeddings.device
+1684:                 )
+1685:             elif static_vision_cp_pad is not None:
+
+--- L1787-L1825 ---
+1787:         # Rebuild packed_seq_params to match post-truncation tensor dims.
+1788:         # _preprocess_data expands image placeholders into full embeddings and
+1789:         # truncates to _language_max_sequence_length. The dataloader's
+1790:         # cu_seqlens were computed in pre-truncation space, so they may exceed
+1791:         # the actual sequence length. Clamp and deduplicate so downstream
+1792:         # layers (Mamba seq_idx, attention masks) see valid boundaries.
+1793:         if packed_seq_params is not None and combined_embeddings is not None:
+1794:             if self.context_parallel_lm == 1:
+1795:                 actual_seq_len = combined_embeddings.shape[0]  # [S, B, H]
+1796:             else:
+1797:                 actual_seq_len = combined_embeddings.shape[1]  # [B, S, H]
+1798: 
+1799:             cu = packed_seq_params.cu_seqlens_q
+1800:             if cu is not None and cu[-1] > actual_seq_len:
+1801:                 cu = cu.clamp(max=actual_seq_len)
+1802:                 # Remove duplicate consecutive values from clamping.
+1803:                 keep = torch.ones(len(cu), dtype=torch.bool, device=cu.device)
+1804:                 keep[1:] = cu[1:] != cu[:-1]
+1805:                 cu = cu[keep]
+1806:                 if cu[-1] != actual_seq_len:
+1807:                     cu = torch.cat([cu, cu.new_tensor([actual_seq_len])])
+1808:                 # Compute the max segment length once and sync a single scalar.
+1809:                 # The previous code did the subtract+max twice and hit two D2H
+1810:                 # syncs per training forward, both on the critical path.
+1811:                 max_seqlen = int((cu[1:] - cu[:-1]).max().item())
+1812:                 packed_seq_params = PackedSeqParams(
+1813:                     qkv_format=packed_seq_params.qkv_format,
+1814:                     cu_seqlens_q=cu,
+1815:                     cu_seqlens_kv=cu,
+1816:                     max_seqlen_q=max_seqlen,
+1817:                     max_seqlen_kv=max_seqlen,
+1818:                 )
+1819: 
+1820:         if self.context_parallel_lm > 1 and self.use_loss_scaling and expanded_labels is not None:
+1821:             boundaries = None
+1822:             if packed_seq_params is not None:
+1823:                 boundaries = packed_seq_params.cu_seqlens_q_padded
+1824:                 if boundaries is None:
+1825:                     boundaries = packed_seq_params.cu_seqlens_q

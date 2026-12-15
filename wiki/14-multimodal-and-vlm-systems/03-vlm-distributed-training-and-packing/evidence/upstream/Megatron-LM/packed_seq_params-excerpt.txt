@@ -1,0 +1,81 @@
+# Source: https://github.com/NVIDIA/Megatron-LM/blob/9c48e9786aed7a7bfe1e716d8af14d9507b379d2/megatron/core/packed_seq_params.py
+# Commit: 9c48e9786aed7a7bfe1e716d8af14d9507b379d2
+# Extracted ranges: L13-L88
+
+--- L13-L88 ---
+  13: @dataclass
+  14: class PackedSeqParams:
+  15:     """Packed sequence boundaries and MCore's per-microbatch parallel topology.
+  16: 
+  17:     Attention and fused RoPE kernels consume the sequence metadata. ``cp_group``,
+  18:     ``local_cp_size`` and ``tp_cp_group`` are MCore-only fields and must be filtered
+  19:     before forwarding arguments to Transformer Engine. Runtime CP includes a real
+  20:     singleton group; ``local_cp_size`` requires a matching ``cp_group``.
+  21:     """
+  22: 
+  23:     qkv_format: str = None
+  24:     cu_seqlens_q: Tensor = None
+  25:     cu_seqlens_kv: Tensor = None
+  26:     cu_seqlens_q_padded: Tensor = None
+  27:     cu_seqlens_kv_padded: Tensor = None
+  28:     max_seqlen_q: int = None
+  29:     max_seqlen_kv: int = None
+  30:     # Runtime dynamic context parallelism, set per microbatch by the packing scheduler.
+  31:     # When local_cp_size is set, cp_group is the matching runtime group,
+  32:     # including a singleton group when CP is disabled for this microbatch.
+  33:     local_cp_size: int | None = None
+  34:     cp_group: dist.ProcessGroup | None = None
+  35:     # TP x CP group matching cp_group; None unless sequence_parallel and TP > 1.
+  36:     tp_cp_group: dist.ProcessGroup | None = None
+  37:     total_tokens: int | None = None
+  38:     seq_idx: Tensor = None
+  39:     tokens_per_sample: int = None
+  40:     pad_between_seqs: bool = None
+  41:     cp_scatter_cache: object = None
+  42:     # Concrete physical ordering. None is retained for callers that do not use layout conversion.
+  43:     cp_partition_mode: Literal["zigzag", "contiguous"] | None = None
+  44:     # Producer-owned acyclic route/metadata context; filtered before calling TE.
+  45:     cp_layout_views: "CPLayoutViews | None" = None
+  46: 
+  47:     def __post_init__(self):
+  48:         """Pre-compute seq_idx for Mamba mixer CUDA graph compatibility.
+  49: 
+  50:         If total_tokens is 16 (for example), this method takes packed_seq_params.cu_seqlens_q_padded
+  51:         (or cu_seqlens_q) which is of the form [0, 5, 7, 11] and returns a tensor of the form
+  52:         [0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3],
+  53:         which is [0]*(5-0) + [1]*(7-5) + [2]*(11-7) + [3]*(16-11)
+  54:         In the above example, there are three sequences in the pack.
+  55:         In general, the output has an additional sequence index (e.g. 0, 1, 2, 3) so that any tokens
+  56:         beyond the last padded input sequence are accounted for as an extra sequence. However, If
+  57:         cu_seqlens_q_padded[-1] == max_seqlen then this additional sequence index will not be
+  58:         included.
+  59:         """
+  60:         if self.local_cp_size is not None:
+  61:             resolve_cp_group(None, self)
+  62:         cu_seqlens = (
+  63:             self.cu_seqlens_q_padded if self.cu_seqlens_q_padded is not None else self.cu_seqlens_q
+  64:         )
+  65:         if isinstance(cu_seqlens, Tensor) and self.total_tokens is not None:
+  66:             total_tokens_tensor = torch.tensor(
+  67:                 [self.total_tokens], dtype=cu_seqlens.dtype, device=cu_seqlens.device
+  68:             )
+  69:             # Example: [0, 5, 7, 11] -> [0, 5, 7, 11, 16]
+  70:             cu_seqlens_with_max = torch.cat([cu_seqlens, total_tokens_tensor])
+  71:             # Example: [0, 5, 7, 11, 16] -> [5, 2, 4, 5]
+  72:             seq_lengths = cu_seqlens_with_max[1:] - cu_seqlens_with_max[:-1]
+  73:             # Clamp to non-negative: cu_seqlens_q_padded may not be strictly
+  74:             # monotonic when context parallelism slices sequences across ranks,
+  75:             # or when padded cumulative lengths exceed total_tokens (e.g. the
+  76:             # appended total_tokens sentinel is smaller than cu_seqlens[-1]
+  77:             # due to padding). In either case the diff can go negative, which
+  78:             # causes torch.repeat_interleave to fail.
+  79:             seq_lengths = seq_lengths.clamp(min=0)
+  80:             # Example: [5, 2, 4, 5] -> [0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3]
+  81:             self.seq_idx = (
+  82:                 torch.repeat_interleave(
+  83:                     torch.arange(seq_lengths.numel(), device=cu_seqlens.device), seq_lengths
+  84:                 )
+  85:                 .to(torch.int32)
+  86:                 .unsqueeze(0)  # Add a batch dimension
+  87:             )
+  88: 

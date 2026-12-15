@@ -15,7 +15,7 @@ source_checked_at: "2026-12-14T11:02:00+08:00，固定 vLLM main (42dfe1d2，最
 
 <!-- textbook-nav -->
 > 所属章节：[第 14 章：多模态与长视频 VLM 推理与训练系统](../README.md) ｜ 本节编号：`14.02` ｜ 发布日期：`2026-12-14`
-> 上一节：[14.01 多模态 VLM 推理异构流水与编码缓存](../01-vlm-inference-pipeline-and-epd/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[14.01 多模态 VLM 推理异构流水与编码缓存](../01-vlm-inference-pipeline-and-epd/README.md) ｜ 下一节：[14.03 多模态 VLM 分布式训练与 Packing](../03-vlm-distributed-training-and-packing/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：把多模态 VLM 从几张静态图片推进到分钟级长视频和小时级高帧率视频流时，系统会同时撞上**三重墙**——**序列长度墙**（`1` 小时 `1 FPS` 视频即可膨胀出数十万视觉 token，远超模型 `32K` 上下文与单卡 KV 容量）、**时序错位墙**（固定帧号编码分不清慢放与快进，直接裁剪 token 又会打乱 M-RoPE 三维坐标并让后续文本偏移出错）以及**流式分布外墙**（单纯截断历史 KV 后若不重锚定 3D 位置索引，RoPE 超出训练跨度导致生成崩坏）。生产与前沿系统通过四级协同防线逐层化解：**① 输入侧时间采样与 3D 卷积管（`Conv3d` Tube）**在进 ViT 前把连续帧两两压半并配合局部窗口注意力控制前端算力；**② 绝对时间／交错 M-RoPE**让位置旋转角编码真实物理秒数并均衡频段分配；**③ 训练无关 Token 剪枝（EVS／VidCom2）与 `MultiModalPruner` 位置重算**在 ViT 后按时间冗余裁剪 KV 占位符并精确散回原 `(t, h, w)` 坐标；**④ 无限流式 KV 管理**则按业务分化为两条架构路线——实时连续解说采用“Attention Sink + 紧凑窗口 + Contiguous 3D RoPE”把显存压成常量（StreamingVLM），随机历史回溯问答采用“滑窗增量编码 + 分级卸载 + 层内均值 Key-Query 检索回载”（ReKV）。
 

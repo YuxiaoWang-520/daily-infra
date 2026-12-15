@@ -1,0 +1,65 @@
+{
+  "repository": "https://github.com/NVIDIA/Megatron-LM.git",
+  "default_branch": "main",
+  "commit": "9c48e9786aed7a7bfe1e716d8af14d9507b379d2",
+  "latest_release_tag": "core_v0.20.1 (f7aa73b2d9cdda75421be7067d221a5cb90e0f43)",
+  "fetched_at": "2026-12-15T11:02:00+08:00",
+  "license": "Apache-2.0 (see LICENSE)",
+  "files": {
+    "llava_model_freeze_and_packing-excerpt.txt": {
+      "upstream_path": "megatron/core/models/multimodal/llava_model.py",
+      "ranges": [
+        "L625-L686",
+        "L1283-L1412",
+        "L1623-L1685",
+        "L1787-L1825"
+      ],
+      "sha256": "919a51f3c2d73fb7e08e33e7cdec06951e6dc9b247fec4319c4a00ec4bd0f4ce"
+    },
+    "multimodal_cp_balance-excerpt.txt": {
+      "upstream_path": "megatron/core/models/multimodal/context_parallel.py",
+      "ranges": [
+        "L22-L110",
+        "L342-L443",
+        "L585-L758"
+      ],
+      "sha256": "989881f4436f03995d438fa6b5cd5ec4c5d3768d2fdd7369aa08485fdc47c37b"
+    },
+    "packed_seq_params-excerpt.txt": {
+      "upstream_path": "megatron/core/packed_seq_params.py",
+      "ranges": [
+        "L13-L88"
+      ],
+      "sha256": "3dec66d676e9ae6da9e0ba9f18da70ae456b2d86e606c035785fa8f4f50f6e35"
+    },
+    "knapsacks_packing-excerpt.txt": {
+      "upstream_path": "examples/multimodal/data_loading/knapsacks.py",
+      "ranges": [
+        "L16-L120"
+      ],
+      "sha256": "03c88e684240e611e56266588f6c445dace24a63d61dc9bc835a051b1dfd5ace"
+    },
+    "mimo_topology_and_comm-excerpt.txt": {
+      "upstream_path": "examples/mimo/training/topology.py",
+      "ranges": [
+        "L25-L115"
+      ],
+      "sha256": "df7f2e21c4b2e8dddea563ca5fadedd7163af60ab36e0d785878be31c63d34a8"
+    },
+    "mimo_colocated_bridge-excerpt.txt": {
+      "upstream_path": "megatron/core/models/mimo/comm/colocated_communicator.py",
+      "ranges": [
+        "L22-L105"
+      ],
+      "sha256": "141bde8570ce3a7e0f78883980de62a2721e88a6f450f31465e8951d0bb9dbc0"
+    },
+    "mimo_grad_sync-excerpt.txt": {
+      "upstream_path": "examples/mimo/training/grad_sync.py",
+      "ranges": [
+        "L17-L62",
+        "L126-L213"
+      ],
+      "sha256": "fb3e221124e769ff3f3a758ccdcd0f2499e2995f47b471a78ab32ef30d986e6f"
+    }
+  }
+}

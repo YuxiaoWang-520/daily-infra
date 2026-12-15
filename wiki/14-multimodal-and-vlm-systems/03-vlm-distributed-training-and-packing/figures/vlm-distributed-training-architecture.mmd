@@ -1,0 +1,25 @@
+flowchart TB
+  subgraph D["① 数据层：异构模态负载均衡与双空间打包"]
+    RAW["混合样本流<br/>纯文本 / 多图 / 长视频"] --> COST["估算样本双塔代价<br/>(视觉 patch 数 + LLM 序列长)"]
+    COST --> REORDER["DP 组内 LPT 重排 (4/3 近似)<br/>+ 1F1B 微批排序 (小微批置尾)"]
+    REORDER --> PACK["双空间 THD Packing<br/>ViT: vision_packed_seq_params (双向)<br/>LLM: packed_seq_params (因果 + 截断夹紧)"]
+  end
+
+  subgraph M["② 模型并行层：异构网格与冻结感知切分"]
+    direction LR
+    VIS["Vision Encoder 单元<br/>独立 (DP_vis, TP_vis, PP_vis)<br/>可设 freeze_ViT + 虚拟 CP 负载均衡"]
+    PROJ["Projector 投影层<br/>无图微批触发 zero_projection_anchor"]
+    BRIDGE["跨网格 Bridge<br/>ColocatedBridge (FAN_IN/OUT)<br/>或非共置 BridgeCommunicator"]
+    LLM["LLM Backbone 单元<br/>(DP_lm, TP_lm, PP_lm, CP_lm)<br/>冻结时仍需 B_dl 反传给 Projector"]
+    VIS --> PROJ --> BRIDGE --> LLM
+  end
+
+  subgraph G["③ 反向与梯度同步层：部分参与修正与统一归一化"]
+    BWD["反向传播<br/>T_l = F_l + B_wl*(not frozen) + B_dl*has_trainable_before"]
+    GSYNC["双域梯度归约<br/>LLM 按全局有效 token 数 N_global 平均<br/>Encoder 乘以 D_vis / k 修正部分有图 rank 偏差"]
+    BWD --> GSYNC
+  end
+
+  PACK --> VIS
+  PACK --> LLM
+  LLM --> BWD

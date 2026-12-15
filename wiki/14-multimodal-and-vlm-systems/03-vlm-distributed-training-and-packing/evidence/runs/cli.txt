@@ -1,0 +1,123 @@
+{
+  "frozen_pp": {
+    "per_layer_bwd_ms": [
+      0.0,
+      0.0,
+      4.0,
+      60.0,
+      60.0,
+      60.0
+    ],
+    "per_layer_total_ms": [
+      22.0,
+      22.0,
+      6.0,
+      106.0,
+      106.0,
+      106.0
+    ],
+    "stage_ranges": [
+      [
+        0,
+        4
+      ],
+      [
+        4,
+        5
+      ],
+      [
+        5,
+        6
+      ]
+    ],
+    "stage_costs_ms": [
+      156.0,
+      106.0,
+      106.0
+    ],
+    "bottleneck_ms": 156.0,
+    "naive_fwd_only_stage0_ms": 44.0,
+    "naive_fwd_only_stage2_ms": 212.0
+  },
+  "dp_and_1f1b": {
+    "dp_groups": [
+      [
+        0,
+        3
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    "dp_loads": [
+      12.0,
+      11.0
+    ],
+    "ordered_microbatches": [
+      2,
+      0,
+      5,
+      3,
+      1,
+      4
+    ],
+    "naive_1f1b_makespan": 156.0,
+    "reordered_1f1b_makespan": 134.0
+  },
+  "dual_packing": {
+    "vision_cu_seqlens": [
+      0,
+      6
+    ],
+    "llm_cu_seqlens_full": [
+      0,
+      9,
+      14
+    ],
+    "expanded_loss_mask_full": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "llm_cu_seqlens_trunc12": [
+      0,
+      9,
+      12
+    ],
+    "llm_max_seqlen_trunc12": 9
+  },
+  "hetero_allocation": {
+    "x_enc_gpus": 2,
+    "tp_enc": 2,
+    "dp_enc": 1,
+    "pp_enc": 1,
+    "y_llm_gpus": 32,
+    "tp_lm": 4,
+    "dp_lm": 8,
+    "pp_lm": 1,
+    "t_enc_stage_ms": 120.0,
+    "t_llm_stage_ms": 128.0,
+    "iter_compute_ms": 1024.0
+  },
+  "grad_sync": {
+    "active_ranks": 2,
+    "total_dp_ranks": 4,
+    "global_tokens": 100,
+    "missing_grad_without_anchor": true,
+    "naive_avg_max_abs_err": 0.12808822095394135,
+    "corrected_avg_max_abs_err": 0.0,
+    "per_token_sum_max_abs_err": 4.656612873077393e-10
+  }
+}

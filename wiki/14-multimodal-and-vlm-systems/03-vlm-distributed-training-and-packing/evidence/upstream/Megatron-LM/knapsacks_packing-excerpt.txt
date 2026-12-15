@@ -1,0 +1,110 @@
+# Source: https://github.com/NVIDIA/Megatron-LM/blob/9c48e9786aed7a7bfe1e716d8af14d9507b379d2/examples/multimodal/data_loading/knapsacks.py
+# Commit: 9c48e9786aed7a7bfe1e716d8af14d9507b379d2
+# Extracted ranges: L16-L120
+
+--- L16-L120 ---
+  16: def greedy_knapsack(item_sizes: List[int], samples: List[T], max_capacity: int) -> List[List[T]]:
+  17:     """Greedy algorithm with binary search for the knapsack problem.
+  18: 
+  19:     Pack as many samples as possible given a maximum capacity and capacities of individual samples.
+  20:     Used if sequence packing is enabled.
+  21:     """
+  22:     assert len(item_sizes) == len(samples), "sample lengths and samples must have the same length."
+  23: 
+  24:     knapsacks = []
+  25: 
+  26:     if len(item_sizes) == 0:
+  27:         return knapsacks
+  28: 
+  29:     # Sort sample lengths and samples together.
+  30:     sorted_item_sizes, sorted_samples = zip(*sorted(zip(item_sizes, samples), key=lambda x: x[0]))
+  31:     sorted_item_sizes = list(sorted_item_sizes)
+  32:     sorted_samples = list(sorted_samples)
+  33: 
+  34:     # Check if all samples fit in the knapsack capacity.
+  35:     if sorted_item_sizes[-1] > max_capacity:
+  36:         raise ValueError(
+  37:             f"knapsack: A sample is larger {sorted_item_sizes[-1]} than the max_sequence_length {max_capacity}."
+  38:         )
+  39: 
+  40:     while sorted_item_sizes:
+  41:         current_knapsack = []
+  42:         remaining_capacity = max_capacity
+  43: 
+  44:         while True:
+  45:             idx = search_for_fit(sorted_item_sizes, remaining_capacity)
+  46:             if idx == -1:
+  47:                 break  # Can't fit more samples.
+  48: 
+  49:             remaining_capacity -= sorted_item_sizes[idx]
+  50: 
+  51:             sorted_item_sizes.pop(idx)
+  52:             sample = sorted_samples.pop(idx)
+  53:             current_knapsack.append(sample)
+  54: 
+  55:         knapsacks.append(current_knapsack)
+  56: 
+  57:     return knapsacks
+  58: 
+  59: 
+  60: def balanced_greedy_knapsack(
+  61:     item_sizes: List[int], samples: List[T], max_capacity: int, delta: int = 20
+  62: ) -> List[List[T]]:
+  63:     """Balanced greedy knapsack algorithm for distributing samples across knapsacks."""
+  64:     item_size_samples = list(zip(item_sizes, samples))
+  65:     item_size_samples.sort(key=lambda x: x[0], reverse=True)
+  66:     item_sizes = [item_size for item_size, _ in item_size_samples]
+  67:     samples = [sample for _, sample in item_size_samples]
+  68:     total_length = sum(item_sizes)
+  69:     min_knapsacks = int((total_length + max_capacity - 1) // max_capacity + delta)
+  70:     knapsacks = [[] for _ in range(min_knapsacks)]
+  71:     knapsack_lengths = [0] * min_knapsacks
+  72:     ks_index = 0
+  73:     sample_index = 0
+  74:     while sample_index < len(item_sizes):
+  75:         length = item_sizes[sample_index]
+  76:         if length > max_capacity:
+  77:             print(f"Warning: sample {sample_index} has length {length} > max_capacity. Skipping.")
+  78:             sample_index += 1
+  79:             continue
+  80:         if knapsack_lengths[ks_index] + length <= max_capacity:
+  81:             knapsacks[ks_index].append(samples[sample_index])
+  82:             knapsack_lengths[ks_index] += length
+  83:             sample_index += 1
+  84:         else:
+  85:             knapsacks.append([])
+  86:             knapsack_lengths.append(0)
+  87:         ks_index = knapsack_lengths.index(min(knapsack_lengths))
+  88:     return knapsacks
+  89: 
+  90: 
+  91: def bucketing_greedy_knapsack(
+  92:     item_sizes: list[int], samples: list, max_capacity: int
+  93: ) -> list[list]:
+  94:     """
+  95:     Bucketing greedy knapsack algorithm for distributing samples across knapsacks.
+  96:     Each packed sample will be composed of samples with similar lengths.
+  97:     Bucketing is implicit - by sorting and packing greedily, similar-sized items
+  98:     naturally end up in the same batches.
+  99: 
+ 100:     Note(pzelasko): This type of bucketing is inefficient hardware-wise because the 'max_capacity' heuristic
+ 101:     results in batches that do not utilize the GPU memory equally across different sequence length buckets.
+ 102:     This implementation can be improved through OOMptimizer, i.e. pre-computing a list of bucket bins (ideally with shapes aligned to hardware)
+ 103:     and finding the maximum batch size that can still fit in the GPU memory during the full training step, for each bin.
+ 104: 
+ 105:     Args:
+ 106:         item_sizes: List of sizes for each sample
+ 107:         samples: List of samples to pack
+ 108:         max_capacity: Maximum capacity (sum of sizes) for each batch
+ 109: 
+ 110:     Returns:
+ 111:         List of batches, where each batch contains samples with similar sizes
+ 112:     """
+ 113:     assert len(item_sizes) == len(samples), "item_sizes and samples must have the same length."
+ 114: 
+ 115:     if len(item_sizes) == 0:
+ 116:         return []
+ 117: 
+ 118:     # Check if any sample exceeds max_capacity
+ 119:     if max(item_sizes) > max_capacity:
+ 120:         raise ValueError(

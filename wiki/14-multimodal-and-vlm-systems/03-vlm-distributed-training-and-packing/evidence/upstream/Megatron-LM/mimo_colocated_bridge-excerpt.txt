@@ -1,0 +1,89 @@
+# Source: https://github.com/NVIDIA/Megatron-LM/blob/9c48e9786aed7a7bfe1e716d8af14d9507b379d2/megatron/core/models/mimo/comm/colocated_communicator.py
+# Commit: 9c48e9786aed7a7bfe1e716d8af14d9507b379d2
+# Extracted ranges: L22-L105
+
+--- L22-L105 ---
+  22: class BridgeDirection(str, Enum):
+  23:     """Which side of the bridge scales up, if any.
+  24: 
+  25:     ``FAN_IN`` — src has more DP replicas than dest; forward all-gathers
+  26:     src outputs along the batch dim, backward narrows the sibling dest
+  27:     gradient down to this src rank's slot.
+  28: 
+  29:     ``FAN_OUT`` — dest has more DP replicas; forward narrows, backward
+  30:     all-gathers across the sibling dest DP ranks (the adjoint of narrow
+  31:     is not zero-pad-and-scatter because every dest rank consumes a
+  32:     different slice of the same src activation).
+  33: 
+  34:     ``EQUAL`` — matching DP; the bridge is a pure passthrough.
+  35:     """
+  36: 
+  37:     FAN_IN = "fan_in"
+  38:     FAN_OUT = "fan_out"
+  39:     EQUAL = "equal"
+  40: 
+  41: 
+  42: class ColocatedBridgeCommunicator:
+  43:     """Bridges tensors between colocated modules with different TP/DP layouts.
+  44: 
+  45:     Default ``dim_mapping`` assumes 3D ``(b, s, h)``. Callers bridging
+  46:     ``MimoModel``'s pre-flattened ``(s*b, h)`` encoder output should pass
+  47:     ``dim_mapping={'b': 0, 'h': 1}``; this relies on a uniform token count per
+  48:     sample so dim 0 divides evenly by the DP scale.
+  49: 
+  50:     Precondition: the input must be TP-replicated across the src TP group —
+  51:     i.e. all TP ranks inside a src DP replica hold the same tensor on the
+  52:     batch dim. The bridge never gathers along TP; violating this silently
+  53:     produces wrong results.
+  54:     """
+  55: 
+  56:     def __init__(
+  57:         self,
+  58:         src_grid: HyperCommGrid,
+  59:         dest_grid: HyperCommGrid,
+  60:         src_module_name: str = "src",
+  61:         dest_module_name: str = "dest",
+  62:         dim_mapping: Optional[Dict[str, int]] = None,
+  63:     ):
+  64:         self.src_grid = src_grid
+  65:         self.dest_grid = dest_grid
+  66:         self.src_module_name = src_module_name
+  67:         self.dest_module_name = dest_module_name
+  68:         self.dim_mapping = dim_mapping or {'b': 0, 's': 1, 'h': 2}
+  69:         self.current_rank = dist.get_rank()
+  70: 
+  71:         self._validate_grids()
+  72:         self._extract_parallelism_info()
+  73:         self._build_rank_mappings()
+  74: 
+  75:         # At most one direction is active; fan-in and fan-out are mutually
+  76:         # exclusive (one of ``src_dp / dest_dp`` is >1, the other is 1).
+  77:         # Equal DP uses no collective at all. Unify behind a single
+  78:         # ``gather_pg`` + ``direction`` + ``scale`` rather than a fan-in
+  79:         # and fan-out pair of attributes.
+  80:         self.gather_pg: Optional[dist.ProcessGroup] = None
+  81:         self.gather_group_ranks: List[List[int]] = []
+  82: 
+  83:         if self.src_dp_size > self.dest_dp_size:
+  84:             self.direction = BridgeDirection.FAN_IN
+  85:             self.scale = self.src_dp_size // self.dest_dp_size
+  86:             self.gather_group_ranks = self._build_gather_groups(
+  87:                 iter_size=self.dest_dp_size,
+  88:                 sibling_tp_size=self.src_tp_size,
+  89:                 scale=self.scale,
+  90:                 rank_to_pos=self.rank_to_src_pos,
+  91:             )
+  92:             self.gather_pg, _ = dist.new_subgroups_by_enumeration(
+  93:                 self.gather_group_ranks, backend='nccl'
+  94:             )
+  95:         elif self.dest_dp_size > self.src_dp_size:
+  96:             self.direction = BridgeDirection.FAN_OUT
+  97:             self.scale = self.dest_dp_size // self.src_dp_size
+  98:             self.gather_group_ranks = self._build_gather_groups(
+  99:                 iter_size=self.src_dp_size,
+ 100:                 sibling_tp_size=self.dest_tp_size,
+ 101:                 scale=self.scale,
+ 102:                 rank_to_pos=self.rank_to_dest_pos,
+ 103:             )
+ 104:             self.gather_pg, _ = dist.new_subgroups_by_enumeration(
+ 105:                 self.gather_group_ranks, backend='nccl'

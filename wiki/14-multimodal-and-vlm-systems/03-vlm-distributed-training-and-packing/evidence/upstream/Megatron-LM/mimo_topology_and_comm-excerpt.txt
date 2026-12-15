@@ -1,0 +1,96 @@
+# Source: https://github.com/NVIDIA/Megatron-LM/blob/9c48e9786aed7a7bfe1e716d8af14d9507b379d2/examples/mimo/training/topology.py
+# Commit: 9c48e9786aed7a7bfe1e716d8af14d9507b379d2
+# Extracted ranges: L25-L115
+
+--- L25-L115 ---
+  25: @dataclass
+  26: class ModuleGridSpec:
+  27:     """One module's grid factorization and placement.
+  28: 
+  29:     ``num_ranks`` is the ground truth; ``dp`` and ``expt_dp`` are derived in ``__post_init__``.
+  30:     """
+  31: 
+  32:     name: str
+  33:     num_ranks: int
+  34:     tp: int = 1
+  35:     cp: int = 1
+  36:     pp: int = 1
+  37:     ep: int = 1
+  38:     gtp_remat: int = 1
+  39:     rank_offset: int = 0
+  40:     # Experts default to TP=1 (set explicitly for MoE); intentionally not Megatron's etp=tp default.
+  41:     expt_tp: int = 1
+  42:     expt_gtp_remat: int = 1
+  43:     gtp_remat_num_sequence_shards: int = 1
+  44:     """Sequence partitions within GTP_remat, excluding TP/SP; ``cp`` adds partitions."""
+  45: 
+  46:     dp: int = field(init=False)
+  47:     expt_dp: int = field(init=False)
+  48: 
+  49:     def __post_init__(self) -> None:
+  50:         self.dp = self.gtp_layout.dp
+  51:         expert = self.expt_tp * self.ep * self.expt_gtp_remat * self.pp
+  52:         if self.num_ranks % expert != 0:
+  53:             raise ValueError(
+  54:                 f"num_ranks ({self.num_ranks}) must be divisible by "
+  55:                 f"expt_tp*ep*expt_gtp_remat*pp ({expert})"
+  56:             )
+  57:         self.expt_dp = self.num_ranks // expert
+  58: 
+  59:     @property
+  60:     def size(self) -> int:
+  61:         """Total ranks spanned by this module's grid."""
+  62:         return self.num_ranks
+  63: 
+  64:     @property
+  65:     def gtp_layout(self) -> GTPParallelLayout:
+  66:         """Weight and token ownership with GTP sequence sharding."""
+  67:         return GTPParallelLayout(
+  68:             self.num_ranks,
+  69:             self.tp,
+  70:             self.pp,
+  71:             self.cp,
+  72:             self.gtp_remat,
+  73:             num_sequence_shards=self.gtp_remat_num_sequence_shards,
+  74:             rank_offset=self.rank_offset,
+  75:         )
+  76: 
+  77: 
+  78: @dataclass
+  79: class HeteroTopology:
+  80:     """Process groups and rank topology for one hetero MIMO run."""
+  81: 
+  82:     grids: dict[str, HyperCommGrid]
+  83:     module_pgs: dict[str, ProcessGroupCollection]
+  84:     schedule_pg_collection: MultiModuleProcessGroupCollection
+  85: 
+  86:     def destroy(self) -> None:
+  87:         """Destroy every process group owned by this topology."""
+  88:         destroyed: set[int] = set()
+  89:         for pgc in self.module_pgs.values():
+  90:             for pg in (pgc.embd, pgc.pos_embd):
+  91:                 if pg is None or id(pg) in destroyed or not _is_process_group_member(pg):
+  92:                     continue
+  93:                 dist.destroy_process_group(pg)
+  94:                 destroyed.add(id(pg))
+  95:         for grid in self.grids.values():
+  96:             grid.destroy()
+  97: 
+  98: 
+  99: def create_topology(
+ 100:     specs: list[ModuleGridSpec], high_priority_stream_groups: Optional[list[str]] = None
+ 101: ) -> HeteroTopology:
+ 102:     """Build every module's grid, PGC, and embedding groups.
+ 103: 
+ 104:     Exactly one spec must be named ``MIMO_LANGUAGE_MODULE_KEY`` (the language module); specs must
+ 105:     tile ``[0, world_size)`` with no gaps (validated by :func:`_validate_grid_layout`).
+ 106:     """
+ 107:     if not specs:
+ 108:         raise ValueError("create_topology requires at least one ModuleGridSpec")
+ 109:     language_specs = [spec for spec in specs if spec.name == MIMO_LANGUAGE_MODULE_KEY]
+ 110:     if len(language_specs) != 1:
+ 111:         raise ValueError(
+ 112:             f"create_topology requires exactly one spec named {MIMO_LANGUAGE_MODULE_KEY!r} "
+ 113:             f"(the language module), got {len(language_specs)}"
+ 114:         )
+ 115:     language_name = MIMO_LANGUAGE_MODULE_KEY

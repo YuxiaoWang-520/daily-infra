@@ -7,6 +7,7 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-15 | `14.03` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [多模态 VLM 分布式训练怎样解决视觉塔与语言塔异构、样本模态不均与变长序列 Packing 问题？](14-multimodal-and-vlm-systems/03-vlm-distributed-training-and-packing/README.md) |
 | 2026-12-14 | `14.02` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [长视频与高帧率流式 VLM 怎样通过时间采样、M-RoPE、Token 剪枝与多模态 KV Cache 突破显存墙？](14-multimodal-and-vlm-systems/02-long-video-and-streaming-vlm/README.md) |
 | 2026-12-11 | `14.01` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [多模态 VLM 推理异构流水与编码缓存：视觉 Encoder、动态分辨率 Token 打包与 Encoder-Prefill-Decode（EPD）分离怎样协调？](14-multimodal-and-vlm-systems/01-vlm-inference-pipeline-and-epd/README.md) |
 | 2026-12-10 | `13.04` | — | [第 13 章](13-storage-and-kv-offload/README.md) | [大规模 Checkpoint 与并行文件系统（Lustre／CPFS／3FS／对象存储）：条带对齐、异步刷盘与尾延迟怎样建模？](13-storage-and-kv-offload/04-checkpoint-parallel-storage-io/README.md) |

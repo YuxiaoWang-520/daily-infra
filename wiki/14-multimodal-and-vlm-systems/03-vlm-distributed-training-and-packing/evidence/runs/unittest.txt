@@ -1,0 +1,17 @@
+test_disaggregated_vlm_allocation_balances_hetero_modules (test_answers.TestVLMTrainingAndPacking.test_disaggregated_vlm_allocation_balances_hetero_modules)
+Disaggregated solver allocates small TP for ViT and balanced DP/TP LLM. ... ok
+test_dual_packed_cu_seqlens_and_truncation_sync (test_answers.TestVLMTrainingAndPacking.test_dual_packed_cu_seqlens_and_truncation_sync)
+Dual cu_seqlens isolates ViT patches and syncs vision/LLM on truncation. ... ok
+test_frozen_aware_pp_distinguishes_before_vs_after_trainable (test_answers.TestVLMTrainingAndPacking.test_frozen_aware_pp_distinguishes_before_vs_after_trainable)
+Frozen ViT before trainable Proj has B_d=0; frozen LLM after keeps B_d. ... ok
+test_invalid_inputs_and_dataclass_parity (test_answers.TestVLMTrainingAndPacking.test_invalid_inputs_and_dataclass_parity)
+Non-finite, invalid, and out-of-domain inputs fail identically. ... ok
+test_lpt_dp_and_1f1b_cooldown_reordering (test_answers.TestVLMTrainingAndPacking.test_lpt_dp_and_1f1b_cooldown_reordering)
+LPT reduces DP imbalance and DistTrain Alg. 2 cuts 1F1B makespan. ... ok
+test_partial_participation_grad_sync_regression (test_answers.TestVLMTrainingAndPacking.test_partial_participation_grad_sync_regression)
+Zero-anchor prevents missing grads; D_vis/k and SUM/N_global are exact. ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.032s
+
+OK

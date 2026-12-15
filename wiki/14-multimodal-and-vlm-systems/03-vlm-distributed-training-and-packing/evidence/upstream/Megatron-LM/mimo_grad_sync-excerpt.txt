@@ -1,0 +1,140 @@
+# Source: https://github.com/NVIDIA/Megatron-LM/blob/9c48e9786aed7a7bfe1e716d8af14d9507b379d2/examples/mimo/training/grad_sync.py
+# Commit: 9c48e9786aed7a7bfe1e716d8af14d9507b379d2
+# Extracted ranges: L17-L62, L126-L213
+
+--- L17-L62 ---
+  17: # Sentinel set per modality submodule when this rank had that modality's input this step.
+  18: _PARTICIPATED_ATTR = "_mimo_rank_processed_input"
+  19: 
+  20: 
+  21: def _has_modality_input(value) -> bool:
+  22:     """Whether this rank received this modality's input this step.
+  23: 
+  24:     The batch omits a modality's key when absent, so ``value`` is None (not present) or a
+  25:     non-empty nested dict (present); an empty tensor also counts as absent.
+  26:     """
+  27:     if isinstance(value, torch.Tensor):
+  28:         return value.numel() > 0
+  29:     return bool(value)
+  30: 
+  31: 
+  32: def mark_modality_participation(mimo_model: MimoModel, batch) -> None:
+  33:     """Tag each modality submodule with whether this rank had that modality's input this step.
+  34: 
+  35:     Reads ``batch["modality_inputs"]`` (keyed by modality name) so the flag is per modality
+  36:     rather than vision-specific.
+  37:     """
+  38:     modality_inputs = batch.get("modality_inputs", {}) if isinstance(batch, dict) else {}
+  39:     for name, submodule in mimo_model.modality_submodules.items():
+  40:         if submodule is not None:
+  41:             setattr(submodule, _PARTICIPATED_ATTR, _has_modality_input(modality_inputs.get(name)))
+  42: 
+  43: 
+  44: def reset_modality_participation(mimo_model: MimoModel) -> None:
+  45:     """Clear per-step participation flags at the top of each train step."""
+  46:     for submodule in mimo_model.modality_submodules.values():
+  47:         if submodule is not None:
+  48:             setattr(submodule, _PARTICIPATED_ATTR, False)
+  49: 
+  50: 
+  51: def _vision_participation_count(submodule, vision_dp_group) -> torch.Tensor:
+  52:     """Scalar count of vision-DP ranks that processed image input this step."""
+  53:     val = 1.0 if getattr(submodule, _PARTICIPATED_ATTR, False) else 0.0
+  54:     indicator = torch.tensor(val, dtype=torch.float32, device="cuda")
+  55:     dist.all_reduce(indicator, op=dist.ReduceOp.SUM, group=vision_dp_group)
+  56:     return indicator
+  57: 
+  58: 
+  59: def _token_normalization_scale(num_tokens: torch.Tensor) -> torch.Tensor:
+  60:     """Return a device-side reciprocal, leaving zero-token gradients unscaled."""
+  61:     return num_tokens.clamp_min(1).reciprocal()
+  62: 
+
+--- L126-L213 ---
+ 126: def configure_grad_sync(args, mimo_model: MimoModel, topology: HeteroTopology) -> None:
+ 127:     """Configure per-module gradient finalization: each module finalizes over its own groups.
+ 128: 
+ 129:     The encoder and LLM have decoupled parallelism (separate grids), so each reduces its
+ 130:     gradients over its own process-group collection; both then divide by one shared
+ 131:     per-token mean (N_global).
+ 132: 
+ 133:     MimoModel structure (each a separately DDP-wrapped module on its own grid)::
+ 134: 
+ 135:         MimoModel
+ 136:         ├─ language_model          (LLM)      -> own process groups
+ 137:         └─ modality_submodules[*]  (encoders) -> own process groups
+ 138:     """
+ 139:     module_pgs = topology.module_pgs
+ 140:     language_pg = module_pgs.get(MIMO_LANGUAGE_MODULE_KEY)
+ 141:     # Broadcast root for N_global; derived statically so encoder-grid ranks (in no LLM
+ 142:     # group) can still name it.
+ 143:     src_global_rank = _token_source_global_rank(topology.grids[MIMO_LANGUAGE_MODULE_KEY])
+ 144:     correct_vision_grad = bool(
+ 145:         getattr(args, "correct_encoder_grad_for_partial_participation", False)
+ 146:     )
+ 147: 
+ 148:     def finalize_grads_func(_model_list, num_tokens, force_all_reduce=False, **_kwargs):
+ 149:         # calculate_per_token_loss=True => DDP gradient_scaling_factor 1.0 (pure SUM),
+ 150:         # so the per-token mean is applied here by dividing every shard by N_global.
+ 151:         assert num_tokens is not None, (
+ 152:             "MIMO grad sync expects calculate_per_token_loss=True so the schedule "
+ 153:             "forwards total_num_tokens; got None."
+ 154:         )
+ 155: 
+ 156:         # N_global is the global token count, published to every rank (including the
+ 157:         # non-colocated encoder grid) so both modules divide by the same per-token mean.
+ 158:         n_global = _global_token_count(num_tokens, language_pg, src_global_rank)
+ 159:         inv = _token_normalization_scale(n_global)
+ 160: 
+ 161:         if mimo_model.language_model is not None:
+ 162:             finalize_model_grads(
+ 163:                 [mimo_model.language_model],
+ 164:                 num_tokens=None,
+ 165:                 pg_collection=language_pg,
+ 166:                 force_all_reduce=force_all_reduce,
+ 167:             )
+ 168:             mimo_model.language_model.scale_gradients(inv)
+ 169: 
+ 170:         for name, submodule in mimo_model.modality_submodules.items():
+ 171:             if submodule is None or not any(
+ 172:                 parameter.requires_grad for parameter in submodule.parameters()
+ 173:             ):
+ 174:                 continue
+ 175:             vision_pg = module_pgs.get(name)
+ 176:             finalize_model_grads(
+ 177:                 [submodule],
+ 178:                 num_tokens=None,
+ 179:                 pg_collection=vision_pg,
+ 180:                 force_all_reduce=force_all_reduce,
+ 181:             )
+ 182: 
+ 183:             vision_scale = inv
+ 184:             if correct_vision_grad and vision_pg is not None and vision_pg.dp is not None:
+ 185:                 vision_dp_group = vision_pg.dp
+ 186:                 if _is_pg_member(vision_dp_group):
+ 187:                     vision_dp_size = dist.get_world_size(vision_dp_group)
+ 188:                     if vision_dp_size > 1:
+ 189:                         participation = _vision_participation_count(submodule, vision_dp_group)
+ 190:                         participation_scale = torch.where(
+ 191:                             (participation > 0) & (participation < vision_dp_size),
+ 192:                             vision_dp_size * participation.reciprocal(),
+ 193:                             torch.ones_like(participation),
+ 194:                         )
+ 195:                         vision_scale = vision_scale * participation_scale
+ 196: 
+ 197:             submodule.scale_gradients(vision_scale)
+ 198: 
+ 199:     mimo_model.config.finalize_model_grads_func = finalize_grads_func
+ 200:     # The schedule always calls grad_scale_func with a Tensor loss; the per-token
+ 201:     # mean is applied in finalize_grads_func, so no extra scaling is needed here.
+ 202:     mimo_model.config.grad_scale_func = lambda loss: loss
+ 203: 
+ 204:     cfg = get_run_config()
+ 205:     if cfg.ddp.overlap_grad_reduce:
+ 206:         assert mimo_model.config.no_sync_func is None, (
+ 207:             "MIMO overlap owns config.no_sync_func; a second synchronization context "
+ 208:             "cannot be composed safely"
+ 209:         )
+ 210:         mimo_model.config.no_sync_func = mimo_model.no_sync
+ 211:         if cfg.dist.align_grad_reduce:
+ 212:             mimo_model.config.grad_sync_func = mimo_model.start_grad_sync
