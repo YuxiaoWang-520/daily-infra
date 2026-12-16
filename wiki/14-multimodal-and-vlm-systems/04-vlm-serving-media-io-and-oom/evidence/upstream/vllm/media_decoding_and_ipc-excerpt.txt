@@ -1,0 +1,953 @@
+=== vllm/multimodal/media/base.py (L21-L90) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  21: class MediaDecodedBudget:
+  22:     """Thread-safe decoded-media byte accumulator for one request."""
+  23: 
+  24:     def __init__(self) -> None:
+  25:         self.used = 0
+  26:         self._reserved = 0
+  27:         self._condition = threading.Condition()
+  28: 
+  29:     def reserve(self, max_bytes: int) -> int:
+  30:         """Reserve decoder capacity, waiting for in-flight decodes if needed."""
+  31:         limit = envs.VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES
+  32:         if limit <= 0:
+  33:             return max_bytes
+  34:         max_bytes = max(0, max_bytes)
+  35:         with self._condition:
+  36:             while True:
+  37:                 available = limit - self.used - self._reserved
+  38:                 if available >= max_bytes or self._reserved == 0:
+  39:                     if available <= 0:
+  40:                         raise ValueError(
+  41:                             "Request decoded media exceeds "
+  42:                             "VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES."
+  43:                         )
+  44:                     reserved = min(max_bytes, available)
+  45:                     self._reserved += reserved
+  46:                     return reserved
+  47:                 self._condition.wait()
+  48: 
+  49:     def settle(self, reserved: int, decoded_bytes: int) -> None:
+  50:         """Replace a decoder reservation with its actual decoded size."""
+  51:         limit = envs.VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES
+  52:         if limit <= 0:
+  53:             return
+  54:         with self._condition:
+  55:             self._reserved -= reserved
+  56:             try:
+  57:                 used = self.used + decoded_bytes
+  58:                 if decoded_bytes > reserved or used > limit:
+  59:                     raise ValueError(
+  60:                         "Request decoded media exceeds "
+  61:                         f"VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES={limit} "
+  62:                         f"({used} bytes)."
+  63:                     )
+  64:                 self.used = used
+  65:             finally:
+  66:                 self._condition.notify_all()
+  67: 
+  68:     def charge(self, decoded_bytes: int) -> None:
+  69:         limit = envs.VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES
+  70:         if limit <= 0 or decoded_bytes <= 0:
+  71:             return
+  72:         with self._condition:
+  73:             while (
+  74:                 self.used + self._reserved + decoded_bytes > limit
+  75:                 and self._reserved > 0
+  76:                 and self.used + decoded_bytes <= limit
+  77:             ):
+  78:                 self._condition.wait()
+  79:             used = self.used + decoded_bytes
+  80:             if used > limit:
+  81:                 raise ValueError(
+  82:                     "Request decoded media exceeds "
+  83:                     f"VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES={limit} "
+  84:                     f"({used} bytes)."
+  85:                 )
+  86:             self.used = used
+  87: 
+  88: 
+  89: @dataclass
+  90: class MediaWithBytes(Generic[_T]):
+
+=== vllm/multimodal/media/connector.py (L47-L55) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  47: _M = TypeVar("_M")
+  48: 
+  49: global_thread_pool = ThreadPoolExecutor(
+  50:     max_workers=envs.VLLM_MEDIA_LOADING_THREAD_COUNT
+  51: )
+  52: atexit.register(global_thread_pool.shutdown)
+  53: 
+  54: MEDIA_CONNECTOR_REGISTRY = ExtensionManager()
+  55: 
+
+=== vllm/multimodal/media/connector.py (L275-L355) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 275: 
+ 276:         # Media download cache (opt-in via VLLM_MEDIA_CACHE)
+ 277:         self._media_cache_dir: str | None = None
+ 278:         self._media_cache_max_bytes: int = 0
+ 279:         self._media_cache_ttl_secs: float = 0
+ 280:         media_cache = envs.VLLM_MEDIA_CACHE
+ 281:         if media_cache:
+ 282:             try:
+ 283:                 os.makedirs(media_cache, exist_ok=True)
+ 284:                 # Verify the directory is writable before enabling caching
+ 285:                 with tempfile.NamedTemporaryFile(dir=media_cache, delete=True):
+ 286:                     pass
+ 287:                 self._media_cache_dir = media_cache
+ 288:                 self._media_cache_max_bytes = (
+ 289:                     envs.VLLM_MEDIA_CACHE_MAX_SIZE_MB * 1024 * 1024
+ 290:                 )
+ 291:                 self._media_cache_ttl_secs = envs.VLLM_MEDIA_CACHE_TTL_HOURS * 3600
+ 292:                 logger.info(
+ 293:                     "Media cache enabled at %s (max %d MB, TTL %s hours)",
+ 294:                     media_cache,
+ 295:                     envs.VLLM_MEDIA_CACHE_MAX_SIZE_MB,
+ 296:                     envs.VLLM_MEDIA_CACHE_TTL_HOURS,
+ 297:                 )
+ 298:             except OSError:
+ 299:                 logger.warning(
+ 300:                     "VLLM_MEDIA_CACHE path %s is not writable, media caching disabled",
+ 301:                     media_cache,
+ 302:                 )
+ 303: 
+ 304:     def _image_io(self, image_mode: str | None = "RGB") -> ImageMediaIO:
+ 305:         return ImageMediaIO(
+ 306:             **({"image_mode": image_mode} | self.media_io_kwargs.get("image", {})),
+ 307:             decoded_budget=self.decoded_budget,
+ 308:         )
+ 309: 
+ 310:     def _get_cached_bytes(self, url: str) -> bytes | None:
+ 311:         """Return cached bytes for a URL, or None if not cached/expired."""
+ 312:         if not self._media_cache_dir:
+ 313:             return None
+ 314:         cache_path = self._media_cache_path(url)
+ 315:         # Check TTL
+ 316:         try:
+ 317:             age = time.time() - cache_path.stat().st_mtime
+ 318:         except OSError:
+ 319:             return None
+ 320:         if age > self._media_cache_ttl_secs:
+ 321:             cache_path.unlink(missing_ok=True)
+ 322:             return None
+ 323:         # Touch mtime for LRU ordering
+ 324:         try:
+ 325:             os.utime(cache_path, None)
+ 326:             return cache_path.read_bytes()
+ 327:         except OSError:
+ 328:             return None
+ 329: 
+ 330:     def _put_cached_bytes(self, url: str, data: bytes) -> None:
+ 331:         """Store downloaded bytes and evict if over budget."""
+ 332:         if not self._media_cache_dir:
+ 333:             return
+ 334:         cache_path = self._media_cache_path(url)
+ 335:         # Atomic write via temp file + rename
+ 336:         tmp_path = None
+ 337:         try:
+ 338:             with tempfile.NamedTemporaryFile(
+ 339:                 mode="wb", dir=self._media_cache_dir, delete=False
+ 340:             ) as tmp_file:
+ 341:                 tmp_file.write(data)
+ 342:                 tmp_path = tmp_file.name
+ 343:             os.rename(tmp_path, str(cache_path))
+ 344:         except OSError:
+ 345:             # Another process beat us or disk issue
+ 346:             if tmp_path is not None:
+ 347:                 with contextlib.suppress(OSError):
+ 348:                     os.remove(tmp_path)
+ 349:             return
+ 350:         self._maybe_evict(exclude=cache_path)
+ 351: 
+ 352:     def _maybe_evict(self, exclude: Path | None = None) -> None:
+ 353:         """Evict expired entries first, then LRU until under size limit."""
+ 354:         cache_dir = Path(self._media_cache_dir)  # type: ignore[arg-type]
+ 355:         entries = []
+
+=== vllm/multimodal/video_decoders/base.py (L11-L100) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  11: PYNVVIDEOCODEC_VIDEO_BACKEND: Literal["pynvvideocodec"] = "pynvvideocodec"
+  12: PYNVVIDEOCODEC_DEFAULT_HW_DECODERS = 2
+  13: 
+  14: 
+  15: class VideoTargetMetadata(NamedTuple):
+  16:     """Metadata describing the requested video sample."""
+  17: 
+  18:     num_frames: int
+  19:     fps: float
+  20:     max_duration: float
+  21: 
+  22: 
+  23: class VideoSourceMetadata(NamedTuple):
+  24:     """Metadata describing the encoded video source."""
+  25: 
+  26:     total_frames_num: int
+  27:     original_fps: float
+  28:     duration: float
+  29: 
+  30: 
+  31: def check_frame_pixel_limit(width: int, height: int) -> None:
+  32:     """Reject video frames exceeding `VLLM_MAX_IMAGE_PIXELS`."""
+  33:     max_pixels = envs.VLLM_MAX_IMAGE_PIXELS
+  34:     if max_pixels > 0 and width * height > max_pixels:
+  35:         raise ValueError(
+  36:             f"Video frame dimensions {width}x{height} "
+  37:             f"({width * height} pixels) exceed the maximum of "
+  38:             f"{max_pixels} pixels. Set VLLM_MAX_IMAGE_PIXELS to "
+  39:             f"increase this limit."
+  40:         )
+  41: 
+  42: 
+  43: class SampledFramesCharge:
+  44:     """Charges the decoded size of sampled video frames to a request budget.
+  45: 
+  46:     `VideoMediaIO` installs one with `charging_sampled_frames` while a loader
+  47:     runs. Decoders call `charge_sampled_frames` once they know the frame
+  48:     size and the sampled indices, so an oversized sample is rejected before
+  49:     any frame is decoded.
+  50:     """
+  51: 
+  52:     def __init__(self, charge: Callable[[int], None]) -> None:
+  53:         self._charge = charge
+  54:         self.charged_bytes = 0
+  55: 
+  56:     @staticmethod
+  57:     def current() -> "SampledFramesCharge | None":
+  58:         return _sampled_frames_charge.get()
+  59: 
+  60:     def __call__(self, num_bytes: int) -> None:
+  61:         self._charge(num_bytes)
+  62:         self.charged_bytes += num_bytes
+  63: 
+  64: 
+  65: _sampled_frames_charge: ContextVar[SampledFramesCharge | None] = ContextVar(
+  66:     "_sampled_frames_charge", default=None
+  67: )
+  68: 
+  69: 
+  70: @contextmanager
+  71: def charging_sampled_frames(charge: SampledFramesCharge | None) -> Generator[None]:
+  72:     """Route `charge_sampled_frames` calls made in this context to `charge`."""
+  73:     token = _sampled_frames_charge.set(charge)
+  74:     try:
+  75:         yield
+  76:     finally:
+  77:         _sampled_frames_charge.reset(token)
+  78: 
+  79: 
+  80: def charge_sampled_frames(num_frames: int, width: int, height: int) -> None:
+  81:     """Charge `num_frames` RGB frames of `width` x `height` before decoding.
+  82: 
+  83:     Raises `ValueError` when the frames would exceed the per-request
+  84:     decoded-media budget (`VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES`).
+  85:     """
+  86:     charge = SampledFramesCharge.current()
+  87:     if charge is not None:
+  88:         charge(max(0, num_frames) * max(0, width) * max(0, height) * 3)
+  89: 
+  90: 
+  91: def charge_frame_copies(num_copies: int, frame_bytes: int) -> None:
+  92:     """Charge `num_copies` copies of a decoded frame of `frame_bytes` bytes.
+  93: 
+  94:     Loaders that repeat decoded frames call this before allocating the
+  95:     copies, so the copies count toward the per-request decoded-media budget
+  96:     before they exist.
+  97:     """
+  98:     charge = SampledFramesCharge.current()
+  99:     if charge is not None:
+ 100:         charge(max(0, num_copies) * max(0, frame_bytes))
+
+=== vllm/multimodal/video_decoders/opencv.py (L39-L160) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  39: _DECODE_POOL: ProcessPoolExecutor | None = None
+  40: _DECODE_POOL_LOCK = threading.Lock()
+  41: 
+  42: 
+  43: def _get_decode_pool() -> ProcessPoolExecutor:
+  44:     """Lazy spawn-context pool for OpenCV decode isolation."""
+  45:     global _DECODE_POOL
+  46:     with _DECODE_POOL_LOCK:
+  47:         if _DECODE_POOL is None:
+  48:             ctx = multiprocessing.get_context("spawn")
+  49:             _DECODE_POOL = ProcessPoolExecutor(
+  50:                 max_workers=max(1, envs.VLLM_MEDIA_LOADING_THREAD_COUNT),
+  51:                 mp_context=ctx,
+  52:             )
+  53:         return _DECODE_POOL
+  54: 
+  55: 
+  56: def _reset_decode_pool() -> None:
+  57:     global _DECODE_POOL
+  58:     with _DECODE_POOL_LOCK:
+  59:         if _DECODE_POOL is not None:
+  60:             _DECODE_POOL.shutdown(wait=False, cancel_futures=True)
+  61:             _DECODE_POOL = None
+  62: 
+  63: 
+  64: atexit.register(_reset_decode_pool)
+  65: 
+  66: 
+  67: def _decode_with_budget(conn: Connection, fn, /, *args, **kwargs):
+  68:     def charge(num_bytes: int) -> None:
+  69:         conn.send_bytes(str(num_bytes).encode())
+  70:         conn.recv_bytes()  # Wait for the request's budget before allocating frames.
+  71: 
+  72:     with conn, charging_sampled_frames(SampledFramesCharge(charge)):
+  73:         return fn(*args, **kwargs)
+  74: 
+  75: 
+  76: def _run_in_opencv_decode_process(fn, /, *args, **kwargs):
+  77:     """Run `fn` in the OpenCV decode process pool.
+  78: 
+  79:     A native fault in the child (for example SIGSEGV inside OpenCV/FFmpeg)
+  80:     breaks the pool instead of the API server process. Map that to a
+  81:     `ValueError` so the request fails closed.
+  82:     """
+  83:     try:
+  84:         pool = _get_decode_pool()
+  85:         charge = SampledFramesCharge.current()
+  86:         if charge is None:
+  87:             return pool.submit(fn, *args, **kwargs).result()
+  88: 
+  89:         parent, worker = multiprocessing.Pipe()
+  90:         with parent, worker:
+  91:             future = pool.submit(_decode_with_budget, worker, fn, *args, **kwargs)
+  92:             # Opening the video can fail before the worker requests a charge.
+  93:             while not future.done():
+  94:                 if parent.poll(0.1):
+  95:                     charge(int(parent.recv_bytes()))
+  96:                     parent.send_bytes(b"")
+  97:                     break
+  98:         return future.result()
+  99:     except BrokenProcessPool as exc:
+ 100:         _reset_decode_pool()
+ 101:         raise ValueError(
+ 102:             "OpenCV video decoder terminated unexpectedly while decoding "
+ 103:             "the input. The request was rejected to keep the API server "
+ 104:             "process alive."
+ 105:         ) from exc
+ 106: 
+ 107: 
+ 108: def _decode_opencv_worker(
+ 109:     loader_cls,
+ 110:     data: bytes,
+ 111:     target: VideoTargetMetadata,
+ 112:     sampling_kwargs: dict,
+ 113:     *,
+ 114:     frame_recovery: bool = False,
+ 115: ) -> tuple[npt.NDArray, VideoSourceMetadata, list[int], list[int]]:
+ 116:     cap = OpenCVVideoBackendMixin.open_video_capture(data)
+ 117:     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+ 118:     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+ 119:     check_frame_pixel_limit(width, height)
+ 120:     source = loader_cls._prepare_source(
+ 121:         OpenCVVideoBackendMixin.get_video_metadata(data, cap=cap)
+ 122:     )
+ 123:     frame_idx = loader_cls.compute_frames_index_to_sample(
+ 124:         source=source, target=target, **sampling_kwargs
+ 125:     )
+ 126:     # OpenCV reads each distinct index once.
+ 127:     charge_sampled_frames(len(set(frame_idx)), width, height)
+ 128:     frames, valid = loader_cls.read_frames(
+ 129:         cap,
+ 130:         frame_idx,
+ 131:         total_frames_num=source.total_frames_num,
+ 132:         frame_recovery=frame_recovery,
+ 133:     )
+ 134:     return frames, source, frame_idx, valid
+ 135: 
+ 136: 
+ 137: def decode_opencv(
+ 138:     loader_cls,
+ 139:     data: bytes,
+ 140:     target: VideoTargetMetadata,
+ 141:     sampling_kwargs: dict,
+ 142:     *,
+ 143:     frame_recovery: bool = False,
+ 144: ) -> tuple[npt.NDArray, VideoSourceMetadata, list[int], list[int]]:
+ 145:     """Decode video bytes with OpenCV in an isolated child process.
+ 146: 
+ 147:     OpenCV's FFmpeg IO path can native-fault on malformed containers. Running
+ 148:     the decode out of process keeps those faults from terminating the API
+ 149:     server listener.
+ 150:     """
+ 151:     return _run_in_opencv_decode_process(
+ 152:         _decode_opencv_worker,
+ 153:         loader_cls,
+ 154:         data,
+ 155:         target,
+ 156:         sampling_kwargs,
+ 157:         frame_recovery=frame_recovery,
+ 158:     )
+ 159: 
+ 160: 
+
+=== vllm/multimodal/video_decoders/torchcodec.py (L31-L134) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  31: def decode_torchcodec(
+  32:     loader_cls,
+  33:     data: bytes,
+  34:     target: VideoTargetMetadata,
+  35:     sampling_kwargs: dict,
+  36:     *,
+  37:     num_ffmpeg_threads: int = 0,
+  38:     seek_mode: Literal["exact", "approximate"] = "exact",
+  39:     device: str = "cpu",
+  40: ) -> tuple[npt.NDArray | torch.Tensor, VideoSourceMetadata, list[int], list[int]]:
+  41:     check_torchcodec_available()
+  42:     decoder = TorchCodecVideoBackendMixin.make_torchcodec_decoder(
+  43:         data,
+  44:         num_ffmpeg_threads=num_ffmpeg_threads,
+  45:         seek_mode=seek_mode,
+  46:         device=device,
+  47:     )
+  48:     width = decoder.metadata.width or 0
+  49:     height = decoder.metadata.height or 0
+  50:     check_frame_pixel_limit(width, height)
+  51:     source = loader_cls._prepare_source(
+  52:         TorchCodecVideoBackendMixin.get_torchcodec_metadata(decoder)
+  53:     )
+  54:     frame_idx = loader_cls.compute_frames_index_to_sample(
+  55:         source=source, target=target, **sampling_kwargs
+  56:     )
+  57:     charge_sampled_frames(len(frame_idx), width, height)
+  58:     frames, valid = TorchCodecVideoBackendMixin.decode_torchcodec_frames(
+  59:         decoder, frame_idx, device=device
+  60:     )
+  61:     return frames, source, frame_idx, valid
+  62: 
+  63: 
+  64: class TorchCodecVideoBackendMixin:
+  65:     """TorchCodec (FFmpeg-backed, PyTorch-native) codec utilities.
+  66: 
+  67:     Builds a `VideoDecoder` over the in-memory
+  68:     bytes and extracts the sampled indices with a single batched
+  69:     `get_frames_at` call, while releasing the GIL during decode.
+  70:     """
+  71: 
+  72:     @staticmethod
+  73:     def make_torchcodec_decoder(
+  74:         data: bytes,
+  75:         *,
+  76:         num_ffmpeg_threads: int = 0,
+  77:         seek_mode: Literal["exact", "approximate"] = "exact",
+  78:         device: str = "cpu",
+  79:     ) -> "VideoDecoder":
+  80:         torch_device = torch.device(device)
+  81:         if torch_device.type == "cuda" and not current_platform.is_cuda():
+  82:             raise ValueError(
+  83:                 f"torchcodec video decoding on device {device!r} requires "
+  84:                 "a CUDA-capable platform."
+  85:             )
+  86:         elif torch_device.type not in ("cpu", "cuda"):
+  87:             raise ValueError(
+  88:                 f"torchcodec video decoding only supports 'cpu' and 'cuda' "
+  89:                 f"devices, got {device!r}."
+  90:             )
+  91:         # NHWC matches the (num_frames, H, W, 3) uint8 RGB layout the rest
+  92:         # of the pipeline expects, avoiding a transpose.
+  93:         return VideoDecoder(
+  94:             data,
+  95:             dimension_order="NHWC",
+  96:             num_ffmpeg_threads=num_ffmpeg_threads,
+  97:             seek_mode=seek_mode,
+  98:             device=device,
+  99:         )
+ 100: 
+ 101:     @staticmethod
+ 102:     def get_torchcodec_metadata(decoder: "VideoDecoder") -> VideoSourceMetadata:
+ 103:         md = decoder.metadata
+ 104:         total_frames = md.num_frames or 0
+ 105:         fps = float(md.average_fps) if md.average_fps else 0.0
+ 106:         duration = float(md.duration_seconds) if md.duration_seconds else 0.0
+ 107:         if total_frames == 0 and duration > 0 and fps > 0:
+ 108:             total_frames = int(duration * fps)
+ 109:         return VideoSourceMetadata(total_frames, fps, duration)
+ 110: 
+ 111:     @staticmethod
+ 112:     def decode_torchcodec_frames(
+ 113:         decoder: "VideoDecoder",
+ 114:         frame_indices: list[int],
+ 115:         *,
+ 116:         device: str = "cpu",
+ 117:     ) -> tuple[npt.NDArray | torch.Tensor, list[int]]:
+ 118:         """Decode the requested indices in one batched, index-exact call."""
+ 119:         if not frame_indices:
+ 120:             return np.empty((0,), dtype=np.uint8), []
+ 121:         # Note: torchcodec releases the GIL for the entire call
+ 122:         batch = decoder.get_frames_at(frame_indices)
+ 123:         frames = batch.data
+ 124:         if (
+ 125:             torch.device(device).type != "cpu"
+ 126:             and (status := getattr(decoder, "cpu_fallback", None)) is not None
+ 127:             and bool(status)
+ 128:         ):
+ 129:             logger.warning_once(
+ 130:                 "torchcodec could not use NVDEC for this video and "
+ 131:                 "decoded on CPU instead; check codec support and "
+ 132:                 "libnvcuvid."
+ 133:             )
+ 134:         return frames, list(frame_indices)
+
+=== vllm/multimodal/video_decoders/pynvvideocodec.py (L71-L153) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  71: # Per-decoder baseline reserved for persistent PyNvVideoCodec surfaces.
+  72: PYNVVIDEOCODEC_DECODER_GPU_MEMORY_BYTES = 128 * MiB_bytes
+  73: PYNVVIDEOCODEC_DECODER_CACHE_SIZE = 2
+  74: # Bound native frame surfaces retained by each batch decode call.
+  75: PYNVVIDEOCODEC_DECODE_BATCH_SIZE = 32
+  76: # Per-API-server CUDA context and driver allocation, measured with
+  77: # PyNvVideoCodec 2.0.4 on H100.
+  78: PYNVVIDEOCODEC_CUDA_CONTEXT_BYTES = int(1.8 * 1024 * MiB_bytes)
+  79: # Peak GPU memory multiplier for the pool lease during PyNvVideoCodec decode.
+  80: # Inside _decode_to_pinned_host, up to three batch-sized GPU allocations are
+  81: # simultaneously live: (1) native decoded frames held via DLPack wrappers,
+  82: # (2) the torch.stack result, and (3) the contiguous NHWC tensor produced by
+  83: # permute().contiguous() when the decoder outputs NCHW. Accounting for only
+  84: # one batch allows requests to pass admission while real transient usage
+  85: # exceeds the pool budget.
+  86: _PYNVVC_LEASE_MULTIPLIER = 3
+  87: 
+  88: 
+  89: def validate_pynvvideocodec_hw_decoders(hw_decoders: object) -> int:
+  90:     if (
+  91:         isinstance(hw_decoders, bool)
+  92:         or not isinstance(hw_decoders, int)
+  93:         or hw_decoders < 1
+  94:     ):
+  95:         raise ValueError("hw_decoders must be a positive integer")
+  96:     return hw_decoders
+  97: 
+  98: 
+  99: def validate_pynvvideocodec_max_dimensions(
+ 100:     max_width: object,
+ 101:     max_height: object,
+ 102: ) -> tuple[int | None, int | None]:
+ 103:     if max_width is None and max_height is None:
+ 104:         return None, None
+ 105:     if max_width is None or max_height is None:
+ 106:         raise ValueError("max_width and max_height must be set together")
+ 107:     if isinstance(max_width, bool) or not isinstance(max_width, int) or max_width < 1:
+ 108:         raise ValueError("max_width must be a positive integer")
+ 109:     if (
+ 110:         isinstance(max_height, bool)
+ 111:         or not isinstance(max_height, int)
+ 112:         or max_height < 1
+ 113:     ):
+ 114:         raise ValueError("max_height must be a positive integer")
+ 115:     return max_width, max_height
+ 116: 
+ 117: 
+ 118: def get_pynvvideocodec_decoder_gpu_memory_bytes(
+ 119:     max_width: object,
+ 120:     max_height: object,
+ 121: ) -> int:
+ 122:     max_width, max_height = validate_pynvvideocodec_max_dimensions(
+ 123:         max_width, max_height
+ 124:     )
+ 125:     if max_width is None or max_height is None:
+ 126:         return PYNVVIDEOCODEC_DECODER_GPU_MEMORY_BYTES
+ 127: 
+ 128:     configured_surface_bytes = _decoder_surface_bytes(max_width, max_height)
+ 129:     return max(PYNVVIDEOCODEC_DECODER_GPU_MEMORY_BYTES, configured_surface_bytes)
+ 130: 
+ 131: 
+ 132: def _decoder_surface_bytes(width: int, height: int) -> int:
+ 133:     return width * height * 3 * PYNVVIDEOCODEC_DECODER_CACHE_SIZE
+ 134: 
+ 135: 
+ 136: # Distinct (device, codec, chroma format, bit depth) combinations; real deployments
+ 137: # see a handful, so this bound only guards against unbounded growth.
+ 138: PYNVVIDEOCODEC_DECODER_CAPS_CACHE_SIZE = 64
+ 139: 
+ 140: 
+ 141: @lru_cache(maxsize=PYNVVIDEOCODEC_DECODER_CAPS_CACHE_SIZE)
+ 142: def _get_decoder_caps(
+ 143:     nvc, device_index: int, codec, chroma_format, bit_depth: int
+ 144: ) -> dict[str, Any]:
+ 145:     """`nvc.GetDecoderCaps`, cached per device and stream format.
+ 146: 
+ 147:     Each call takes ~180 ms and holds the GIL, which stalls every other request in
+ 148:     the API process; the result only depends on these arguments. Callers must not
+ 149:     mutate the returned dict.
+ 150:     """
+ 151:     return nvc.GetDecoderCaps(device_index, codec, chroma_format, bit_depth)
+ 152: 
+ 153: 
+
+=== vllm/multimodal/video_decoders/pynvvideocodec.py (L540-L702) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 540:     @classmethod
+ 541:     def _decode_to_pinned_host(
+ 542:         cls,
+ 543:         data: bytes,
+ 544:         frame_idx: list[int],
+ 545:         nvc,
+ 546:         max_width: int,
+ 547:         max_height: int,
+ 548:     ) -> npt.NDArray:
+ 549:         import torch
+ 550: 
+ 551:         if not frame_idx:
+ 552:             return np.empty((0,), dtype=np.uint8)
+ 553: 
+ 554:         with cls._borrow_decoder_slot() as decoder_slot:
+ 555:             stream = decoder_slot.stream
+ 556:             with cls._torch_stream_context(stream):
+ 557:                 decoder = decoder_slot.get_decoder(
+ 558:                     data,
+ 559:                     nvc,
+ 560:                     device_index=cls._DEVICE_INDEX,
+ 561:                     max_width=max_width,
+ 562:                     max_height=max_height,
+ 563:                 )
+ 564:                 host_frames = None
+ 565:                 decoded_count = 0
+ 566:                 for start in range(0, len(frame_idx), PYNVVIDEOCODEC_DECODE_BATCH_SIZE):
+ 567:                     chunk_indices = frame_idx[
+ 568:                         start : start + PYNVVIDEOCODEC_DECODE_BATCH_SIZE
+ 569:                     ]
+ 570:                     invalid_video = False
+ 571:                     try:
+ 572:                         decoded_frames = decoder.get_batch_frames_by_index(
+ 573:                             chunk_indices
+ 574:                         )
+ 575:                     except Exception as exc:
+ 576:                         decoder = None
+ 577:                         if not isinstance(
+ 578:                             exc,
+ 579:                             _pynvvideocodec_exception_types(nvc) + (IndexError,),
+ 580:                         ):
+ 581:                             raise
+ 582:                         invalid_video = True
+ 583:                     if invalid_video:
+ 584:                         raise ValueError("Invalid or unsupported video file.")
+ 585: 
+ 586:                     torch_frames = [
+ 587:                         torch.from_dlpack(frame) for frame in decoded_frames
+ 588:                     ]
+ 589:                     if not torch_frames:
+ 590:                         stream.synchronize()
+ 591:                         break
+ 592:                     device_frames = _pynvvc_frames_to_nhwc(torch.stack(torch_frames))
+ 593:                     if device_frames.ndim != 4:
+ 594:                         raise ValueError(
+ 595:                             "PyNvVideoCodec returned frames with unexpected shape "
+ 596:                             f"{tuple(device_frames.shape)}"
+ 597:                         )
+ 598:                     if host_frames is None:
+ 599:                         host_frames = torch.empty(
+ 600:                             (len(frame_idx), *device_frames.shape[1:]),
+ 601:                             dtype=device_frames.dtype,
+ 602:                             device="cpu",
+ 603:                             pin_memory=True,
+ 604:                         )
+ 605:                     elif tuple(device_frames.shape[1:]) != tuple(host_frames.shape[1:]):
+ 606:                         raise ValueError(
+ 607:                             "PyNvVideoCodec returned frames with inconsistent shapes"
+ 608:                         )
+ 609: 
+ 610:                     next_count = decoded_count + len(device_frames)
+ 611:                     host_frames[decoded_count:next_count].copy_(
+ 612:                         device_frames, non_blocking=True
+ 613:                     )
+ 614:                     stream.synchronize()
+ 615:                     decoded_count = next_count
+ 616:                     del decoded_frames, torch_frames, device_frames
+ 617: 
+ 618:                     if decoded_count < start + len(chunk_indices):
+ 619:                         break
+ 620: 
+ 621:                 if decoded_count < len(frame_idx):
+ 622:                     logger.warning(
+ 623:                         "pynvvideocodec video loading: expected %d frames but got %d.",
+ 624:                         len(frame_idx),
+ 625:                         decoded_count,
+ 626:                     )
+ 627:                 if host_frames is None:
+ 628:                     return np.empty((0,), dtype=np.uint8)
+ 629:                 return host_frames[:decoded_count].numpy()
+ 630: 
+ 631:     @classmethod
+ 632:     def decode_frames_pynvvideocodec(
+ 633:         cls,
+ 634:         loader_cls,
+ 635:         data: bytes,
+ 636:         target: VideoTargetMetadata,
+ 637:         max_width: int | None = None,
+ 638:         max_height: int | None = None,
+ 639:         *,
+ 640:         keyframe_sampling: str | None = None,
+ 641:         **kwargs,
+ 642:     ) -> tuple[npt.NDArray, VideoSourceMetadata, list[int], list[int]]:
+ 643:         import PyNvVideoCodec as nvc
+ 644: 
+ 645:         from vllm.multimodal.gpu_ipc_memory import get_mm_gpu_ipc_pool
+ 646: 
+ 647:         invalid_video = False
+ 648:         try:
+ 649:             decoder_max_width, decoder_max_height = cls._validate_decoder_caps(
+ 650:                 data,
+ 651:                 nvc,
+ 652:                 max_width=max_width,
+ 653:                 max_height=max_height,
+ 654:             )
+ 655:             gpu_source = cls._read_source_metadata(
+ 656:                 data,
+ 657:                 nvc,
+ 658:                 decoder_max_width,
+ 659:                 decoder_max_height,
+ 660:                 include_keyframes=keyframe_sampling is not None,
+ 661:             )
+ 662:         except Exception as exc:
+ 663:             if not isinstance(exc, _pynvvideocodec_exception_types(nvc)):
+ 664:                 raise
+ 665:             invalid_video = True
+ 666:         if invalid_video:
+ 667:             raise ValueError("Invalid or unsupported video file.")
+ 668:         check_frame_pixel_limit(gpu_source.width, gpu_source.height)
+ 669:         source = loader_cls._prepare_source(gpu_source.source)
+ 670:         frame_idx = loader_cls.compute_frames_index_to_sample(
+ 671:             source=source, target=target, **kwargs
+ 672:         )
+ 673:         if keyframe_sampling is not None:
+ 674:             frame_idx = _sample_nearest_keyframes(
+ 675:                 frame_idx,
+ 676:                 gpu_source.key_frame_indices,
+ 677:                 source.total_frames_num,
+ 678:             )
+ 679:         charge_sampled_frames(len(frame_idx), gpu_source.width, gpu_source.height)
+ 680:         raw_frame_bytes = len(frame_idx) * gpu_source.height * gpu_source.width * 3
+ 681:         pool = get_mm_gpu_ipc_pool()
+ 682:         if pool is None or raw_frame_bytes == 0:
+ 683:             frames = cls._decode_to_pinned_host(
+ 684:                 data,
+ 685:                 frame_idx,
+ 686:                 nvc,
+ 687:                 decoder_max_width,
+ 688:                 decoder_max_height,
+ 689:             )
+ 690:         else:
+ 691:             lease_bytes = raw_frame_bytes * _PYNVVC_LEASE_MULTIPLIER
+ 692:             with pool.acquire(lease_bytes):
+ 693:                 frames = cls._decode_to_pinned_host(
+ 694:                     data,
+ 695:                     frame_idx,
+ 696:                     nvc,
+ 697:                     decoder_max_width,
+ 698:                     decoder_max_height,
+ 699:                 )
+ 700: 
+ 701:         valid_frame_indices = frame_idx[: int(frames.shape[0])]
+ 702:         return frames, source, frame_idx, valid_frame_indices
+
+=== vllm/multimodal/gpu_ipc_memory.py (L54-L267) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  54: class MultiModalGPUMemoryPool:
+  55:     """Blocking byte-counting semaphore for frontend GPU multimodal memory.
+  56: 
+  57:     Thread-safe in both directions: `acquire` (blocking) and `release` are
+  58:     typically called from the renderer's multimodal executor threads.
+  59:     """
+  60: 
+  61:     def __init__(self, total_bytes: int):
+  62:         if total_bytes <= 0:
+  63:             raise ValueError(f"total_bytes must be positive, got {total_bytes}")
+  64:         self._total_bytes = total_bytes
+  65:         self._available = total_bytes
+  66:         self._cond = threading.Condition()
+  67:         self._next_lease_id = 0
+  68:         # Outstanding lease ids, so a double release is a no-op.
+  69:         self._outstanding: set[int] = set()
+  70: 
+  71:     @property
+  72:     def total_bytes(self) -> int:
+  73:         return self._total_bytes
+  74: 
+  75:     @property
+  76:     def available_bytes(self) -> int:
+  77:         with self._cond:
+  78:             return self._available
+  79: 
+  80:     def acquire(self, nbytes: int) -> MultiModalGPUMemoryLease:
+  81:         """Reserve `nbytes`, blocking until that much budget is free.
+  82: 
+  83:         Raises `ValueError` if `nbytes` exceeds the pool's total capacity,
+  84:         since such a request could never be satisfied.
+  85:         """
+  86:         if nbytes < 0:
+  87:             raise ValueError(f"Cannot acquire negative bytes: {nbytes}")
+  88:         if nbytes > self._total_bytes:
+  89:             raise ValueError(
+  90:                 f"Multimodal GPU decode requested {nbytes} bytes, which exceeds "
+  91:                 f"the total pool size of {self._total_bytes} bytes. Increase "
+  92:                 f"--mm-ipc-gpu-memory-gb or reduce the multimodal input size."
+  93:             )
+  94:         with self._cond:
+  95:             while self._available < nbytes:
+  96:                 self._cond.wait()
+  97:             self._available -= nbytes
+  98:             lease_id = self._next_lease_id
+  99:             self._next_lease_id += 1
+ 100:             self._outstanding.add(lease_id)
+ 101:         return MultiModalGPUMemoryLease(self, lease_id, nbytes)
+ 102: 
+ 103:     def _release(self, lease: MultiModalGPUMemoryLease) -> None:
+ 104:         with self._cond:
+ 105:             if lease.lease_id not in self._outstanding:
+ 106:                 # Already released — idempotent.
+ 107:                 return
+ 108:             self._outstanding.discard(lease.lease_id)
+ 109:             self._available += lease.nbytes
+ 110:             self._cond.notify_all()
+ 111: 
+ 112: 
+ 113: _GLOBAL_POOL: MultiModalGPUMemoryPool | None = None
+ 114: 
+ 115: 
+ 116: def set_mm_gpu_ipc_pool(pool: MultiModalGPUMemoryPool | None) -> None:
+ 117:     """Install the process-global pool (frontend process only)."""
+ 118:     global _GLOBAL_POOL
+ 119:     _GLOBAL_POOL = pool
+ 120: 
+ 121: 
+ 122: def get_mm_gpu_ipc_pool() -> MultiModalGPUMemoryPool | None:
+ 123:     """Return the process-global pool, or `None` when gating is disabled."""
+ 124:     return _GLOBAL_POOL
+ 125: 
+ 126: 
+ 127: def maybe_init_mm_gpu_ipc_pool(
+ 128:     mm_ipc_gpu_memory_gb: float,
+ 129:     api_process_count: int = 1,
+ 130: ) -> MultiModalGPUMemoryPool | None:
+ 131:     """Create and install the global pool from the configured GiB budget.
+ 132: 
+ 133:     Returns `None` (and leaves gating disabled) when the budget is 0. When
+ 134:     multiple API-server processes share one engine, each process gets an equal
+ 135:     slice of the user-provided frontend budget.
+ 136:     """
+ 137:     if mm_ipc_gpu_memory_gb <= 0:
+ 138:         set_mm_gpu_ipc_pool(None)
+ 139:         return None
+ 140:     if api_process_count <= 0:
+ 141:         raise ValueError(f"api_process_count must be positive, got {api_process_count}")
+ 142:     total_bytes = int(mm_ipc_gpu_memory_gb * GiB_bytes) // api_process_count
+ 143:     pool = MultiModalGPUMemoryPool(total_bytes)
+ 144:     set_mm_gpu_ipc_pool(pool)
+ 145:     logger.info(
+ 146:         "Initialized multimodal GPU IPC memory pool with %d bytes for this API "
+ 147:         "process (%.2f GiB total budget across %d API process(es)).",
+ 148:         total_bytes,
+ 149:         mm_ipc_gpu_memory_gb,
+ 150:         api_process_count,
+ 151:     )
+ 152:     return pool
+ 153: 
+ 154: 
+ 155: def reserve_mm_ipc_gpu_memory(
+ 156:     available_kv_cache_memory_bytes: int,
+ 157:     mm_config: "MultiModalConfig | None",
+ 158:     api_process_count: int = 1,
+ 159: ) -> int:
+ 160:     """Return KV-cache memory remaining after frontend multimodal reservations.
+ 161: 
+ 162:     The reservation covers:
+ 163: 
+ 164:     * The total `mm_ipc_gpu_memory_gb` budget for transient decoded-frame
+ 165:       buffers. This budget is divided among API processes, so it is not
+ 166:       multiplied by `api_process_count`.
+ 167:     * For GPU video backends, a fixed upper bound for each API process's
+ 168:       retained decoder surfaces and CUDA context. The PyNvVideoCodec surface
+ 169:       reservation scales with its configured `hw_decoders` value, and the
+ 170:       entire decoder reservation scales with `api_process_count` because
+ 171:       these resources are not shared between processes.
+ 172: 
+ 173:     Args:
+ 174:         available_kv_cache_memory_bytes: KV-cache capacity before reserving
+ 175:             memory for frontend multimodal processing.
+ 176:         mm_config: Multimodal configuration, or `None` when multimodal
+ 177:             processing is disabled.
+ 178:         api_process_count: Number of frontend API processes sharing the GPU.
+ 179:             Values below one are treated as one.
+ 180: 
+ 181:     Returns:
+ 182:         KV-cache capacity after subtracting the frontend reservation.
+ 183: 
+ 184:     Raises:
+ 185:         ValueError: If the reservation leaves no memory for the KV cache.
+ 186: 
+ 187:     """
+ 188:     if mm_config is None:
+ 189:         return available_kv_cache_memory_bytes
+ 190: 
+ 191:     from vllm import envs
+ 192:     from vllm.multimodal.video_decoders import (
+ 193:         PYNVVIDEOCODEC_DEFAULT_HW_DECODERS,
+ 194:         PYNVVIDEOCODEC_VIDEO_BACKEND,
+ 195:     )
+ 196:     from vllm.multimodal.video_decoders.pynvvideocodec import (
+ 197:         PYNVVIDEOCODEC_CUDA_CONTEXT_BYTES,
+ 198:         PYNVVIDEOCODEC_DECODER_GPU_MEMORY_BYTES,
+ 199:         get_pynvvideocodec_decoder_gpu_memory_bytes,
+ 200:         validate_pynvvideocodec_hw_decoders,
+ 201:     )
+ 202: 
+ 203:     raw_frame_reserved_bytes = int(mm_config.mm_ipc_gpu_memory_gb * GiB_bytes)
+ 204:     # Each API server process runs its own decoder surfaces and NVDEC/CUVID CUDA
+ 205:     # context on the GPU, outside the worker memory pool. Reserve that footprint
+ 206:     # per process so gpu_memory_utilization bounds total GPU usage across them.
+ 207:     num_api_servers = max(1, api_process_count)
+ 208:     video_kwargs = mm_config.media_io_kwargs.get("video", {})
+ 209:     video_loader_backend = (
+ 210:         video_kwargs.get("video_backend") or envs.VLLM_VIDEO_LOADER_BACKEND
+ 211:     )
+ 212:     codec_backend = video_kwargs.get("backend")
+ 213:     uses_pynvvideocodec = (
+ 214:         video_loader_backend == PYNVVIDEOCODEC_VIDEO_BACKEND
+ 215:         or codec_backend == PYNVVIDEOCODEC_VIDEO_BACKEND
+ 216:     )
+ 217:     hw_decoders = (
+ 218:         validate_pynvvideocodec_hw_decoders(
+ 219:             video_kwargs.get("hw_decoders", PYNVVIDEOCODEC_DEFAULT_HW_DECODERS)
+ 220:         )
+ 221:         if uses_pynvvideocodec
+ 222:         else 1
+ 223:     )
+ 224:     decoder_bytes = (
+ 225:         get_pynvvideocodec_decoder_gpu_memory_bytes(
+ 226:             video_kwargs.get("max_width"), video_kwargs.get("max_height")
+ 227:         )
+ 228:         if uses_pynvvideocodec
+ 229:         else PYNVVIDEOCODEC_DECODER_GPU_MEMORY_BYTES
+ 230:     )
+ 231:     per_server_decoder_bytes = (
+ 232:         decoder_bytes * hw_decoders + PYNVVIDEOCODEC_CUDA_CONTEXT_BYTES
+ 233:     )
+ 234:     decoder_reserved_bytes = (
+ 235:         num_api_servers * per_server_decoder_bytes
+ 236:         if mm_config.use_gpu_video_backend()
+ 237:         else 0
+ 238:     )
+ 239:     reserved_bytes = raw_frame_reserved_bytes + decoder_reserved_bytes
+ 240:     if reserved_bytes <= 0:
+ 241:         return available_kv_cache_memory_bytes
+ 242: 
+ 243:     remaining = available_kv_cache_memory_bytes - reserved_bytes
+ 244:     if remaining <= 0:
+ 245:         raise ValueError(
+ 246:             f"frontend multimodal GPU decoding reserves "
+ 247:             f"{format_gib(reserved_bytes)} GiB "
+ 248:             f"({format_gib(raw_frame_reserved_bytes)} GiB raw-frame budget, "
+ 249:             f"{format_gib(decoder_reserved_bytes)} GiB decoder cache budget), "
+ 250:             f"but only {format_gib(available_kv_cache_memory_bytes)} GiB is "
+ 251:             "available for the KV cache. Reduce mm_ipc_gpu_memory_gb or "
+ 252:             "hw_decoders, use a different video backend, or increase "
+ 253:             "gpu_memory_utilization."
+ 254:         )
+ 255:     logger.info_once(
+ 256:         "Reserving %s GiB of GPU memory for frontend multimodal decoding "
+ 257:         "(%s GiB raw-frame semaphore budget, %s GiB decoder+CUDA-context "
+ 258:         "across %d API server(s) @ %s GiB/server); "
+ 259:         "KV cache memory reduced to %s GiB.",
+ 260:         format_gib(reserved_bytes),
+ 261:         format_gib(raw_frame_reserved_bytes),
+ 262:         format_gib(decoder_reserved_bytes),
+ 263:         num_api_servers,
+ 264:         format_gib(per_server_decoder_bytes),
+ 265:         format_gib(remaining),
+ 266:     )
+ 267:     return remaining

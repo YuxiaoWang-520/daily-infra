@@ -1,0 +1,9 @@
+{
+  "repo": "https://github.com/vllm-project/vllm.git",
+  "branch": "main",
+  "commit": "56fd4fe27ba2c5f14df354b9c731fc9978b4fc00",
+  "latest_release_tag": "v0.36.0rc0",
+  "retrieved_at": "2026-12-16T11:01:00+08:00",
+  "license": "Apache-2.0",
+  "notes": "Main branch head checked out via shallow sparse pull on 2026-12-16; v0.36.0rc0 is the latest tag observed on origin. Used to trace multimodal media decoding backends (opencv, torchcodec, pynvvideocodec), MediaDecodedBudget, MultiModalGPUMemoryPool, BaseRenderer._mm_executor, P0/P1 mm_processor_cache (lru/shm/processor_only) and MultiModalCacheMissError self-healing, MultiModalBudget, EncoderCacheManager, reserve_encoder_cache_residency, FusedMMInputNorm, ShmTensorArena, and TTFT timing hooks."
+}

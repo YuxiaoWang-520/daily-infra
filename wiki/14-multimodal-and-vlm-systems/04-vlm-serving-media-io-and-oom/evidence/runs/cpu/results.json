@@ -1,0 +1,134 @@
+{
+  "media_32f_cpu_norm_tp4": {
+    "decode_gate_passed": true,
+    "raw_uint8_bytes": 199065600,
+    "ipc_payload_bytes": 398131200,
+    "worker_transport_copies": 4,
+    "total_ipc_traffic_bytes": 1592524800,
+    "resolved_cache_mode": "lru",
+    "host_processor_cache_bytes": 8589934592,
+    "per_api_ipc_pool_bytes": 0,
+    "nvdec_lease_bytes": 0,
+    "nvdec_lease_fits": true,
+    "frontend_vram_reserved_bytes": 0,
+    "remaining_kv_cache_bytes": 42949672960
+  },
+  "media_32f_uint8_arena_tp4": {
+    "decode_gate_passed": true,
+    "raw_uint8_bytes": 199065600,
+    "ipc_payload_bytes": 199065600,
+    "worker_transport_copies": 1,
+    "total_ipc_traffic_bytes": 199065600,
+    "resolved_cache_mode": "lru",
+    "host_processor_cache_bytes": 8589934592,
+    "per_api_ipc_pool_bytes": 0,
+    "nvdec_lease_bytes": 0,
+    "nvdec_lease_fits": true,
+    "frontend_vram_reserved_bytes": 0,
+    "remaining_kv_cache_bytes": 42949672960
+  },
+  "media_128f_decode_gate": {
+    "decode_gate_passed": false,
+    "raw_uint8_bytes": 796262400,
+    "ipc_payload_bytes": 796262400,
+    "worker_transport_copies": 4,
+    "total_ipc_traffic_bytes": 3185049600,
+    "resolved_cache_mode": "lru",
+    "host_processor_cache_bytes": 8589934592,
+    "per_api_ipc_pool_bytes": 0,
+    "nvdec_lease_bytes": 0,
+    "nvdec_lease_fits": true,
+    "frontend_vram_reserved_bytes": 0,
+    "remaining_kv_cache_bytes": 42949672960
+  },
+  "media_32f_nvdec_1g": {
+    "decode_gate_passed": true,
+    "raw_uint8_bytes": 199065600,
+    "ipc_payload_bytes": 199065600,
+    "worker_transport_copies": 1,
+    "total_ipc_traffic_bytes": 199065600,
+    "resolved_cache_mode": "lru",
+    "host_processor_cache_bytes": 8589934592,
+    "per_api_ipc_pool_bytes": 1073741824,
+    "nvdec_lease_bytes": 597196800,
+    "nvdec_lease_fits": true,
+    "frontend_vram_reserved_bytes": 3274912563,
+    "remaining_kv_cache_bytes": 39674760397
+  },
+  "media_64f_nvdec_1g": {
+    "decode_gate_passed": true,
+    "raw_uint8_bytes": 398131200,
+    "ipc_payload_bytes": 398131200,
+    "worker_transport_copies": 1,
+    "total_ipc_traffic_bytes": 398131200,
+    "resolved_cache_mode": "lru",
+    "host_processor_cache_bytes": 8589934592,
+    "per_api_ipc_pool_bytes": 1073741824,
+    "nvdec_lease_bytes": 1194393600,
+    "nvdec_lease_fits": false,
+    "frontend_vram_reserved_bytes": 3274912563,
+    "remaining_kv_cache_bytes": 39674760397
+  },
+  "media_64f_nvdec_2g": {
+    "decode_gate_passed": true,
+    "raw_uint8_bytes": 398131200,
+    "ipc_payload_bytes": 398131200,
+    "worker_transport_copies": 1,
+    "total_ipc_traffic_bytes": 398131200,
+    "resolved_cache_mode": "lru",
+    "host_processor_cache_bytes": 8589934592,
+    "per_api_ipc_pool_bytes": 2147483648,
+    "nvdec_lease_bytes": 1194393600,
+    "nvdec_lease_fits": true,
+    "frontend_vram_reserved_bytes": 4348654387,
+    "remaining_kv_cache_bytes": 38601018573
+  },
+  "media_multi_proc_fallback": {
+    "decode_gate_passed": true,
+    "raw_uint8_bytes": 199065600,
+    "ipc_payload_bytes": 199065600,
+    "worker_transport_copies": 1,
+    "total_ipc_traffic_bytes": 199065600,
+    "resolved_cache_mode": "processor_only",
+    "host_processor_cache_bytes": 17179869184,
+    "per_api_ipc_pool_bytes": 0,
+    "nvdec_lease_bytes": 0,
+    "nvdec_lease_fits": true,
+    "frontend_vram_reserved_bytes": 0,
+    "remaining_kv_cache_bytes": 42949672960
+  },
+  "p0_p1_drift_recovery": {
+    "initial_drifted_hashes": [
+      "imgA",
+      "imgC"
+    ],
+    "batched_retries": 1,
+    "batched_succeeded": true,
+    "single_miss_attempts": 4,
+    "single_miss_succeeded": false
+  },
+  "encoder_budget_raised": {
+    "encoder_compute_budget": 4096,
+    "encoder_cache_size": 4096,
+    "effective_step_budget": 4096,
+    "raised_cache_size": true
+  },
+  "encoder_admission_multi_ref": {
+    "admit_r1_occ1": true,
+    "admit_r1_occ2": true,
+    "admit_r2_while_pinned": false,
+    "admit_r2_after_last_free": true,
+    "final_free_slots": 1596
+  },
+  "ttft_diagnosis_cpu_decode": {
+    "total_ttft_ms": 740.0,
+    "dominant_stage": "fetch_decode",
+    "dominant_share": 0.5676,
+    "secondary_stage": "processor_cache",
+    "recommended_actions": [
+      "Switch video backend from opencv to torchcodec or pynvvideocodec",
+      "Enable VLLM_MEDIA_CACHE and cap sampling via --media-io-kwargs",
+      "Set --mm-ipc-gpu-memory-gb when using NVDEC to protect KV VRAM"
+    ]
+  }
+}

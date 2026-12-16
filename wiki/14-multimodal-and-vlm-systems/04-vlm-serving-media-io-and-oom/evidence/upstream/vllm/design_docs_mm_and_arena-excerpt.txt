@@ -1,0 +1,484 @@
+=== docs/design/arch_overview.md (L67-L118) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  67: ## V1 Process Architecture
+  68: 
+  69: vLLM V1 uses a multi-process architecture to separate concerns and maximize throughput. Understanding this architecture is important for properly sizing CPU resources in your deployment. The key processes are:
+  70: 
+  71: ### API Server Process
+  72: 
+  73: The API server process handles HTTP requests (e.g., the OpenAI-compatible API), performs input processing (tokenization, multi-modal data loading), and streams results back to clients. It communicates with the engine core process(es) via ZMQ sockets.
+  74: 
+  75: By default, there is **1 API server process**, but when data parallelism is used, the API server count automatically scales to match the data parallel size. This can also be manually configured with the `--api-server-count` flag. Each API server connects to **all** engine cores via ZMQ in a many-to-many topology, enabling any API server to route requests to any engine core. Each API server process uses multiple CPU threads for media loading (controlled by `VLLM_MEDIA_LOADING_THREAD_COUNT`, default 8).
+  76: 
+  77: The code can be found in [vllm/entrypoints/launchers/api_server](../../vllm/entrypoints/launchers/api_server) and [vllm/v1/utils.py](../../vllm/v1/utils.py).
+  78: 
+  79: ### Engine Core Process
+  80: 
+  81: The engine core process runs the scheduler, manages KV cache, and coordinates model execution across GPU workers. It runs a busy loop that continuously schedules requests and dispatches work to the GPU workers.
+  82: 
+  83: There is **1 engine core process per data parallel rank**. For example, with `--data-parallel-size 4`, there are 4 engine core processes.
+  84: 
+  85: The code can be found in [vllm/v1/engine/core.py](../../vllm/v1/engine/core.py) and [vllm/v1/engine/utils.py](../../vllm/v1/engine/utils.py).
+  86: 
+  87: ### GPU Worker Processes
+  88: 
+  89: Each GPU is managed by a dedicated worker process. The worker process loads model weights, executes forward passes, and manages GPU memory. Workers communicate with the engine core process that owns them.
+  90: 
+  91: There is **1 worker process per GPU**. The total number of GPU worker processes equals `tensor_parallel_size x pipeline_parallel_size` per engine core.
+  92: 
+  93: The code can be found in [vllm/v1/executor/multiproc_executor.py](../../vllm/v1/executor/multiproc_executor.py) and [vllm/v1/worker/gpu_worker.py](../../vllm/v1/worker/gpu_worker.py).
+  94: 
+  95: ### DP Coordinator Process (conditional)
+  96: 
+  97: When using data parallelism (`--data-parallel-size > 1`), an additional coordinator process manages load balancing across DP ranks and coordinates synchronized forward passes for MoE models.
+  98: 
+  99: There is **1 DP coordinator process** (only when data parallelism is enabled).
+ 100: 
+ 101: The code can be found in [vllm/v1/engine/coordinator.py](../../vllm/v1/engine/coordinator.py).
+ 102: 
+ 103: ### Process Count Summary
+ 104: 
+ 105: For a deployment with `N` GPUs, `TP` tensor parallel size, `DP` data parallel size, and `A` API server count:
+ 106: 
+ 107: | Process Type | Count | Notes |
+ 108: | - | - | - |
+ 109: | API Server | `A` (default `DP`) | Handles HTTP requests and input processing |
+ 110: | Engine Core | `DP` (default 1) | Scheduler and KV cache management |
+ 111: | GPU Worker | `N` (= `DP x PP x TP`) | One per GPU, executes model forward passes |
+ 112: | DP Coordinator | 1 if `DP > 1`, else 0 | Load balancing across DP ranks |
+ 113: | **Total** | **`A + DP + N` (+ 1 if DP > 1)** | |
+ 114: 
+ 115: For example, a typical single-node deployment with 4 GPUs (`vllm serve -tp=4`) has:
+ 116: 
+ 117: - 1 API server + 1 engine core + 4 GPU workers = **6 processes**
+ 118: 
+
+=== docs/design/mm_processing.md (L35-L151) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  35: ## Processor Output Caching
+  36: 
+  37: Some HF processors, such as the one for Qwen2-VL, are [very slow](https://github.com/vllm-project/vllm/issues/9238). To alleviate this problem, we cache the multi-modal outputs of HF processor to avoid processing the same multi-modal input (e.g. image) again.
+  38: 
+  39: When new data is passed in, we first check which items are in the cache, and which ones are missing. The missing items are passed into the HF processor in a single batch and cached, before being merged with the existing items in the cache.
+  40: 
+  41: ## Speeding Up Multi‑Modal Data Processing
+  42: 
+  43: ### Fused Normalisation on the Device
+  44: 
+  45: To accelerate the multi‑modal data pipeline (decoding, resizing, normalisation, and rescaling), we offload the **normalisation and rescaling** steps from the CPU to the device and optimises data movement.
+  46: 
+  47: #### Fusing Normalisation and Rescaling on the GPU
+  48: 
+  49: Traditionally, the CPU would divide pixel values by 255, then subtracts the mean and divides by the standard deviation. We fuse these steps into a single per-channel affine transform on the device.
+  50: 
+  51: `FusedMMInputNorm` dispatches to `fused_mm_input_norm_triton` on CUDA, which applies:
+  52: 
+  53:     y = x * weight[c] + bias[c]
+  54:       = (x * rescale_factor - image_mean[c]) / image_std[c]
+  55: 
+  56: with:
+  57: 
+  58:     weight[c] = rescale_factor / image_std[c]
+  59:     bias[c]   = -image_mean[c] / image_std[c]
+  60: 
+  61: The kernel accepts `uint8`, `float16`, `bfloat16` and `float32` inputs. The `uint8` path is the primary fast path: raw bytes travel to the device unprocessed, and the rescale factor is folded into `weight` — no separate divide-by-255 step. Compute is always done in fp32 inside the kernel.
+  62: 
+  63: #### Optimized Data Path
+  64: 
+  65:     Before: CPU decode → CPU resize → CPU rescale (÷255) → CPU normalize
+  66:             → cast to bf16 → PCIe (2 B/elem) → GPU
+  67: 
+  68:     After:  CPU decode → CPU resize → uint8 pixel_values
+  69:             → PCIe (1 B/elem) → GPU fused affine (fp32 compute) → bf16
+  70: 
+  71: The transfer path **Entrypoint (API server / offline LLM) → Engine Core(scheduler + workers) → Device Memory** stays in `uint8`. On the device,`fused_mm_input_norm_triton` computes in fp32 internally and writes the requested `visual_dtype` (a per-call argument to `forward_*`, commonly `bf16`) directly, without materialising a global fp32 intermediate.
+  72: 
+  73: #### Toggle: `mm_device_do_normalize`
+  74: 
+  75: GPU-side fusion is controlled by `multimodal_config.mm_device_do_normalize`:
+  76: 
+  77: - When `True`, normalisation and rescaling are done on the GPU using the `FusedMMInputNorm` layer; when `False`, we fall back to the old CPU‑side path.
+  78: - The flag is **enabled by default** for all models that support it.
+  79: - Currently, it’s on by default for these architectures:
+  80: 
+  81: | name                       | Architecture                                  | Example HF Models                                     |
+  82: | -------------------------- | --------------------------------------------- | ----------------------------------------------------- |
+  83: | `clip`                     | `CLIPModel`                                   | `openai/clip-vit-base-patch32`, etc.                  |
+  84: | `colqwen3`                 | `ColQwen3`                                    | `TomoroAI/tomoro-colqwen3-embed-4b`, etc.             |
+  85: | `cosmos3-edge`             | `Cosmos3EdgeForConditionalGeneration`         | `nvidia/Cosmos3-Edge`                                 |
+  86: | `deepseek-ocr`             | `DeepseekOCRForCausalLM`                      | `deepseek-ai/DeepSeek-OCR`                            |
+  87: | `deepseek-v4`              | `DeepseekV4ForConditionalGeneration`          | `deepseek-ai/DeepSeek-V4-Flash-Vision-Exp`            |
+  88: | `deepseek-v4.1`            | `DeepseekV41ForCausalLM`                      | `deepseek-ai/DeepSeek-V4.1-Flash`                     |
+  89: | `diffusiongemma`           | `DiffusionGemmaForConditionalGeneration`      | `google/diffusiongemma-26B-A4B-it`                    |
+  90: | `dots-ocr`                 | `DotsOCRForCausalLM`                          | `rednote-hilab/dots.ocr`                              |
+  91: | `eagle2.5-vl`              | `Eagle2_5_VLForConditionalGeneration`         | `nvidia/Eagle2.5-8B`                                  |
+  92: | `embeddinggemma-2`         | `EmbeddingGemma2Model`                        | `google/embeddinggemma-2`                             |
+  93: | `gemma-3`                  | `Gemma3ForConditionalGeneration`              | `google/gemma-3-4b-it`, etc.                          |
+  94: | `gemma-4`                  | `Gemma4ForConditionalGeneration`              | `google/gemma-4-E2B-it`, etc.                         |
+  95: | `glm-4v`                   | `Glm4vForConditionalGeneration`               | `zai-org/GLM-4.1V-9B-Thinking`, etc.                  |
+  96: | `glm-ocr`                  | `GlmOcrForConditionalGeneration`              | `zai-org/GLM-OCR`                                     |
+  97: | `h2ovl`                    | `H2OVLChatModel`                              | `h2oai/h2ovl-mississippi-800m`, etc.                  |
+  98: | `idefics3`                 | `Idefics3ForConditionalGeneration`            | `HuggingFaceM4/Idefics3-8B-Llama3`, etc.              |
+  99: | `intern-s1-pro`            | `InternS1ProForConditionalGeneration`         | `internlm/Intern-S1-Pro`                              |
+ 100: | `intern-s2-mobius`         | `InternS2MobiusForConditionalGeneration`      | `internlm/Intern-S2-Mobius`                           |
+ 101: | `internvl`                 | `InternVLChatModel`                           | `OpenGVLab/InternVL3-1B`, etc.                        |
+ 102: | `kimi-k2.5`                | `KimiK25ForConditionalGeneration`             | `moonshotai/Kimi-K2.5`, etc.                          |
+ 103: | `kimi-k3`                  | `KimiK3ForConditionalGeneration`              | `moonshotai/Kimi-K3`                                  |
+ 104: | `lfm3-vl`                  | `Lfm3VlForConditionalGeneration`              | `LiquidAI/LFM3-VL-2B`                                 |
+ 105: | `llama-4`                  | `Llama4ForConditionalGeneration`              | `meta-llama/Llama-4-Scout-17B-16E-Instruct`, etc.     |
+ 106: | `llama-nemotron-nano-vl`   | `Llama_Nemotron_Nano_VL`                      | `nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1`             |
+ 107: | `llama-nemotron-vl-embed`  | `LlamaNemotronVLForEmbedding`                 | `nvidia/llama-nemotron-embed-vl-1b-v2`                |
+ 108: | `llama-nemotron-vl-rerank` | `LlamaNemotronVLForSequenceClassification`    | `nvidia/llama-nemotron-rerank-vl-1b-v2`               |
+ 109: | `llava`                    | `LlavaForConditionalGeneration`               | `llava-hf/llava-1.5-7b-hf`, etc.                      |
+ 110: | `llava-next`               | `LlavaNextForConditionalGeneration`           | `llava-hf/llava-v1.6-mistral-7b-hf`, etc.             |
+ 111: | `llava-next-video`         | `LlavaNextVideoForConditionalGeneration`      | `llava-hf/LLaVA-NeXT-Video-7B-hf`, etc.               |
+ 112: | `llava-onevision`          | `LlavaOnevisionForConditionalGeneration`      | `llava-hf/llava-onevision-qwen2-0.5b-ov-hf`, etc.     |
+ 113: | `mistral3`                 | `Mistral3ForConditionalGeneration`            | `mistralai/Mistral-Small-3.2-24B-Instruct-2506`, etc. |
+ 114: | `mistral_contrastive`      | `MistralContrastiveModel`                     | `mistralai/Mistral-Multimodal-Embed-1B`               |
+ 115: | `nano-nemotron-vl`         | `NemotronH_Nano_VL_V2`                        | `nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16`          |
+ 116: | `nano-nemotron-omni`       | `NemotronH_Nano_Omni_Reasoning_V3`            | `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-NVFP4` |
+ 117: | `nemotron-omni`            | `NemotronH_Omni_Reasoning_V3`                 | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4` |
+ 118: | `nemotron-parse`           | `NemotronParseForConditionalGeneration`       | `nvidia/NVIDIA-Nemotron-Parse-2.0`, etc.              |
+ 119: | `opencua`                  | `OpenCUAForConditionalGeneration`             | `xlangai/OpenCUA-7B`                                  |
+ 120: | `qwen2-vl`                 | `Qwen2VLForConditionalGeneration`             | `Qwen/Qwen2-VL-2B-Instruct`, etc.                     |
+ 121: | `qwen2.5-omni`             | `Qwen2_5OmniThinkerForConditionalGeneration`  | `Qwen/Qwen2.5-Omni-3B`, etc.                          |
+ 122: | `qwen2.5-vl`               | `Qwen2_5_VLForConditionalGeneration`          | `Qwen/Qwen2.5-VL-3B-Instruct`, etc.                   |
+ 123: | `qwen3-omni`               | `Qwen3OmniMoeThinkerForConditionalGeneration` | `Qwen/Qwen3-Omni-30B-A3B-Instruct`, etc.              |
+ 124: | `qwen3-vl`                 | `Qwen3VLForConditionalGeneration`             | `Qwen/Qwen3-VL-4B-Instruct`, etc.                     |
+ 125: | `qwen3-vl-moe`             | `Qwen3VLMoeForConditionalGeneration`          | `Qwen/Qwen3-VL-30B-A3B-Instruct`, etc.                |
+ 126: | `qwen3.5`                  | `Qwen3_5ForConditionalGeneration`             | `Qwen/Qwen3.5-0.8B`, etc.                             |
+ 127: | `qwen3.5-moe`              | `Qwen3_5MoeForConditionalGeneration`          | `Qwen/Qwen3.5-35B-A3B`, etc.                          |
+ 128: | `qwen4-exp`                | `Qwen4ExpForConditionalGeneration`            | `Qwen/Qwen3.8-Flash-Next`                             |
+ 129: | `siglip`                   | `SiglipModel`                                 | `google/siglip-base-patch16-224`, etc.                |
+ 130: | `skyworkr1v`               | `SkyworkR1VChatModel`                         | `Skywork/Skywork-R1V-38B`                             |
+ 131: | `smolvlm`                  | `SmolVLMForConditionalGeneration`             | `HuggingFaceTB/SmolVLM2-2.2B-Instruct`, etc.          |
+ 132: | `unlimited-ocr`            | `UnlimitedOCRForCausalLM`                     | `baidu/Unlimited-OCR`, etc.                           |
+ 133: 
+ 134: #### Key Properties and Gains
+ 135: 
+ 136: - **CPU offload & 50% PCIe savings** — normalisation/rescaling leaves the CPU entirely; sending `uint8` (1 byte) instead of `bf16` (2 bytes) halves transfer volume.
+ 137: - **Single-pass fusion** — `y = x * weight[c] + bias[c]` in one kernel launch via `fused_mm_input_norm_triton`; input is read in its native dtype (`uint8`).
+ 138: - **float32 compute for free** — arithmetic runs in fp32 inside the kernel regardless of I/O dtypes. Accuracy matches fp32, with no extra bandwidth: intermediates stay in registers, and no global fp32 tensor is materialised.
+ 139: - **Preallocated output with batch-dim padding** — callers can pass a larger buffer; only the leading `N` rows are written, so buffers are reusable across calls.
+ 140: 
+ 141: #### Resizing on the Device (Nemotron VL)
+ 142: 
+ 143: With `mm_device_do_normalize`, most models still resize images and video frames on the CPU, in `uint8`. Nemotron VL models (`NemotronH_Nano_VL_V2` and the Nemotron Omni architectures above) can resize them on the GPU instead, with [CV-CUDA](https://github.com/CVCUDA/CV-CUDA). This is opt-in and needs CV-CUDA, which the `cvcuda` extra installs (`cvcuda-cu13`, or `cvcuda-cu12` for vLLM built with CUDA 12):
+ 144: 
+ 145: ```bash
+ 146: pip install "vllm[cvcuda]"
+ 147: vllm serve nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-NVFP4 \
+ 148:     --trust-remote-code --mm-processor-kwargs '{"device_resize": true}'
+ 149: ```
+ 150: 
+ 151: The API server then sends the decoded `uint8` pixels at their source resolution. On the GPU, CV-CUDA resizes them (bicubic, antialiased, `uint8` in and out) and reformats them to NCHW; `FusedMMInputNorm` then casts, rescales and normalizes them exactly as it does for the CPU path. This covers dynamic-resolution images and video frames. The pixels are uploaded on a stream of their own, so the upload does not wait for the steps already queued on the model's stream; the resize kernels are queued on the model's stream after it. CV-CUDA's scratch buffer is capped at 512 MiB and reserved during the startup memory profile.
+
+=== docs/design/shm_tensor_arena.md (L16-L92) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  16: ## TL;DR
+  17: 
+  18: `MessageQueue.enqueue` already avoids copying CPU tensor bytes into the pickle
+  19: stream: `_reduce_tensor` emits each tensor as a protocol-5 out-of-band
+  20: `PickleBuffer`, and large payloads are published to the local readers over a
+  21: ZMQ socket. That removed the dominant cost of the older *in-band* path — the
+  22: per-tensor `pickle` serialize (see [History](#history-the-in-band-pickle-era)).
+  23: 
+  24: Two costs remain for a large multimodal `pixel_values` tensor on a TP=N worker:
+  25: 
+  26: 1. **N transport copies.** On the overflow (large-payload) path the out-of-band
+  27:    buffer is published to each of the N node-local readers via `send_multipart`,
+  28:    so the tensor bytes are moved once **per reader** by the transport — ~N×200 MB
+  29:    of host data motion for a payload the model needs exactly once.
+  30: 2. **A pageable H2D.** Each reader zero-copies a view over its received ZMQ
+  31:    frame, but that frame is ordinary pageable memory, so the reader's subsequent
+  32:    `cudaMemcpyAsync` to the GPU pays pageable-copy staging plus first-touch
+  33:    faults.
+  34: 
+  35: This change adds a slotted shared-memory **arena**: the writer does **one**
+  36: memcpy of the tensor into a free slot; every reader takes a **zero-copy view**
+  37: of the same slot (no per-reader transport copy); and the mapping is
+  38: `cudaHostRegister`-pinned so the H2D is a true DMA. Net for a 200 MB image on
+  39: TP=4: **1 copy + a pinned DMA** instead of **4 transport copies + a pageable
+  40: H2D**. Small tensors, non-contiguous tensors, and arena exhaustion all fall
+  41: through to the existing `_reduce_tensor` path unchanged.
+  42: 
+  43: ## Scope of the win (and what still needs measuring)
+  44: 
+  45: The arena is an **incremental** improvement layered on the out-of-band channel,
+  46: not a from-scratch fix — the out-of-band channel already eliminated the single
+  47: largest cost (the serialize copy). The benefit that remains is:
+  48: 
+  49: - **N→1 copies**, which grows with TP degree (no gain at TP=1), and
+  50: - the **pinned vs. pageable H2D**, which shows up as reader-side H2D latency.
+  51: 
+  52: > **The benchmarks in [§4](#4-validation) were measured against the *in-band
+  53: > pickle* baseline that predates `_reduce_tensor`**, where the dominant cost was
+  54: > the serialize copy. They are retained as motivation and as an upper bound. The
+  55: > incremental improvement of the arena *over the current out-of-band path on
+  56: > `main`* is smaller and has **not yet been re-measured**; that A/B (arena vs.
+  57: > oob, same seeded workload) is the outstanding validation item before this is
+  58: > merge-ready.
+  59: 
+  60: ## 1. Where it bites
+  61: 
+  62: Any multimodal model served with `--tensor-parallel-size > 1` through the
+  63: multiproc executor. The `rpc_broadcast_mq` `MessageQueue`
+  64: (`v1/executor/multiproc_executor.py`) carries scheduler output — including the
+  65: raw preprocessed `pixel_values` — from the EngineCore to every TP worker each
+  66: step. Images at native resolution reach tens to hundreds of MB (a ~4k×4k image
+  67: is ~200 MB as bf16 patches). The out-of-band channel keeps those bytes out of
+  68: the pickle stream, but on the overflow path they are still published **once per
+  69: node-local reader**, and each reader's H2D is from **pageable** memory. The
+  70: per-reader copy cost scales with TP degree; the pinning cost is a fixed per-image
+  71: tax on the reader H2D. Latency-sensitive (interactive) serving makes the residual
+  72: visible in TTFT and, via head-of-line blocking, in the end-to-end latency of
+  73: *other* requests.
+  74: 
+  75: ### History: the in-band-pickle era
+  76: 
+  77: Before `_reduce_tensor`, `MessageQueue.enqueue` pickled the whole payload —
+  78: including tensor bytes — because `torch.Tensor.__reduce_ex__` does not emit
+  79: protocol-5 out-of-band buffers. A ~200 MB tensor was byte-copied into the pickle
+  80: stream on the engine (`THPStorage_writeFileRaw`, ~6.5 ms/MB → ~1.3 s), *inside*
+  81: the EngineCore step loop, so all GPUs on the worker went idle for **0.9–1.3 s per
+  82: large image** (the vision-encoder compute for the same image is 50–90 ms →
+  83: transport dominated compute ~15:1); each reader then paid a full `pickle.loads`
+  84: byte-copy. Per 200 MB image on TP=4 that was ~1.8 GB of host data motion.
+  85: 
+  86: The `_reduce_tensor` out-of-band channel removed the serialize copy (and the
+  87: per-reader `pickle.loads` copy on the zero-copy ZMQ-frame path). Note that
+  88: merely raising `VLLM_MQ_MAX_CHUNK_BYTES_MB` (ring vs. socket path) did **not**
+  89: help in the in-band era: the serialize ran before the ring-vs-socket branch, so
+  90: it was common to both — a negative result that pinned the real cost on the
+  91: byte-copies, not the transport choice.
+  92: 
+
+=== docs/design/shm_tensor_arena.md (L226-L273) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 226: ## 3. Configuration
+ 227: 
+ 228: A single CLI flag toggles the arena; the slot count/size and divert threshold
+ 229: are internal constants (no env vars).
+ 230: 
+ 231: | Flag (`ParallelConfig` field) | Default | Meaning |
+ 232: | --- | --- | --- |
+ 233: | `--enable-shm-tensor-arena` / `--disable-shm-tensor-arena` (`enable_shm_tensor_arena`) | **off** | Opt in to route large CPU tensors through the arena (reserves slots in `/dev/shm`). Off = the out-of-band `_reduce_tensor` path only, identical to stock behavior. |
+ 234: 
+ 235: Internal constants in `shm_tensor_arena.py`: **8 slots × 256 MB**; tensors larger
+ 236: than a slot, or smaller than the **8 MB** divert threshold, take the out-of-band
+ 237: `_reduce_tensor` path.
+ 238: 
+ 239: ## 4. Validation
+ 240: 
+ 241: > **Baseline caveat.** The A/B numbers below were collected against the *in-band
+ 242: > pickle* path that predates `_reduce_tensor`. They quantify the arena vs. that
+ 243: > older baseline (an upper bound), **not** the arena vs. the current out-of-band
+ 244: > path. The current-`main` oob baseline would land between the "stock" and
+ 245: > "arena + pinning" rows; measuring exactly where is the open item.
+ 246: 
+ 247: 1. **Unit tests** (`tests/distributed/test_shm_broadcast.py`): byte-exact
+ 248:    zero-copy round-trips (incl. bf16/fp8), slot lifecycle (no reuse until every
+ 249:    reader releases; exhaustion / oversize / non-contiguous fall back to the
+ 250:    out-of-band path), event-gated release on the pinned path, `_ArenaPickler` ⊕
+ 251:    `_reduce_tensor` composition, and an end-to-end `MessageQueue` broadcast
+ 252:    through forked processes. (Historical microbenchmark: enqueue of a 199 MB
+ 253:    payload took **66.7 ms** vs ~1275 ms for the old in-band serialize.)
+ 254: 2. **Same-seed A/B** (baseline = in-band pickle, pre-`_reduce_tensor`), interactive
+ 255:    multimodal workload, uncapped input images, TP=4 ×2 workers on one 8-GPU node,
+ 256:    low qps so individual images decompose cleanly (~1.2k aligned requests):
+ 257: 
+ 258:    | TTFT (ms) | p50 | p90 | p99 | max | >1 s | >1.5 s |
+ 259:    | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+ 260:    | in-band pickle (old baseline) | 93 | 401 | 1321 | 2139 | 30 | 9 |
+ 261:    | + bigger MQ chunk (config lever) | 91 | 368 | 1287 | 2027 | 22 | 5 |
+ 262:    | **arena + pinning** | **89** | **241** | **862** | **1375** | **7** | **0** |
+ 263: 
+ 264:    p50 unchanged → `reducer_override` adds no measurable overhead when no large
+ 265:    tensor is present.
+ 266: 3. **Per-image stall** (CUDA-level all-GPU idle gap around the pixel H2D), vs the
+ 267:    in-band baseline: 192 MB image 1318 ms → 681 ms (arena only) → **351 ms class**
+ 268:    (arena + pinning); vision-encoder compute for the same image is ~80 ms.
+ 269: 4. **Outstanding — arena vs. out-of-band on `main`.** Re-run the same seeded A/B
+ 270:    with the baseline set to current `main` (i.e. `_reduce_tensor` on, arena off
+ 271:    via `--disable-shm-tensor-arena`) vs. arena on, to quantify the incremental N→1
+ 272:    copy + pinning gain at TP=4 (and ideally TP=2/8 to show the copy-count scaling).
+ 273: 
+
+=== docs/features/multimodal_inputs.md (L900-L1080) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 900: | `opencv` (default) | CPU | OpenCV-based decoder |
+ 901: | `torchcodec` | CPU | TorchCodec (PyTorch-native) decoder |
+ 902: | `pynvvideocodec` | GPU | NVIDIA PyNvVideoCodec decoder |
+ 903: | `deepstream` | GPU | NVIDIA DeepStream decoder |
+ 904: 
+ 905: The two CPU backends are ultimately backed by FFmpeg. `torchcodec` lets you
+ 906: choose which FFmpeg version is used while `opencv` relies on whichever
+ 907: FFmpeg build it was linked against.
+ 908: 
+ 909: Select the backend by passing the `backend` parameter via `--media-io-kwargs`:
+ 910: 
+ 911: ```bash
+ 912: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+ 913:   --media-io-kwargs '{"video": {"backend": "torchcodec"}}'
+ 914: ```
+ 915: 
+ 916: **TorchCodec-specific parameters:**
+ 917: 
+ 918: The following parameters only apply to the `torchcodec` backend:
+ 919: 
+ 920: - `num_ffmpeg_threads`: Number of FFmpeg decoding threads. `0` (default) relies
+ 921:   on the FFmpeg default, which is `min(cpu_count + 1, 16)`. This allows you to
+ 922:   control thread over-subscription.
+ 923: - `seek_mode`: Seek mode for the decoder. `"exact"` (default) guarantees
+ 924:   frame-accurate sampling by scanning the file when the decoder is created.
+ 925:   `"approximate"` skips that scan for faster decoder creation, at the cost of
+ 926:   relying on the file's metadata (which may yield less accurate seeking).
+ 927: 
+ 928: ```bash
+ 929: # Example: TorchCodec with approximate seek mode and 4 FFmpeg threads
+ 930: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+ 931:   --media-io-kwargs '{"video": {"backend": "torchcodec", "seek_mode": "approximate", "num_ffmpeg_threads": 4}}'
+ 932: ```
+ 933: 
+ 934: **PyNvVideoCodec-specific parameters:**
+ 935: 
+ 936: - `hw_decoders`: Maximum number of concurrent hardware decoder slots retained
+ 937:   by each API server process. It must be a positive integer and defaults to `2`,
+ 938:   which is the recommended starting point for concurrent video workloads.
+ 939:   Because vLLM reserves GPU memory for these slots at startup, this value cannot
+ 940:   be overridden per request. Benchmark before increasing it because each
+ 941:   additional slot increases the GPU memory reservation.
+ 942: - `keyframe_sampling`: Unset by default, which keeps uniform sampling. Set it
+ 943:   to `"nearest"` to replace each uniform frame position with the closest
+ 944:   keyframe, keeping distinct frames in chronological order; if a video has too
+ 945:   few keyframes, it falls back to uniform positions for that video.
+ 946: 
+ 947: ```bash
+ 948: # Example: explicitly use the recommended 2 hardware decoders
+ 949: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+ 950:   --media-io-kwargs '{"video": {"backend": "pynvvideocodec", "hw_decoders": 2}}'
+ 951: ```
+ 952: 
+ 953: To sample the keyframes nearest to the uniform frame positions:
+ 954: 
+ 955: ```bash
+ 956: vllm serve Qwen/Qwen3-VL-8B-Instruct \
+ 957:   --media-io-kwargs '{"video": {"backend": "pynvvideocodec", "keyframe_sampling": "nearest"}}' \
+ 958:   --mm-ipc-gpu-memory-gb 1
+ 959: ```
+ 960: 
+ 961: #### Video Frame Recovery
+ 962: 
+ 963: For improved robustness when processing potentially corrupted or truncated video files, vLLM supports optional frame recovery using a dynamic window forward-scan approach. When enabled, if a target frame fails to load during sequential reading, the next successfully grabbed frame (before the next target frame) will be used in its place.
+ 964: 
+ 965: To enable video frame recovery, pass the `frame_recovery` parameter via `--media-io-kwargs`:
+ 966: 
+ 967: ```bash
+ 968: # Example: Enable frame recovery
+ 969: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+ 970:   --media-io-kwargs '{"video": {"frame_recovery": true}}'
+ 971: ```
+ 972: 
+ 973: **Parameters:**
+ 974: 
+ 975: - `frame_recovery`: Boolean flag to enable forward-scan recovery. When `true`, failed frames are recovered using the next available frame within the dynamic window (up to the next target frame). Default is `false`.
+ 976: 
+ 977: **How it works:**
+ 978: 
+ 979: 1. The system reads frames sequentially
+ 980: 2. If a target frame fails to grab, it's marked as "failed"
+ 981: 3. The next successfully grabbed frame (before reaching the next target) is used to recover the failed frame
+ 982: 4. This approach handles both mid-video corruption and end-of-video truncation
+ 983: 
+ 984: Works with common video formats like MP4 when using OpenCV backends.
+ 985: 
+ 986: #### GPU Video Decoding with PyNvVideoCodec (NVDEC)
+ 987: 
+ 988: The `pynvvideocodec` backend uses NVIDIA NVDEC to decode the sampled video
+ 989: frames on the GPU before copying them into host memory for multimodal
+ 990: preprocessing. For workloads with large videos and relatively light inference,
+ 991: such as video tagging, this can alleviate bottlenecks in CPU-based video
+ 992: decoders.
+ 993: 
+ 994: !!! tip
+ 995:     [CUDA Multi-Process Service (MPS)](https://docs.nvidia.com/deploy/mps/quick-start.html)
+ 996:     is recommended for the best performance with this backend, but not
+ 997:     required. Video decoding runs in the API server processes while model
+ 998:     serving runs in the engine process, so multiple CUDA processes share the
+ 999:     same GPU; MPS lets them run on it concurrently instead of time-slicing.
+1000:     To use it, start MPS before starting vLLM.
+1001: 
+1002: You must also set a positive `--mm-ipc-gpu-memory-gb` value to reserve VRAM for
+1003: video decoding. vLLM carves this budget out of the memory available to the KV
+1004: cache and uses it to bound concurrent frontend decode allocations. If the
+1005: budget is exhausted, decode work waits instead of consuming the engine's VRAM
+1006: headroom and potentially causing an out-of-memory error while serving requests.
+1007: 
+1008: Select the backend with an environment variable and specify a workload-appropriate
+1009: VRAM budget. For example, to reserve 1 GiB:
+1010: 
+1011: ```bash
+1012: export VLLM_VIDEO_LOADER_BACKEND=pynvvideocodec
+1013: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+1014:   --mm-ipc-gpu-memory-gb 1
+1015: ```
+1016: 
+1017: Alternatively, select it with `--media-io-kwargs`:
+1018: 
+1019: ```bash
+1020: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+1021:   --media-io-kwargs '{"video": {"backend": "pynvvideocodec"}}' \
+1022:   --mm-ipc-gpu-memory-gb 1
+1023: ```
+1024: 
+1025: Choose a budget large enough for the largest sampled video that a single API
+1026: server process must decode. When using multiple API server processes, vLLM
+1027: divides the configured budget evenly among them.
+1028: 
+1029: For streaming video sources, use the DeepStream backend instead.
+1030: 
+1031: #### GPU Video Decoding with DeepStream (NVDEC)
+1032: 
+1033: By default vLLM decodes video on the CPU. On NVIDIA GPUs you can instead decode
+1034: directly on the hardware video engine (NVDEC) with the DeepStream backend, which
+1035: keeps decoding off the CPU and can significantly increase video throughput. It
+1036: is the recommended GPU backend for streaming video sources.
+1037: 
+1038: Install the backend (Linux x86-64 only):
+1039: 
+1040: ```bash
+1041: pip install vllm[deepstream]
+1042: ```
+1043: 
+1044: The pip wheel bundles the DeepStream libraries but still relies on a few system
+1045: packages that pip cannot install. On Ubuntu:
+1046: 
+1047: ```bash
+1048: apt-get install -y \
+1049:   gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+1050:   gstreamer1.0-plugins-bad gstreamer1.0-libav \
+1051:   python3-gi python3-gst-1.0 libv4l-0 cuda-libraries-13-0
+1052: ```
+1053: 
+1054: Select the backend either with an environment variable:
+1055: 
+1056: ```bash
+1057: export VLLM_VIDEO_LOADER_BACKEND=deepstream
+1058: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct
+1059: ```
+1060: 
+1061: or per request via `--media-io-kwargs`:
+1062: 
+1063: ```bash
+1064: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+1065:   --media-io-kwargs '{"video": {"backend": "deepstream"}}'
+1066: ```
+1067: 
+1068: **Parameters:**
+1069: 
+1070: - `pool_size`: Number of GPU decode workers in the process-wide decode pool
+1071:   (clamped to `[1, 16]`). When unset it defaults to
+1072:   `VLLM_MEDIA_LOADING_THREAD_COUNT` (default `8`). The pool is a singleton, so
+1073:   the first request's value wins.
+1074: 
+1075: ```bash
+1076: # Example: 12 decode workers
+1077: vllm serve Qwen/Qwen3-VL-30B-A3B-Instruct \
+1078:   --media-io-kwargs '{"video": {"backend": "deepstream", "pool_size": 12}}'
+1079: ```
+1080: 

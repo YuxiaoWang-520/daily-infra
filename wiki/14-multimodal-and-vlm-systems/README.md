@@ -1,9 +1,9 @@
 ---
 chapter: "14-multimodal-and-vlm-systems"
 title: "第 14 章：多模态与长视频 VLM 推理与训练系统"
-status: active
-published_sections: 3
-planned_sections: 1
+status: completed
+published_sections: 4
+planned_sections: 0
 ---
 
 # 第 14 章：多模态与长视频 VLM 推理与训练系统
@@ -36,7 +36,7 @@ flowchart LR
 | `14.01` | 已发布 | [多模态 VLM 推理异构流水与编码缓存：视觉 Encoder、动态分辨率 Token 打包与 Encoder-Prefill-Decode（EPD）分离怎样协调？](01-vlm-inference-pipeline-and-epd/README.md) | Naive Dynamic Resolution、`2×2` Patch Merger、`cu_seqlens`、占位符切片、`EncoderCacheManager`、`ECConnector`、EPD 分离与 IRP | `01.01`、`02.07`、`04.03`、`04.05`、`04.06`、`04.08` |
 | `14.02` | 已发布 | [长视频与高帧率流式 VLM 怎样通过时间采样、M-RoPE、Token 剪枝与多模态 KV Cache 突破显存墙？](02-long-video-and-streaming-vlm/README.md) | 动态 FPS、3D Conv Tube、M-RoPE、`EVS`/`VidCom2`、`MultiModalPruner`、`StreamingVLM`、`ReKV` | `14.01`、`13.01` |
 | `14.03` | 已发布 | [多模态 VLM 分布式训练怎样解决视觉塔与语言塔异构、样本模态不均与变长序列 Packing 问题？](03-vlm-distributed-training-and-packing/README.md) | 异构 PP/TP 切分、DP 模态负载均衡、打包 `cu_seqlens`、冻结／解冻梯度同步 | `05.05`、`07.03`、`14.01` |
-| `14.04` | 规划中 | 多模态推理服务上线时，怎样定位和消除图像／视频解码 CPU 瓶颈、P0/P1 缓存漂移与突发编码 OOM？ | 媒体解码异步流水、`mm_processor_cache` 漂移、编码预算限流、TTFT 拆解排障 | `07.01`、`12.04`、`14.01` |
+| `14.04` | 已发布 | [多模态推理服务上线时，怎样定位和消除图像／视频解码 CPU 瓶颈、P0/P1 缓存漂移与突发编码 OOM？](04-vlm-serving-media-io-and-oom/README.md) | 媒体解码异步流水、`mm_processor_cache` P0/P1 漂移、`encoder_cache_size`／`mm_ipc_gpu_memory_gb` 限流、TTFT 拆解排障 | `07.01`、`12.04`、`14.01` |
 
 ## 本章核心机制与取舍对照
 
@@ -50,6 +50,8 @@ flowchart LR
 | **StreamingVLM 紧凑窗 vs. ReKV 卸载检索** | 突破无限／小时级视频流的 KV 显存墙与 RoPE 分布外崩坏 | 连续实时解说选 `Sink+Window+Contiguous 3D RoPE`；随机历史 QA 选滑窗卸载+层内均值检索 | StreamingVLM 丢弃早期视觉细节；ReKV 需承担 `4–19 GB/h` 卸载带宽与秒级 QA 回载延迟 | `14.02` |
 | **异构并行网格 + 冻结感知 PP + 批重排** | 解决 ViT／LLM 并行尺度失配、冻结反向气泡与样本长尾拖慢 DP/1F1B | 模块间满足 `(DP_lm*M) % DP_enc == 0`；批内 LPT 需损失可交换；按 $F_l+B_{wl}[\neg f]+B_{dl}p$ 切分 | 非共置跨网格存在 Bridge P2P 延迟；冻结策略切换后需重新切分阶段；`MimoModel` 在 `Megatron-LM` 仍属实验性 | `14.03` |
 | **双空间 `THD` Packing + 零锚点／部分参与补偿** | 兼顾 ViT 双向与 LLM 因果边界，防止纯文本微批引发 DDP 死锁或梯度缩水 | 截断后必须同步 `clamp+去重` `cu_seqlens` 并同步视觉留存长度；纯 `SUM/N_global` 下不叠加 $D_{\text{vis}}/k$ | 开启 `--mimo-encoder-ddp-overlap` 时仍要求所有编码器 rank 每微批执行反向 | `14.03` |
+| **GPU 融合归一化 + `ShmTensorArena` + `pynvvideocodec` 门控** | 缓解 `_mm_executor(1)` 序列化与解码 CPU/PCIe 瓶颈并隔离前端 VRAM 争抢 | `mm_device_do_normalize=True` 仅传 `uint8`；NVDEC 设 `--mm-ipc-gpu-memory-gb` 与 `3×` 租约 | `pynvvideocodec` 按 `A` 倍进程数占用 `~1.8 GiB` CUDA 上下文；`ShmTensorArena` 属实验性且仅限同机多 TP | `14.04` |
+| **镜像 LRU 批量失效 + 编码预算剖析** | 避免 P0/P1 多哈希漂移乒乓活锁，拦截多图突发 OOM | 单 API 或外部 LB 下启用镜像 LRU/SHM；保持开启 `profile_encoder_cache` 与 `--limit-mm-per-prompt` | 多 API / 内部 LB 多 DP 静默退化为 `processor_only`（内存 `×(A+DP)`）；`--skip-mm-profiling` 需手动调低 KV 水位 | `14.04` |
 
 ## 跨章衔接
 

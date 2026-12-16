@@ -1,0 +1,22 @@
+flowchart LR
+  subgraph P0["P0 前端进程 (API Server x A)"]
+    direction TB
+    MC["MediaConnector<br/>global_thread_pool (8线程)<br/>+ VLLM_MEDIA_CACHE"] --> GATE["解码门控 & 后端<br/>opencv(spawn隔离) / torchcodec<br/>pynvvideocodec(3x租约+池)"]
+    GATE --> MMEX["_mm_executor(max_workers=1)<br/>串行化保证 P0/P1 时序与 numba 安全"]
+    MMEX --> P0C["P0 发送端缓存<br/>LRU 影子(仅存大小) / SHM RingBuffer"]
+  end
+
+  subgraph IPC["进程间传输 (ZMQ / SHM)"]
+    direction TB
+    U8["mm_device_do_normalize=True<br/>仅传 uint8 (流量减半)"] --> ARENA["可选 ShmTensorArena (TP>1)<br/>8x256MB, 1写 + N零拷贝视图"]
+  end
+
+  subgraph P1["P1 核心与执行 (EngineCore x DP + Worker x TP)"]
+    direction TB
+    P1C["P1 接收端缓存<br/>LruKeyReplicatedReceiverCache<br/>miss 汇总全部 hash 抛 CacheMissError"] --> SCHED["Scheduler + MultiModalBudget<br/>EncoderCacheManager 引用计数 + FIFO"]
+    SCHED --> GPU["GPU Worker<br/>FusedMMInputNorm -> ViT -> LLM<br/>KV容量已扣除 mm_ipc_gpu_memory_gb"]
+  end
+
+  P0C -->|"LRU命中发 data=None<br/>SHM发句柄(addr,id,sig)"| IPC
+  IPC --> P1C
+  P1C -. "P0/P1 漂移: mm_cache_miss_hashes<br/>queue_mm_cache_invalidations 单次重发" .-> P0C

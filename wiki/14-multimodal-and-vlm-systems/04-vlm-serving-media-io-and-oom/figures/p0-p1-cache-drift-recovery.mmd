@@ -1,0 +1,17 @@
+sequenceDiagram
+  autonumber
+  participant Client as 客户端 / AsyncLLM
+  participant P0 as P0 前端 (BaseRenderer + SenderCache)
+  participant P1 as P1 引擎 (EngineCore + ReceiverCache)
+
+  Note over P0,P1: 初始状态：容量 C=100 MiB<br/>P0 影子=[imgA(40), imgB(40), imgC(20)]<br/>P1 实际=[imgB(40), imgD(60)]（imgA、imgC 已被淘汰）
+  Client->>P0: 请求携带 [imgA(40), imgC(20), imgB(40)]
+  P0->>P0: 影子缓存全部命中（仅存尺寸元数据）
+  P0->>P1: 发送 (imgA, None), (imgC, None), (imgB, None)
+  P1->>P1: get_and_update_features 遍历有序特征<br/>汇总全部缺失 hash: ["imgA", "imgC"]
+  P1-->>P0: EngineCoreOutput(finish_reason=ERROR,<br/>mm_cache_miss_hashes=["imgA", "imgC"])
+  P0->>P0: output_handler 调用 queue_mm_cache_invalidations<br/>下次预处理前批量 invalidate("imgA"), invalidate("imgC")
+  Client->>P0: 单次重发相同请求
+  P0->>P1: 仅重传 (imgA, 40MB), (imgC, 20MB)；imgB 仍发 None
+  P1->>P1: 淘汰 imgD(60)，存入 imgA、imgC 并命中 imgB
+  P1-->>Client: 1 次重试完成自愈，正常推理返回

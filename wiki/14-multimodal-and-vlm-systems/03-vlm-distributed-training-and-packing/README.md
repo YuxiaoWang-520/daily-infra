@@ -15,7 +15,7 @@ source_checked_at: "2026-12-15T11:02:00+08:00，固定 Megatron-LM main (9c48e97
 
 <!-- textbook-nav -->
 > 所属章节：[第 14 章：多模态与长视频 VLM 推理与训练系统](../README.md) ｜ 本节编号：`14.03` ｜ 发布日期：`2026-12-15`
-> 上一节：[14.02 长视频与高帧率流式 VLM](../02-long-video-and-streaming-vlm/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[14.02 长视频与高帧率流式 VLM](../02-long-video-and-streaming-vlm/README.md) ｜ 下一节：[14.04 多模态服务化媒体 I/O 排障与 OOM 防护](../04-vlm-serving-media-io-and-oom/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：把多模态视觉语言模型（VLM）放进纯文本 LLM 的同构 4D 并行训练框架里，会在模型、数据、序列打包和梯度同步四处同时失灵——轻量视觉塔（ViT）被强行套进大 `TP`/`PP` 产生通信与气泡双重浪费，冻结模块把原本均衡的阶段耗时彻底打歪，纯文本与高分辨率图文／视频混训拖垮数据并行（DP）和流水线并行（PP）的木桶上限，而纯文本微批跳过视觉层更会直接触发 DDP／FSDP 集体通信死锁或梯度缩水。现代生产与研究系统（如 `Megatron-LM` 多模态／实验性 `MimoModel`、`DistTrain`、`Cornstarch` 与 `Qwen2.5-VL`）通过四层协同解决这一矛盾：**① 解耦并按冻结感知代价切分异构网格**（视觉塔用小 `TP`/高 `DP` 或独立网格，按 $T_l = F_l + B_{wl}[\neg f] + B_{dl}p$ 均衡 1F1B 阶段）；**② 批内 LPT 与批间 1F1B 尾部置小重排**消除跨 rank 与跨微批长尾；**③ 视觉双向与语言因果双空间 `THD` Packing**，在占位符展开与截断后同步夹紧去重 `cu_seqlens`；**④ 零损失锚点与全局 per-token 归一化／部分参与补偿**保证混合模态梯度严格等价。
 

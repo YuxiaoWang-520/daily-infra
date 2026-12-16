@@ -1,0 +1,1185 @@
+=== vllm/config/multimodal.py (L383-L413) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 383:     mm_device_do_normalize: bool | None = True
+ 384:     """
+ 385:     Move the do_normalize computation in the mm preprocessing to before the ViT, 
+ 386:     and let the device do it, so that CPU computation can be saved.
+ 387:     """
+ 388:     mm_processor_cache_gb: float = Field(default=4, ge=0)
+ 389:     """The size (in GiB) of the multi-modal processor cache, which is used to
+ 390:     avoid re-processing past multi-modal inputs.
+ 391: 
+ 392:     This cache is duplicated for each API process and engine core process,
+ 393:     resulting in a total memory usage of
+ 394:     `mm_processor_cache_gb * (api_server_count + data_parallel_size)`.
+ 395: 
+ 396:     A single processed item larger than this budget is served uncached
+ 397:     (with a warning) instead of failing. Raise this value to cache such items.
+ 398: 
+ 399:     Set to `0` to disable this cache completely (not recommended)."""
+ 400:     mm_processor_cache_type: MMCacheType = "lru"
+ 401:     """Type of cache to use for the multi-modal preprocessor/mapper. If `shm`,
+ 402:     use shared memory FIFO cache. If `lru`, use mirrored LRU cache."""
+ 403:     mm_hasher_algorithm: MMHasherAlgorithm = "blake3"
+ 404:     """Hash algorithm to use for multi-modal input caching. Use `"sha256"` or
+ 405:     `"sha512"` for FIPS-compliant deployments."""
+ 406:     mm_shm_cache_max_object_size_mb: int = Field(default=128, ge=0)
+ 407:     """Size limit (in MiB) for each object stored in the multi-modal processor
+ 408:     shared memory cache. Only effective when `mm_processor_cache_type` is
+ 409:     `"shm"`."""
+ 410:     mm_shm_cache_buffer_name: str = Field(default_factory=_get_default_shm_name)
+ 411:     """Name of the shared memory buffer used by the multi-modal processor cache.
+ 412:     Only effective when `mm_processor_cache_type` is `"shm"`."""
+ 413:     mm_encoder_only: bool = False
+
+=== vllm/config/multimodal.py (L462-L509) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 462:     skip_mm_profiling: bool = False
+ 463:     """When enabled, skips multimodal memory profiling and only profiles with
+ 464:     language backbone model during engine initialization.
+ 465: 
+ 466:     This reduces engine startup time but shifts the responsibility to users for
+ 467:     estimating the peak memory usage of the activation of multimodal encoder and
+ 468:     embedding cache."""
+ 469:     video_pruning_rate: float | None = Field(default=None, ge=0.0, lt=1.0)
+ 470:     """Fraction of video tokens to prune from each video. Value sits in range
+ 471:     [0;1); pruning is enabled when it is greater than 0. The pruning algorithm
+ 472:     is selected by `video_pruning_method`.
+ 473:     """
+ 474:     video_pruning_method: VideoPruningMethod = "evs"
+ 475:     """Video token pruning algorithm applied when `video_pruning_rate` > 0:
+ 476:     - "evs": Efficient Video Sampling.
+ 477:     - "vidcom2": Video Compression Commander.
+ 478:     """
+ 479:     mm_tensor_ipc: MMTensorIPC = "direct_rpc"
+ 480:     """IPC (inter-process communication) method for multimodal tensors.
+ 481:     - "direct_rpc": Use msgspec serialization via RPC
+ 482:     - "torch_shm": Use torch.multiprocessing shared memory for zero-copy IPC
+ 483:     Defaults to "direct_rpc". """
+ 484:     allow_missing_mm_embeddings: bool = False
+ 485:     """Whether a pre-computed-embedding input may omit the `*_embeds` tensor.
+ 486: 
+ 487:     In an encode/prefill/decode (EPD) deployment the encoder instance publishes
+ 488:     embeddings through the EC connector. An EC consumer loads those embeddings
+ 489:     from the connector, while a KV consumer receives the resulting prompt KV
+ 490:     cache. Their requests only need the grid/size metadata that sizes the
+ 491:     placeholder range.
+ 492: 
+ 493:     Derived, not user-settable: `VllmConfig.__post_init__` sets this to True
+ 494:     on EC consumers, and on KV consumers unless `language_model_only` is set
+ 495:     without `enable_mm_embeds`. Everywhere else it stays False so that a request
+ 496:     which forgets its embeddings still fails fast in the frontend, with a clear
+ 497:     error, rather than deep inside the model."""
+ 498: 
+ 499:     mm_ipc_gpu_memory_gb: float = Field(default=0, ge=0)
+ 500:     """Amount of GPU memory (in GiB) sequestered on the engine's device for
+ 501:     GPU-side multimodal work in the API-server (frontend) process, such as
+ 502:     hardware video decoding.
+ 503: 
+ 504:     This budget is carved out of the engine's KV-cache memory so the headroom
+ 505:     physically exists, and frontend GPU decode paths acquire from a blocking
+ 506:     byte-counting semaphore of this size before allocating on the device.
+ 507: 
+ 508:     Set to `0` (default) to disable frontend GPU multimodal memory gating."""
+ 509: 
+
+=== vllm/multimodal/cache/factories.py (L23-L107) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  23: def _get_cache_type(
+  24:     vllm_config: VllmConfig,
+  25: ) -> Literal[None, "processor_only", "lru", "shm"]:
+  26:     model_config = vllm_config.model_config
+  27:     if not model_config.supports_multimodal_inputs:
+  28:         return None
+  29: 
+  30:     # Check if the cache is disabled.
+  31:     mm_config = model_config.get_multimodal_config()
+  32:     if mm_config.mm_processor_cache_gb <= 0:
+  33:         return None
+  34: 
+  35:     # Check if IPC caching is supported.
+  36:     parallel_config = vllm_config.parallel_config
+  37:     is_ipc_supported = parallel_config._api_process_count == 1 and (
+  38:         parallel_config.data_parallel_size == 1
+  39:         or parallel_config.data_parallel_external_lb
+  40:     )
+  41: 
+  42:     if not is_ipc_supported:
+  43:         return "processor_only"
+  44: 
+  45:     mm_config = model_config.get_multimodal_config()
+  46:     return mm_config.mm_processor_cache_type
+  47: 
+  48: 
+  49: def processor_cache_from_config(
+  50:     vllm_config: VllmConfig,
+  51: ) -> BaseMultiModalProcessorCache | None:
+  52:     """Return a `BaseMultiModalProcessorCache`, if enabled."""
+  53:     cache_type = _get_cache_type(vllm_config)
+  54:     if cache_type is None:
+  55:         return None
+  56:     elif cache_type == "processor_only":
+  57:         return MultiModalProcessorOnlyCache(vllm_config.model_config)
+  58:     elif cache_type == "lru":
+  59:         return LruKeyReplicatedSenderCache(vllm_config.model_config)
+  60:     elif cache_type == "shm":
+  61:         return ShmObjectStoreSenderCache(vllm_config)
+  62:     else:
+  63:         raise ValueError(f"Unknown cache type: {cache_type!r}")
+  64: 
+  65: 
+  66: def processor_only_cache_from_config(
+  67:     vllm_config: VllmConfig,
+  68: ) -> MultiModalProcessorOnlyCache | None:
+  69:     """Return a `MultiModalProcessorOnlyCache`, if enabled."""
+  70:     cache_type = _get_cache_type(vllm_config)
+  71:     if cache_type is None:
+  72:         return None
+  73: 
+  74:     return MultiModalProcessorOnlyCache(vllm_config.model_config)
+  75: 
+  76: 
+  77: def engine_receiver_cache_from_config(
+  78:     vllm_config: VllmConfig,
+  79: ) -> BaseMultiModalReceiverCache | None:
+  80:     """Return a `BaseMultiModalReceiverCache` for the engine process."""
+  81:     cache_type = _get_cache_type(vllm_config)
+  82:     if cache_type in (None, "processor_only", "shm"):
+  83:         return None
+  84:     elif cache_type == "lru":
+  85:         return LruKeyReplicatedReceiverCache(vllm_config.model_config)
+  86:     else:
+  87:         raise ValueError(f"Unknown cache type: {cache_type!r}")
+  88: 
+  89: 
+  90: def worker_receiver_cache_from_config(
+  91:     vllm_config: VllmConfig,
+  92:     shared_worker_lock: LockType | None,
+  93: ) -> BaseMultiModalReceiverCache | None:
+  94:     """Return a `BaseMultiModalReceiverCache` for the worker process."""
+  95:     cache_type = _get_cache_type(vllm_config)
+  96:     if cache_type in (None, "processor_only", "lru"):
+  97:         return None
+  98:     elif cache_type == "shm":
+  99:         if shared_worker_lock is None:
+ 100:             raise ValueError(
+ 101:                 "Missing `shared_worker_lock` argument from executor. "
+ 102:                 "This argument is needed for mm_processor_cache_type='shm'."
+ 103:             )
+ 104: 
+ 105:         return ShmObjectStoreReceiverCache(vllm_config, shared_worker_lock)
+ 106:     else:
+ 107:         raise ValueError(f"Unknown cache type: {cache_type!r}")
+
+=== vllm/multimodal/cache/base.py (L33-L100) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  33: class MultiModalCacheMissError(RuntimeError):
+  34:     """Raised by the P1 receiver cache when items are requested with no data and
+  35:     are not cached.
+  36: 
+  37:     P0 (frontend) keeps a metadata-only shadow of P1 (engine) and sends
+  38:     `data=None` on a shadow hit. The two caches are updated in different orders
+  39:     across processes, so they can drift -- leaving P0 referencing items P1 has
+  40:     evicted. Raising (instead of asserting) lets the engine return a retryable
+  41:     response and have P0 drop the stale entries
+  42:     (`BaseMultiModalProcessorCache.invalidate`) so the client resends the data.
+  43:     Carries every drifted `mm_hash` in the request so P0 can drop them all in one
+  44:     pass -- one retry then recovers the whole request, not one item per retry.
+  45:     """
+  46: 
+  47:     def __init__(self, mm_hashes: list[str]) -> None:
+  48:         super().__init__(
+  49:             f"Multi-modal items {mm_hashes} are not in the receiver (P1) cache and "
+  50:             "no data was provided to recompute them (P0/P1 cache drift); the request "
+  51:             "should be retried with the multi-modal data attached."
+  52:         )
+  53:         self.mm_hashes = mm_hashes
+  54: 
+  55: 
+  56: class MultiModalProcessorCacheItem:
+  57:     """The data to store inside `MultiModalProcessorOnlyCache`.
+  58: 
+  59:     Args:
+  60:         item: The processed tensor data corresponding to a multi-modal item.
+  61:         prompt_updates: The prompt updates corresponding to `item`.
+  62: 
+  63:     """
+  64: 
+  65:     def __init__(
+  66:         self,
+  67:         item: MultiModalKwargsItem,
+  68:         prompt_updates: Sequence["ResolvedPromptUpdate"],
+  69:     ) -> None:
+  70:         super().__init__()
+  71: 
+  72:         self.item = item
+  73:         self.prompt_updates = prompt_updates
+  74: 
+  75: 
+  76: class MultiModalProcessorCacheItemMetadata:
+  77:     """The metadata to store inside `MultiModalProcessorSenderCache`.
+  78: 
+  79:     Args:
+  80:         item: The processed tensor data corresponding to a multi-modal item.
+  81:             Since P1 already stores the tensor data, we only store its size
+  82:             metadata in P0 to reduce memory usage. The size metadata is still
+  83:             needed to keep the same cache eviction policy as P0.
+  84:         prompt_updates: The prompt updates corresponding to `item`.
+  85:             This needs to stay on P0 because for some models, they are
+  86:             dependent on the processed tensor data (cached on P1).
+  87: 
+  88:     """
+  89: 
+  90:     def __init__(
+  91:         self,
+  92:         item: MultiModalKwargsItem,
+  93:         prompt_updates: Sequence["ResolvedPromptUpdate"],
+  94:     ) -> None:
+  95:         super().__init__()
+  96: 
+  97:         self.item_size = MultiModalCache.get_item_size(item)
+  98:         self.prompt_updates = prompt_updates
+  99: 
+ 100: 
+
+=== vllm/multimodal/cache/base.py (L173-L279) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 173: class BaseMultiModalCache(ABC, Generic[_I, _O]):
+ 174:     """Abstract base class to read/write multi-modal items from cache.
+ 175: 
+ 176:     The idea of multi-modal caching is based on having a client and server
+ 177:     where the client executes in the frontend process (=P0) and
+ 178:     the server in the core process (=P1). The data flow is as follows:
+ 179: 
+ 180:     ```
+ 181:                   is_cached() x N    get_and_update()
+ 182:     P0: From API -----------------> -----------------> To P1
+ 183: 
+ 184:                  get_and_update()
+ 185:     P1: From P0 -----------------> To model
+ 186:     ```
+ 187: 
+ 188:     `is_cached()` can be called any number of times in P0. However,
+ 189:     `get_and_update()` must be called in P0 and P1 one after another
+ 190:     so that their cache eviction order remains the same.
+ 191: 
+ 192:     This ensures that the keys in P0 and P1 caches are mirrored,
+ 193:     allowing us to determine whether a key is cached in P1 by looking
+ 194:     up the P0 cache, without having to communicate with P1.
+ 195:     """
+ 196: 
+ 197:     @abstractmethod
+ 198:     def get_and_update_item(
+ 199:         self,
+ 200:         mm_item: _I,
+ 201:         mm_hash: str,
+ 202:     ) -> _O:
+ 203:         """Possibly update a multi-modal item based on whether it is
+ 204:         in the underlying cache.
+ 205: 
+ 206:         This update is done out-of-place and updates the cache eviction order.
+ 207: 
+ 208:         Args:
+ 209:             mm_item: The multi-modal item to update.
+ 210:             mm_hash: The hash of `mm_item`.
+ 211: 
+ 212:         Returns:
+ 213:             The update multi-modal item.
+ 214: 
+ 215:         """
+ 216:         raise NotImplementedError
+ 217: 
+ 218:     def get_and_update(
+ 219:         self,
+ 220:         mm_items: Sequence[_I],
+ 221:         mm_hashes: list[str],
+ 222:     ) -> Sequence[_O]:
+ 223:         """Possibly update a sequence of multi-modal items based on whether they
+ 224:         are in the underlying cache.
+ 225: 
+ 226:         This update is done out-of-place and updates the cache eviction order.
+ 227: 
+ 228:         Args:
+ 229:             mm_items: The multi-modal items to update.
+ 230:             mm_hashes: The hash of each item in `mm_items`.
+ 231: 
+ 232:         Returns:
+ 233:             A new list of updated multi-modal items.
+ 234: 
+ 235:         """
+ 236:         assert len(mm_items) == len(mm_hashes)
+ 237: 
+ 238:         return [
+ 239:             self.get_and_update_item(mm_item, mm_hash)
+ 240:             for mm_item, mm_hash in zip(mm_items, mm_hashes)
+ 241:         ]
+ 242: 
+ 243:     def cache_if_fits(
+ 244:         self,
+ 245:         cache: LRUCache[str, _V],
+ 246:         key: str,
+ 247:         value: _V,
+ 248:     ) -> bool:
+ 249:         """Insert `value` if it fits in `cache`.
+ 250: 
+ 251:         `cachetools.Cache` raises `ValueError("value too large")` when a
+ 252:         single item exceeds `maxsize`. An item bigger than the whole
+ 253:         processor cache can never be a hit, so skip the insert and serve it
+ 254:         uncached instead of aborting engine startup.
+ 255: 
+ 256:         LRU P0/P1 caches call this so they stay mirrored. SHM subclasses do
+ 257:         not use it; they already skip oversize items in `put()`.
+ 258: 
+ 259:         Args:
+ 260:             cache: The LRU cache to update.
+ 261:             key: Cache key (typically the multi-modal item hash).
+ 262:             value: Value to insert.
+ 263: 
+ 264:         Returns:
+ 265:             `True` if the item was cached, otherwise `False`.
+ 266: 
+ 267:         """
+ 268:         if cache.put_if_fits(key, value):
+ 269:             return True
+ 270:         logger.warning_once(
+ 271:             "Skipping multi-modal processor cache insert for an item of "
+ 272:             "%s GiB because it exceeds --mm-processor-cache-gb=%s. "
+ 273:             "The item will be processed uncached; increase "
+ 274:             "--mm-processor-cache-gb to cache items of this size.",
+ 275:             format_gib(int(cache.getsizeof(value))),
+ 276:             format_gib(int(cache.maxsize)),
+ 277:         )
+ 278:         return False
+ 279: 
+
+=== vllm/multimodal/cache/base.py (L444-L535) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 444: class BaseMultiModalReceiverCache(
+ 445:     BaseMultiModalCache[MultiModalKwargsItem | None, MultiModalKwargsItem]
+ 446: ):
+ 447:     """The required interface for caches on P1."""
+ 448: 
+ 449:     def get_and_update_features(
+ 450:         self,
+ 451:         mm_features: list["MultiModalFeatureSpec"],
+ 452:     ) -> list["MultiModalFeatureSpec"]:
+ 453:         """Update multimodal features with cached encoder outputs.
+ 454:         Touch all identifier at first before update to avoid
+ 455:         item in updated list evict during update.
+ 456: 
+ 457:         Uses mm_hash for cache key to share across LoRAs (falls back to
+ 458:         identifier for backward compatibility).
+ 459:         """
+ 460:         for feature in mm_features:
+ 461:             if feature.skip_mm_cache:
+ 462:                 continue
+ 463:             cache_key = feature.mm_hash or feature.identifier
+ 464:             self.touch_receiver_cache_item(cache_key, feature.data)
+ 465: 
+ 466:         cached_features = [
+ 467:             (feature.mm_hash or feature.identifier, feature)
+ 468:             for feature in mm_features
+ 469:             if not feature.skip_mm_cache
+ 470:         ]
+ 471:         # Read request-local hits before inserts so an insert cannot evict
+ 472:         # an unread hit. For keys carrying a payload, preserve feature order
+ 473:         # and defer only copies seen before that payload.
+ 474:         request_payloads = {
+ 475:             cache_key: feature.data
+ 476:             for cache_key, feature in cached_features
+ 477:             if feature.data is not None
+ 478:         }
+ 479:         ordered = [item for item in cached_features if item[0] not in request_payloads]
+ 480:         payload_processed = set[str]()
+ 481:         deferred = dict[str, list[tuple[str, MultiModalFeatureSpec]]]()
+ 482:         for item in cached_features:
+ 483:             cache_key, feature = item
+ 484:             if cache_key not in request_payloads:
+ 485:                 continue
+ 486:             if feature.data is None and cache_key not in payload_processed:
+ 487:                 deferred.setdefault(cache_key, []).append(item)
+ 488:                 continue
+ 489:             ordered.append(item)
+ 490:             if feature.data is not None:
+ 491:                 payload_processed.add(cache_key)
+ 492:                 ordered.extend(deferred.pop(cache_key, ()))
+ 493: 
+ 494:         missing_mm_hashes: list[str] = []
+ 495:         # P0 walks its modalities one group at a time while P1 orders the
+ 496:         # features by position in the prompt, so a data=None copy can arrive
+ 497:         # after the request's other inserts already evicted its key. The
+ 498:         # payload is still in this request, so serve the copy from it rather
+ 499:         # than report drift that does not exist.
+ 500:         for cache_key, feature in ordered:
+ 501:             payload = feature.data
+ 502:             try:
+ 503:                 feature.data = self.get_and_update_item(payload, cache_key)
+ 504:             except MultiModalCacheMissError as e:
+ 505:                 request_payload = request_payloads.get(cache_key)
+ 506:                 if payload is None and request_payload is not None:
+ 507:                     feature.data = request_payload
+ 508:                     continue
+ 509:                 # Collect every drifted hash in this request before raising, so the
+ 510:                 # engine can have P0 invalidate them all at once -- otherwise a
+ 511:                 # request with k drifted items needs k client retries (each resend
+ 512:                 # only un-shadows the one reported hash).
+ 513:                 missing_mm_hashes.extend(e.mm_hashes)
+ 514:         if missing_mm_hashes:
+ 515:             raise MultiModalCacheMissError(missing_mm_hashes)
+ 516:         return mm_features
+ 517: 
+ 518:     @abstractmethod
+ 519:     def touch_receiver_cache_item(
+ 520:         self,
+ 521:         mm_hash: str,
+ 522:         mm_item: MultiModalKwargsItem | None = None,
+ 523:     ) -> None:
+ 524:         """Update the cache eviction order for a multi-modal item.
+ 525: 
+ 526:         This is used to touch the item in the cache without changing
+ 527:         its value.
+ 528: 
+ 529:         Args:
+ 530:             mm_hash: The hash of the multi-modal item.
+ 531:             mm_item: The multi-modal item itself. This is optional and
+ 532:                 may not be needed by some cache implementations.
+ 533: 
+ 534:         """
+ 535:         raise NotImplementedError
+
+=== vllm/multimodal/cache/lru.py (L30-L180) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  30: class LruKeyReplicatedSenderCache(BaseMultiModalProcessorCache):
+  31:     """The cache which is used on P0 when LRU caching is enabled.
+  32: 
+  33:     How to update each item:
+  34: 
+  35:     - If the item is already in the cache, clear the input to avoid
+  36:       unnecessary IPC.
+  37: 
+  38:     - If the item is not in the cache, store the metadata of that item so
+  39:       that the eviction policy remains the same as the cache on P1,
+  40:       and return the input.
+  41:       By only storing the metadata, we avoid keeping the data itself in
+  42:       memory inside P0.
+  43:     """
+  44: 
+  45:     def __init__(self, model_config: ModelConfig) -> None:
+  46:         super().__init__()
+  47: 
+  48:         mm_config = model_config.get_multimodal_config()
+  49: 
+  50:         self._cache = MultiModalCache.get_lru_cache(
+  51:             mm_config.mm_processor_cache_gb,
+  52:             MultiModalProcessorCacheItemMetadata,
+  53:         )
+  54: 
+  55:     @override
+  56:     def is_cached_item(self, mm_hash: str) -> bool:
+  57:         return mm_hash in self._cache
+  58: 
+  59:     @override
+  60:     def get_and_update_item(
+  61:         self,
+  62:         mm_item: MultiModalProcessorCacheInItem,
+  63:         mm_hash: str,
+  64:     ) -> MultiModalProcessorCacheOutItem:
+  65:         if (cached_item := self._cache.get(mm_hash)) is not None:
+  66:             return None, cached_item.prompt_updates
+  67: 
+  68:         assert mm_item is not None, f"Expected a cached item for {mm_hash=}"
+  69: 
+  70:         self.cache_if_fits(
+  71:             self._cache, mm_hash, MultiModalProcessorCacheItemMetadata(*mm_item)
+  72:         )
+  73:         return mm_item
+  74: 
+  75:     @override
+  76:     def touch_sender_cache_item(self, mm_hash: str) -> None:
+  77:         self._cache.touch(mm_hash)
+  78: 
+  79:     @override
+  80:     def clear_cache(self) -> None:
+  81:         self._cache.clear()
+  82: 
+  83:     @override
+  84:     def make_stats(self, *, delta: bool = False) -> CacheInfo:
+  85:         return self._cache.stat(delta=delta)
+  86: 
+  87:     @override
+  88:     def invalidate(self, mm_hash: str) -> None:
+  89:         # Drop our stale shadow entry so the next request for this hash re-sends the
+  90:         # data and repopulates P1 (see MultiModalCacheMissError).
+  91:         self._cache.pop(mm_hash, None)
+  92: 
+  93: 
+  94: class LruKeyReplicatedReceiverCache(BaseMultiModalReceiverCache):
+  95:     """The cache which is used on P1 when LRU caching is enabled.
+  96: 
+  97:     How to update each item:
+  98: 
+  99:     - If the caller sent tensor data, store it (replacing any cached item
+ 100:       under the same key) and return that data. P0 can miss after independent
+ 101:       LRU eviction and resend a different item for the same identity.
+ 102:     - If the caller sent no data and the item is cached, return the cached item.
+ 103:     - If the caller sent no data and the item is not cached, raise
+ 104:       `MultiModalCacheMissError`.
+ 105:     - A payload with only placeholder metadata (an EC consumer's metadata-only
+ 106:       item) bypasses the cache: it must not replace, or later stand in for,
+ 107:       an item that the encoder can run on.
+ 108:     """
+ 109: 
+ 110:     def __init__(self, model_config: ModelConfig) -> None:
+ 111:         super().__init__()
+ 112: 
+ 113:         mm_config = model_config.get_multimodal_config()
+ 114: 
+ 115:         self._cache = MultiModalCache.get_lru_cache(
+ 116:             mm_config.mm_processor_cache_gb,
+ 117:             MultiModalKwargsItem,
+ 118:         )
+ 119:         self._model_config = model_config
+ 120:         self._accepts_metadata_only = mm_config.allow_missing_mm_embeddings
+ 121:         self._metadata_resolver: PlaceholderMetadataResolver | None = None
+ 122: 
+ 123:     @override
+ 124:     def get_and_update_features(
+ 125:         self,
+ 126:         mm_features: list["MultiModalFeatureSpec"],
+ 127:     ) -> list["MultiModalFeatureSpec"]:
+ 128:         if not self._accepts_metadata_only:
+ 129:             return super().get_and_update_features(mm_features)
+ 130:         cacheable = [
+ 131:             feature
+ 132:             for feature in mm_features
+ 133:             if feature.data is None or self._has_encoder_input(feature)
+ 134:         ]
+ 135:         super().get_and_update_features(cacheable)
+ 136:         return mm_features
+ 137: 
+ 138:     def _has_encoder_input(self, feature: "MultiModalFeatureSpec") -> bool:
+ 139:         if self._metadata_resolver is None:
+ 140:             from vllm.distributed.ec_transfer.ec_connector.utils import (
+ 141:                 PlaceholderMetadataResolver,
+ 142:             )
+ 143: 
+ 144:             self._metadata_resolver = PlaceholderMetadataResolver(self._model_config)
+ 145:         return self._metadata_resolver.has_encoder_input(feature)
+ 146: 
+ 147:     @override
+ 148:     def get_and_update_item(
+ 149:         self,
+ 150:         mm_item: MultiModalKwargsItem | None,
+ 151:         mm_hash: str,
+ 152:     ) -> MultiModalKwargsItem:
+ 153:         if mm_item is not None:
+ 154:             # P0 sent a payload. Never keep a stale cached tensor under this
+ 155:             # identity: a later P0 hit would pair new placeholders with the old
+ 156:             # item and crash the engine. Drop first so a too-large replacement
+ 157:             # cannot leave the previous entry in place.
+ 158:             self._cache.pop(mm_hash, None)
+ 159:             self.cache_if_fits(self._cache, mm_hash, mm_item)
+ 160:             return mm_item
+ 161: 
+ 162:         if (cached_item := self._cache.get(mm_hash)) is not None:
+ 163:             return cached_item
+ 164: 
+ 165:         # No data and not cached here: P0 sent data=None trusting its shadow, but
+ 166:         # the P0/P1 caches have drifted. Raise a retryable error (not assert) so the
+ 167:         # engine can have P0 drop the stale entry and the client resend the data.
+ 168:         raise MultiModalCacheMissError([mm_hash])
+ 169: 
+ 170:     @override
+ 171:     def touch_receiver_cache_item(
+ 172:         self,
+ 173:         mm_hash: str,
+ 174:         mm_item: MultiModalKwargsItem | None = None,
+ 175:     ) -> None:
+ 176:         self._cache.touch(mm_hash)
+ 177: 
+ 178:     @override
+ 179:     def clear_cache(self) -> None:
+ 180:         self._cache.clear()
+
+=== vllm/multimodal/cache/shm.py (L64-L179) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+  64: class ShmObjectStoreSenderCache(BaseMultiModalProcessorCache):
+  65:     """The cache which is used on P0 when SHM caching is enabled.
+  66: 
+  67:     How to update each item:
+  68: 
+  69:     - If the item is already in the cache, clear the input to avoid
+  70:       unnecessary IPC.
+  71: 
+  72:     - If the item is not in the cache, store the data in shared memory.
+  73:     """
+  74: 
+  75:     def __init__(self, vllm_config: VllmConfig) -> None:
+  76:         super().__init__()
+  77: 
+  78:         self.world_size = vllm_config.parallel_config.world_size
+  79:         mm_config = vllm_config.model_config.get_multimodal_config()
+  80: 
+  81:         ring_buffer = SingleWriterShmRingBuffer(
+  82:             data_buffer_size=int(mm_config.mm_processor_cache_gb * GiB_bytes),
+  83:             name=mm_config.mm_shm_cache_buffer_name,
+  84:             create=True,  # sender is the writer
+  85:         )
+  86:         self._shm_cache = SingleWriterShmObjectStorage(
+  87:             max_object_size=mm_config.mm_shm_cache_max_object_size_mb * MiB_bytes,
+  88:             n_readers=self.world_size,
+  89:             ring_buffer=ring_buffer,
+  90:             serde_class=MsgpackSerde,
+  91:         )
+  92:         # cache prompt_updates for P0 only
+  93:         self._p0_cache: dict[str, Sequence[ResolvedPromptUpdate]] = {}
+  94: 
+  95:         self._hits = 0
+  96:         self._total = 0
+  97:         self._last_info = CacheInfo(hits=0, total=0)
+  98: 
+  99:     def _stat(self, *, delta: bool = False) -> CacheInfo:
+ 100:         info = CacheInfo(hits=self._hits, total=self._total)
+ 101: 
+ 102:         if delta:
+ 103:             info_delta = info - self._last_info
+ 104:             self._last_info = info
+ 105:             info = info_delta
+ 106: 
+ 107:         return info
+ 108: 
+ 109:     @override
+ 110:     def is_cached_item(self, mm_hash: str) -> bool:
+ 111:         return self._shm_cache.is_cached(mm_hash)
+ 112: 
+ 113:     @override
+ 114:     def get_and_update_item(
+ 115:         self,
+ 116:         mm_item: MultiModalProcessorCacheInItem,
+ 117:         mm_hash: str,
+ 118:     ) -> MultiModalProcessorCacheOutItem:
+ 119:         if self._shm_cache.is_cached(mm_hash):
+ 120:             self._hits += 1
+ 121:             self._total += 1
+ 122: 
+ 123:             address, monotonic_id = self._shm_cache.get_cached(mm_hash)
+ 124:             signature = self._shm_cache.get_signature(mm_hash)
+ 125:             prompt_updates = self._p0_cache[mm_hash]
+ 126:             return (
+ 127:                 self.address_as_item(address, monotonic_id, signature),
+ 128:                 prompt_updates,
+ 129:             )
+ 130: 
+ 131:         assert mm_item is not None, f"Expected a cached item for {mm_hash=}"
+ 132:         item, prompt_updates = mm_item
+ 133: 
+ 134:         self._total += 1
+ 135: 
+ 136:         try:
+ 137:             address, monotonic_id = self._shm_cache.put(mm_hash, item)
+ 138:             signature = self._shm_cache.get_signature(mm_hash)
+ 139:             # Try to remove dangling items if p0 cache is too large.
+ 140:             if len(self._p0_cache) >= 2 * len(self._shm_cache.key_index):
+ 141:                 self.remove_dangling_items()
+ 142: 
+ 143:             self._p0_cache[mm_hash] = prompt_updates
+ 144:             return (
+ 145:                 self.address_as_item(address, monotonic_id, signature),
+ 146:                 prompt_updates,
+ 147:             )
+ 148:         except ValueError as e:
+ 149:             # `put` raises ValueError either for an oversize item or for a
+ 150:             # duplicate key (concurrent insert); the latter is benign so we
+ 151:             # only warn on the oversize case. Subsequent UUID-only requests
+ 152:             # for an oversize item will fail with a cache miss.
+ 153:             if "already exists" not in str(e):
+ 154:                 logger.warning_once(
+ 155:                     "mm_input %s too large to cache; "
+ 156:                     "raise --mm-shm-cache-max-object-size-mb. (%s)",
+ 157:                     mm_hash,
+ 158:                     str(e),
+ 159:                 )
+ 160:             return mm_item
+ 161:         except MemoryError as e:
+ 162:             # Cache full and protected items prevent eviction.
+ 163:             logger.debug(
+ 164:                 "mm_input %s not cached; shm cache full, "
+ 165:                 "consider raising --mm-processor-cache-gb. (%s)",
+ 166:                 mm_hash,
+ 167:                 str(e),
+ 168:             )
+ 169:             return mm_item
+ 170: 
+ 171:     @override
+ 172:     def touch_sender_cache_item(self, mm_hash: str) -> None:
+ 173:         """Touch the item in shared memory cache to prevent eviction."""
+ 174:         self._shm_cache.touch(mm_hash)
+ 175: 
+ 176:     @override
+ 177:     def release_sender_touches(self) -> None:
+ 178:         self._shm_cache.release_touches()
+ 179: 
+
+=== vllm/multimodal/cache/shm.py (L248-L333) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 248: class ShmObjectStoreReceiverCache(BaseMultiModalReceiverCache):
+ 249:     """The cache which is used on P1 Worker Process when SHM caching is enabled.
+ 250: 
+ 251:     How to update each item:
+ 252: 
+ 253:     - If the item has an address, replace the input with the cached item.
+ 254:     - If not, return the input.
+ 255:     """
+ 256: 
+ 257:     def __init__(
+ 258:         self,
+ 259:         vllm_config: VllmConfig,
+ 260:         shared_worker_lock: LockType,
+ 261:     ) -> None:
+ 262:         super().__init__()
+ 263: 
+ 264:         self.world_size = vllm_config.parallel_config.world_size
+ 265:         mm_config = vllm_config.model_config.get_multimodal_config()
+ 266: 
+ 267:         ring_buffer = SingleWriterShmRingBuffer(
+ 268:             data_buffer_size=int(mm_config.mm_processor_cache_gb * GiB_bytes),
+ 269:             name=mm_config.mm_shm_cache_buffer_name,
+ 270:             create=False,  # Server is a reader
+ 271:         )
+ 272:         self._shm_cache = SingleWriterShmObjectStorage(
+ 273:             max_object_size=mm_config.mm_shm_cache_max_object_size_mb * MiB_bytes,
+ 274:             n_readers=self.world_size,
+ 275:             ring_buffer=ring_buffer,
+ 276:             serde_class=MsgpackSerde,
+ 277:             reader_lock=shared_worker_lock,
+ 278:         )
+ 279: 
+ 280:     @override
+ 281:     def get_and_update_features(
+ 282:         self, mm_features: list["MultiModalFeatureSpec"]
+ 283:     ) -> list["MultiModalFeatureSpec"]:
+ 284:         # strip_covered_mm_data preserves address items, so None here represents
+ 285:         # a stripped uncached payload and has no SHM reference to acknowledge.
+ 286:         features_with_data = [
+ 287:             feature for feature in mm_features if feature.data is not None
+ 288:         ]
+ 289:         super().get_and_update_features(features_with_data)
+ 290:         for input_id, feature in enumerate(mm_features):
+ 291:             source_id = feature.shm_encoder_input_source
+ 292:             if source_id is None:
+ 293:                 continue
+ 294:             source = mm_features[source_id]
+ 295:             assert source.data is not None
+ 296:             mm_features[input_id] = replace(
+ 297:                 feature, data=source.data, is_metadata_only=False
+ 298:             )
+ 299:         return mm_features
+ 300: 
+ 301:     @override
+ 302:     def get_and_update_item(
+ 303:         self,
+ 304:         mm_item: MultiModalKwargsItem | None,
+ 305:         mm_hash: str,
+ 306:     ) -> MultiModalKwargsItem:
+ 307:         assert mm_item is not None, f"Expected an address item for {mm_hash=}"
+ 308:         if (handle := _get_shm_handle(mm_item)) is not None:
+ 309:             address, monotonic_id, signature = handle
+ 310:             return self._shm_cache.get(address, monotonic_id, signature, mm_hash)
+ 311: 
+ 312:         return mm_item
+ 313: 
+ 314:     @override
+ 315:     def touch_receiver_cache_item(
+ 316:         self,
+ 317:         mm_hash: str,
+ 318:         mm_item: MultiModalKwargsItem | None = None,
+ 319:     ) -> None:
+ 320:         """Validate the item's handle in shared memory cache."""
+ 321:         assert mm_item is not None
+ 322:         if (handle := _get_shm_handle(mm_item)) is not None:
+ 323:             address, monotonic_id, signature = handle
+ 324:             self._shm_cache.touch(
+ 325:                 mm_hash,
+ 326:                 address=address,
+ 327:                 monotonic_id=monotonic_id,
+ 328:                 signature=signature,
+ 329:             )
+ 330: 
+ 331:     @override
+ 332:     def clear_cache(self) -> None:
+ 333:         self._shm_cache.clear()
+
+=== vllm/renderers/base.py (L170-L243) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 170:         # Always resolved by `ModelConfig.__post_init__` (None means "auto" there).
+ 171:         assert pool_workers is not None
+ 172:         self._executor = _SwappableExecutor(max_workers=pool_workers)
+ 173:         self._resources.callback(self._executor.shutdown, wait=False)
+ 174: 
+ 175:         # Separate single-worker executor so tokenization never queues behind
+ 176:         # MM preprocessing; must stay single-worker per #38418 (P0/P1 order).
+ 177:         self._mm_executor = ThreadPoolExecutor(max_workers=1)
+ 178:         self._resources.callback(self._mm_executor.shutdown, wait=False)
+ 179: 
+ 180:         # Offload text tokenization, including the truncation probe of
+ 181:         # `_tokenize_text_prompt`, to the thread pool in one call (mirrors
+ 182:         # `_process_multimodal_async` below).
+ 183:         self._tokenize_text_prompt_async = make_async(
+ 184:             self._tokenize_text_prompt, executor=self._executor
+ 185:         )
+ 186:         self._async_tokenizer_decode = make_async(self._decode, executor=self._executor)
+ 187: 
+ 188:         self.mm_processor: BaseMultiModalProcessor | None = None
+ 189: 
+ 190:         self._clear_mm_cache_async = make_async(
+ 191:             self.clear_mm_cache, executor=self._mm_executor
+ 192:         )
+ 193:         self._process_multimodal_async = make_async(
+ 194:             self._process_multimodal, executor=self._mm_executor
+ 195:         )
+ 196:         self._safe_load_prompt_embeds_async = make_async(
+ 197:             safe_load_prompt_embeds, executor=self._executor
+ 198:         )
+ 199: 
+ 200:         self._mm_processor_cache: BaseMultiModalProcessorCache | None = None
+ 201:         self._pending_mm_cache_invalidations: set[str] = set()
+ 202:         self._mm_cache_invalidation_lock = Lock()
+ 203: 
+ 204:         # A second processor with its own processor-only cache.
+ 205:         # Used by the tokenize endpoint so that tokenize-only
+ 206:         # requests don't pollute the sender cache.
+ 207:         self._mm_processor_only_cache: BaseMultiModalProcessorCache | None = None
+ 208: 
+ 209:         self._mm_cache_stats: MultiModalCacheStats | None = None
+ 210: 
+ 211:         if config.model_config.supports_multimodal_inputs:
+ 212:             # Install the process-global GPU memory pool used to gate
+ 213:             # frontend GPU-side multimodal decoding (no-op when the budget
+ 214:             # is 0). Lives in the API-server process only.
+ 215:             mm_config = config.model_config.multimodal_config
+ 216:             if mm_config is not None:
+ 217:                 maybe_init_mm_gpu_ipc_pool(
+ 218:                     mm_config.mm_ipc_gpu_memory_gb,
+ 219:                     config.parallel_config._api_process_count,
+ 220:                 )
+ 221: 
+ 222:             with set_default_torch_num_threads():
+ 223:                 self.mm_processor = mm_registry.create_processor(
+ 224:                     config.model_config,
+ 225:                     tokenizer=self.tokenizer,
+ 226:                 )
+ 227: 
+ 228:             self._mm_processor_cache = processor_cache_from_config(config)
+ 229:             self._mm_processor_only_cache = processor_only_cache_from_config(config)
+ 230: 
+ 231:             # This is used to generate internal request ID for MM processing
+ 232:             # It has no relation to the request ID for engine core
+ 233:             self._mm_req_counter = AtomicCounter()
+ 234:             self._mm_timing_registry = MultiModalTimingRegistry(
+ 235:                 config.observability_config
+ 236:             )
+ 237: 
+ 238:         if self._mm_processor_cache:
+ 239:             self._mm_cache_stats = MultiModalCacheStats()
+ 240:             self._resources.callback(self._mm_processor_cache.close)
+ 241:         if self._mm_processor_only_cache:
+ 242:             self._resources.callback(self._mm_processor_only_cache.close)
+ 243: 
+
+=== vllm/renderers/base.py (L384-L500) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 384:     def start_mm_warmup_in_background(self) -> None:
+ 385:         # Launch the multimodal warmup as a task on the single-worker
+ 386:         # _mm_executor so it overlaps with engine-core initialization
+ 387:         # (model loading) while staying serialized with the serving path.
+ 388:         #
+ 389:         # Why the same executor as serving (not a separate Thread):
+ 390:         # _process_multimodal runs on _mm_executor (max_workers=1) and
+ 391:         # enters the numba workqueue parallel region (e.g. Kimi K2.5 vision
+ 392:         # preprocessing via kimi_k25_vision_fused). A separate warmup Thread
+ 393:         # would run concurrently with that single serving worker, so both
+ 394:         # threads would enter the numba workqueue parallel region at the same
+ 395:         # time and trip numba's "Concurrent access has been detected" ->
+ 396:         # "Fatal Python error: Aborted" (see vllm/utils/jit_monitor.py, which
+ 397:         # forces the non-threadsafe workqueue layer). Submitting the warmup to
+ 398:         # the same single-worker executor makes warmup and serving
+ 399:         # physically incapable of overlapping on the numba threading layer,
+ 400:         # while still overlapping at the process level with the (forked)
+ 401:         # engine-core init in the main thread.
+ 402:         #
+ 403:         # The warmup task is joined by the first of: reset_mm_cache, warmup, or
+ 404:         # shutdown. This also guarantees the frontend mm_processor_cache —
+ 405:         # which is not designed for concurrent access (its get_and_update must
+ 406:         # stay ordered with the engine-core cache) — is never touched
+ 407:         # concurrently by the warmup and the serving path.
+ 408:         if self.mm_processor is None:
+ 409:             return  # text-only model: nothing to warm up
+ 410:         if self._mm_warmup_future is not None:
+ 411:             return  # already launched
+ 412:         self._mm_warmup_future = self._mm_executor.submit(self.warmup_mm)
+ 413: 
+ 414:     def _join_mm_warmup(self) -> None:
+ 415:         # Wait for the background MM warmup task to finish, if one was started.
+ 416:         # Called from the main / event-loop thread (reset_mm_cache, warmup,
+ 417:         # shutdown) — never from inside the _mm_executor worker — so
+ 418:         # waiting on the future cannot deadlock.
+ 419:         future = getattr(self, "_mm_warmup_future", None)
+ 420:         if future is not None:
+ 421:             future.result()
+ 422:             self._mm_warmup_future = None
+ 423: 
+ 424:     def warmup(self, chat_params: ChatParams | None = None) -> None:
+ 425:         """Warm up this renderer to avoid first-request latency.
+ 426: 
+ 427:         For chat requests:
+ 428:         - Jinja2 template compilation
+ 429: 
+ 430:         If a background multimodal warmup was launched (to overlap
+ 431:         engine-core init) it is joined first so it is not still touching the
+ 432:         mm_processor_cache. warmup_mm is idempotent, so the call below is a
+ 433:         no-op if the background warmup — or a prior reset_mm_cache that joined
+ 434:         it — already ran it.
+ 435:         """
+ 436:         from vllm.exceptions import ChatTemplateResolutionError
+ 437: 
+ 438:         if chat_params is None:
+ 439:             config = self.chat_template_config
+ 440:             chat_params = (
+ 441:                 config.to_chat_params() if config is not None else ChatParams()
+ 442:             )
+ 443: 
+ 444:         # prevent MM processor hangs
+ 445:         with set_default_torch_num_threads(1):
+ 446:             try:
+ 447:                 logger.debug("Warming up chat template processing...")
+ 448:                 start_time = time.perf_counter()
+ 449: 
+ 450:                 self.render_chat([[{"role": "user", "content": "warmup"}]], chat_params)
+ 451: 
+ 452:                 elapsed = time.perf_counter() - start_time
+ 453:                 logger.debug("Chat template warmup completed in %.3fs", elapsed)
+ 454:             except ChatTemplateResolutionError:
+ 455:                 logger.debug("This model does not support chat template.")
+ 456:             except Exception:
+ 457:                 logger.warning("Chat template warmup failed", exc_info=True)
+ 458: 
+ 459:         if self._mm_warmup_future is not None:
+ 460:             # Join a background MM warmup launched to overlap engine-core init.
+ 461:             self._join_mm_warmup()
+ 462:         # Idempotent: no-op if the background warmup (or a prior reset_mm_cache)
+ 463:         # already ran the MM warmup.
+ 464:         self.warmup_mm()
+ 465: 
+ 466:     async def clear_mm_cache_async(self) -> None:
+ 467:         """Serialize clear_mm_cache through the multimodal executor to avoid
+ 468:         races with concurrent process_inputs on the mm_processor_cache."""
+ 469:         await self._clear_mm_cache_async()
+ 470: 
+ 471:     def queue_mm_cache_invalidations(self, mm_hashes: Sequence[str]) -> None:
+ 472:         """Coalesce stale sender entries without interrupting processing."""
+ 473:         cache = self.mm_processor_cache
+ 474:         if cache is None or not mm_hashes:
+ 475:             return
+ 476:         pending = {h for h in mm_hashes if cache.is_cached_item(h)}
+ 477:         if not pending:
+ 478:             return
+ 479:         with self._mm_cache_invalidation_lock:
+ 480:             self._pending_mm_cache_invalidations.update(pending)
+ 481: 
+ 482:     def _drain_mm_cache_invalidations(self) -> None:
+ 483:         cache = self.mm_processor_cache
+ 484:         if cache is None:
+ 485:             return
+ 486: 
+ 487:         with self._mm_cache_invalidation_lock:
+ 488:             pending = self._pending_mm_cache_invalidations
+ 489:             self._pending_mm_cache_invalidations = set()
+ 490: 
+ 491:         while pending:
+ 492:             mm_hash = pending.pop()
+ 493:             try:
+ 494:                 cache.invalidate(mm_hash)
+ 495:             except Exception:
+ 496:                 pending.add(mm_hash)
+ 497:                 with self._mm_cache_invalidation_lock:
+ 498:                     self._pending_mm_cache_invalidations.update(pending)
+ 499:                 raise
+ 500: 
+
+=== vllm/renderers/base.py (L1156-L1201) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+1156:     def _process_multimodal(
+1157:         self,
+1158:         prompt: list[int],
+1159:         mm_data: MultiModalDataDict,
+1160:         mm_uuids: MultiModalUUIDDict | None,
+1161:         mm_processor_kwargs: Mapping[str, object] | None,
+1162:         media_io_kwargs: Mapping[str, Mapping[str, object]] | None = None,
+1163:         *,
+1164:         skip_mm_cache: bool = False,
+1165:     ) -> "MultiModalInput":
+1166:         self._drain_mm_cache_invalidations()
+1167:         mm_processor = self.get_mm_processor()
+1168: 
+1169:         mm_req_id = f"renderer{self.api_process_rank}-mm-{self._mm_req_counter.inc(1)}"
+1170: 
+1171:         mm_data_items = mm_processor.info.parse_mm_data(mm_data)
+1172:         mm_uuid_items = parse_mm_uuids(mm_uuids)
+1173: 
+1174:         mm_uuid_items = self._process_mm_uuids(
+1175:             mm_data, mm_data_items, mm_uuid_items, mm_req_id
+1176:         )
+1177: 
+1178:         mm_processor_inputs = MMProcessorInputs(
+1179:             prompt,
+1180:             mm_data_items,
+1181:             mm_uuid_items,
+1182:             hf_processor_mm_kwargs=mm_processor_kwargs or {},
+1183:             media_io_kwargs=media_io_kwargs or {},
+1184:             cache=(
+1185:                 self._mm_processor_only_cache
+1186:                 if skip_mm_cache
+1187:                 else self._mm_processor_cache
+1188:             ),
+1189:         )
+1190:         mm_timing_ctx = self._mm_timing_registry.get(mm_req_id)
+1191: 
+1192:         with set_default_torch_num_threads():
+1193:             mm_inputs = mm_processor.apply(mm_processor_inputs, mm_timing_ctx)
+1194: 
+1195:         if skip_mm_cache:
+1196:             mm_inputs["skip_mm_cache"] = True
+1197: 
+1198:         self.update_mm_cache_stats()
+1199: 
+1200:         return mm_inputs
+1201: 
+
+=== vllm/v1/engine/core.py (L1293-L1310) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+1293:     def preprocess_add_request(self, request: EngineCoreRequest) -> tuple[Request, int]:
+1294:         """Preprocess the request.
+1295: 
+1296:         This function could be directly used in input processing thread to allow
+1297:         request initialization running in parallel with Model forward
+1298:         """
+1299:         # Note on thread safety: no race condition.
+1300:         # `mm_receiver_cache` is reset at the end of LLMEngine init,
+1301:         # and will only be accessed in the input processing thread afterwards.
+1302:         if self.mm_receiver_cache is not None and request.mm_features:
+1303:             request.mm_features = self.mm_receiver_cache.get_and_update_features(
+1304:                 request.mm_features
+1305:             )
+1306: 
+1307:         # The sender cache has already been updated, even for rejected requests.
+1308:         lora_config = self.vllm_config.lora_config
+1309:         params = request.sampling_params
+1310:         if lora_config is not None and params is not None:
+
+=== vllm/v1/engine/core.py (L2375-L2394) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+2375:                     # Deserialize the request data.
+2376:                     request: Any
+2377:                     if request_type == EngineCoreRequestType.ADD:
+2378:                         req: EngineCoreRequest = add_request_decoder.decode(data_frames)
+2379:                         try:
+2380:                             request = self.preprocess_add_request(req)
+2381:                         except MultiModalCacheMissError as e:
+2382:                             # P0/P1 shadow drift -- return a retryable signal (P0
+2383:                             # drops the stale entry, client resends with data).
+2384:                             self._handle_mm_cache_miss(req, e)
+2385:                             continue
+2386:                         except VLLMValidationError as e:
+2387:                             # Report request validation errors without terminating
+2388:                             # the engine.
+2389:                             self._handle_request_validation_error(req, e)
+2390:                             continue
+2391:                         except Exception:
+2392:                             self._handle_request_preproc_error(req)
+2393:                             continue
+2394:                     elif request_type == EngineCoreRequestType.UTILITY:
+
+=== vllm/v1/engine/core.py (L2483-L2516) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+2483:     def _handle_mm_cache_miss(
+2484:         self, request: EngineCoreRequest, err: MultiModalCacheMissError
+2485:     ) -> None:
+2486:         """Return a retryable response for a P0/P1 cache-drift miss.
+2487: 
+2488:         Surfaces every drifted hash via `EngineCoreOutput.mm_cache_miss_hashes` so
+2489:         the frontend drops them from its sender cache and the client resends with
+2490:         data (see `MultiModalCacheMissError`). Logged at warning, not exception,
+2491:         because it is expected and self-healing.
+2492:         """
+2493:         logger.warning(
+2494:             "Multi-modal cache miss for request %s (mm_hashes=%s): P0/P1 cache "
+2495:             "drift; returning a retryable response so the items are resent with data.",
+2496:             request.request_id,
+2497:             err.mm_hashes,
+2498:         )
+2499:         self.output_queue.put_nowait(
+2500:             (
+2501:                 request.client_index,
+2502:                 EngineCoreOutputs(
+2503:                     engine_index=self.engine_index,
+2504:                     finished_requests={request.request_id},
+2505:                     outputs=[
+2506:                         EngineCoreOutput(
+2507:                             request_id=request.request_id,
+2508:                             new_token_ids=[],
+2509:                             finish_reason=FinishReason.ERROR,
+2510:                             mm_cache_miss_hashes=err.mm_hashes,
+2511:                         )
+2512:                     ],
+2513:                 ),
+2514:             )
+2515:         )
+2516: 
+
+=== vllm/v1/engine/async_llm.py (L918-L960) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 918:         renderer = self.renderer
+ 919:         # P0 multi-modal sender ("shadow") cache; None for text-only models.
+ 920:         mm_processor_cache = renderer.mm_processor_cache
+ 921:         chunk_size = envs.VLLM_V1_OUTPUT_PROC_CHUNK_SIZE
+ 922: 
+ 923:         async def output_handler():
+ 924:             try:
+ 925:                 while True:
+ 926:                     # 1) Pull EngineCoreOutputs from the EngineCore.
+ 927:                     outputs = await engine_core.get_output_async()
+ 928:                     num_outputs = len(outputs.outputs)
+ 929: 
+ 930:                     iteration_stats = (
+ 931:                         IterationStats() if (collect_stats and num_outputs) else None
+ 932:                     )
+ 933: 
+ 934:                     # Split outputs into chunks of at most
+ 935:                     # VLLM_V1_OUTPUT_PROC_CHUNK_SIZE, so that we don't block the
+ 936:                     # event loop for too long.
+ 937:                     engine_core_outputs = outputs.outputs
+ 938:                     for start in range(0, num_outputs, chunk_size):
+ 939:                         end = start + chunk_size
+ 940:                         outputs_slice = engine_core_outputs[start:end]
+ 941:                         if mm_processor_cache is not None:
+ 942:                             missing_hashes = [
+ 943:                                 mm_hash
+ 944:                                 for eco in outputs_slice
+ 945:                                 for mm_hash in eco.mm_cache_miss_hashes or ()
+ 946:                             ]
+ 947:                             # Mark before publishing errors so even queued
+ 948:                             # renders invalidate before their next cache lookup.
+ 949:                             renderer.queue_mm_cache_invalidations(missing_hashes)
+ 950: 
+ 951:                         # 2) Process EngineCoreOutputs.
+ 952:                         processed_outputs = output_processor.process_outputs(
+ 953:                             outputs_slice,
+ 954:                             outputs.timestamp,
+ 955:                             iteration_stats,
+ 956:                             weight_version=outputs.weight_version,
+ 957:                             packed_logprobs=outputs.packed_logprobs,
+ 958:                             first_output_idx=start,
+ 959:                         )
+ 960:                         # NOTE: RequestOutputs are pushed to their queues.
+
+=== vllm/v1/engine/output_processor.py (L841-L856) @ 56fd4fe27ba2c5f14df354b9c731fc9978b4fc00 ===
+ 841:             request_error = None
+ 842:             if (
+ 843:                 req_state.detokenizer is None
+ 844:                 and engine_core_output.mm_cache_miss_hashes
+ 845:                 and finish_reason == FinishReason.ERROR
+ 846:             ):
+ 847:                 request_error = RequestError(
+ 848:                     code="multimodal_cache_miss",
+ 849:                     message="Multi-modal processor cache miss.",
+ 850:                     retryable=True,
+ 851:                 )
+ 852:                 pooling_output = EMPTY_CPU_TENSOR
+ 853: 
+ 854:             if pooling_output is None:
+ 855:                 assert req_state.detokenizer is not None
+ 856:                 assert req_state.logprobs_processor is not None

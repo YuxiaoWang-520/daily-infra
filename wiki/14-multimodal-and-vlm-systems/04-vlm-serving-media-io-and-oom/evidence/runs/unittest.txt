@@ -1,0 +1,11 @@
+test_encoder_budget_and_multi_ref_admission (test_answers.TestVLMServingMediaAndOOM.test_encoder_budget_and_multi_ref_admission) ... ok
+test_media_decode_gate_and_ipc_arena (test_answers.TestVLMServingMediaAndOOM.test_media_decode_gate_and_ipc_arena) ... ok
+test_nvdec_vram_reservation_and_3x_lease_boundary (test_answers.TestVLMServingMediaAndOOM.test_nvdec_vram_reservation_and_3x_lease_boundary) ... ok
+test_p0_p1_cache_drift_single_retry_and_local_dedup (test_answers.TestVLMServingMediaAndOOM.test_p0_p1_cache_drift_single_retry_and_local_dedup) ... ok
+test_processor_cache_mode_resolution (test_answers.TestVLMServingMediaAndOOM.test_processor_cache_mode_resolution) ... ok
+test_ttft_diagnosis_and_invalid_inputs_parity (test_answers.TestVLMServingMediaAndOOM.test_ttft_diagnosis_and_invalid_inputs_parity) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.000s
+
+OK
