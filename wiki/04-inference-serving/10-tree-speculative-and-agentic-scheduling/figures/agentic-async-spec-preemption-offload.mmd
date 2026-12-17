@@ -1,0 +1,12 @@
+flowchart LR
+  S["AsyncScheduler<br/>写入 spec_token_placeholders=[-1]*K<br/>推进 num_computed_tokens"] --> G{"开启 Grammar<br/>受限输出？"}
+  G -- "是：pending_structured_output_tokens" --> D["EngineCore.deferred_step<br/>暂缓 sample_tokens 等上一步 token"]
+  G -- "否：直接采样" --> E["Worker GPU 并行校验<br/>回传 num_accepted / num_rejected"]
+  D --> E
+  E --> T{"遇到工具调用停顿<br/>(resumable)？"}
+  T -- "是：_handle_stopped_request" --> F["safe_frontier 回退<br/>num_computed_tokens - num_output_placeholders<br/>切入 WAITING_FOR_STREAMING_REQ"]
+  T -- "否：继续下一轮 Decode" --> S
+  F --> P{"工具等待期遇到<br/>HBM 显存压力？"}
+  P -- "未超容（Pin HBM）" --> W["保留 HBM KV 块与槽位<br/>工具返回即直接续算"]
+  P -- "触发 _preempt_request" --> O["OnPreemptionStoreHandler<br/>以 committed_cap=max(prompt, num_tokens-1) 截断<br/>异步写入 Host DRAM"]
+  O --> R["工具结果返回 StreamingUpdate<br/>async_kv_waiting 异步加载恢复"]

@@ -1,0 +1,29 @@
+# Source: .cache/upstream/vllm-src/vllm/v1/core/sched/scheduler.py (L3280-L3307)
+3280:     def _handle_stopped_request(self, request: Request) -> bool:
+3281:         """Return True if finished (can be False for resumable requests)."""
+3282:         if not request.resumable:
+3283:             return True
+3284: 
+3285:         # Drop the finished turn's in-flight work and resume from the
+3286:         # materialized frontier.
+3287:         safe_frontier = request.num_computed_tokens - request.num_output_placeholders
+3288:         assert safe_frontier >= 0
+3289:         request.num_computed_tokens = safe_frontier
+3290:         request.spec_token_ids = []
+3291:         request.drop_stale_output = True
+3292:         request.num_stale_output_tokens = request.num_in_flight_tokens
+3293:         request.num_output_placeholders = 0
+3294:         request.num_output_placeholder_steps = 0
+3295: 
+3296:         while request.streaming_queue:
+3297:             update = request.streaming_queue.popleft()
+3298:             if update is None:
+3299:                 # Streaming request finished.
+3300:                 return True
+3301:             if self._update_request_as_session(request, update):
+3302:                 return False
+3303: 
+3304:         request.status = RequestStatus.WAITING_FOR_STREAMING_REQ
+3305:         self.num_waiting_for_streaming_input += 1
+3306:         return False
+3307: 

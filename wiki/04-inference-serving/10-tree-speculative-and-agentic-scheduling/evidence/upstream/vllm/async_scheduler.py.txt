@@ -1,0 +1,63 @@
+# Source: .cache/upstream/vllm-src/vllm/v1/core/sched/async_scheduler.py (L1-L62)
+1: # SPDX-License-Identifier: Apache-2.0
+2: # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+3: 
+4: import vllm.envs as envs
+5: from vllm.platforms import current_platform
+6: from vllm.v1.core.sched.output import SchedulerOutput
+7: from vllm.v1.core.sched.scheduler import Scheduler
+8: 
+9: 
+10: class AsyncScheduler(Scheduler):
+11:     def __init__(self, *args, **kwargs) -> None:
+12:         super().__init__(*args, **kwargs)
+13:         # Only XPU can disable PP decode microbatching via VLLM_XPU_PP_MICROBATCH.
+14:         self.decode_stagger = self.parallel_config.pipeline_parallel_size
+15:         if current_platform.is_xpu() and not envs.VLLM_XPU_PP_MICROBATCH:
+16:             self.decode_stagger = 1
+17: 
+18:     def _update_after_schedule(self, scheduler_output: SchedulerOutput) -> None:
+19:         super()._update_after_schedule(scheduler_output)
+20:         spec_decode_tokens = scheduler_output.scheduled_spec_decode_tokens
+21:         # Use the latest num of scheduled draft tokens in next step as placeholder.
+22:         spec_token_placeholders = [-1] * scheduler_output.num_spec_tokens_to_schedule
+23:         pending_structured_output_tokens = (
+24:             scheduler_output.pending_structured_output_tokens
+25:         )
+26:         structured_output_spec_decode = (
+27:             scheduler_output.has_structured_output_spec_decode
+28:         )
+29:         for req_id in scheduler_output.num_scheduled_tokens:
+30:             request = self.requests[req_id]
+31:             if request.is_prefill_chunk:
+32:                 continue
+33: 
+34:             # The request will generate num_sampled_tokens_per_step new tokens
+35:             # plus num_spec_tokens in this scheduling step. Diffusion has no AR
+36:             # bonus token (num_sampled_tokens_per_step == 0) — only the canvas
+37:             # (spec) tokens.
+38:             cur_num_spec_tokens = len(spec_decode_tokens.get(req_id, ()))
+39:             if (
+40:                 scheduler_output.has_structured_output_requests
+41:                 and request.use_structured_output
+42:             ):
+43:                 pending_structured_output_tokens |= request.num_output_placeholders > 0
+44:                 structured_output_spec_decode |= cur_num_spec_tokens > 0
+45:             request.num_output_placeholders += (
+46:                 self.num_sampled_tokens_per_step + cur_num_spec_tokens
+47:             )
+48:             request.num_output_placeholder_steps += 1
+49:             # Add placeholders for the new draft/spec tokens.
+50:             # We will update the actual spec token ids in the worker process.
+51:             request.spec_token_ids = spec_token_placeholders
+52: 
+53:             # Set the next step index in which this request is eligible to be
+54:             # scheduled for decode (for PP microbatching).
+55:             request.next_decode_eligible_step = self.current_step + self.decode_stagger
+56: 
+57:         scheduler_output.pending_structured_output_tokens = (
+58:             pending_structured_output_tokens
+59:         )
+60:         scheduler_output.has_structured_output_spec_decode = (
+61:             structured_output_spec_decode
+62:         )

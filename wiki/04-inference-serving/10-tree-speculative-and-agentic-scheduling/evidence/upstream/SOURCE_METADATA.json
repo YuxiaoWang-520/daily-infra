@@ -1,0 +1,42 @@
+{
+  "checked_at": "2026-12-17T11:07:24+08:00",
+  "repositories": [
+    {
+      "name": "vllm-project/vllm",
+      "remote_url": "https://github.com/vllm-project/vllm.git",
+      "branch": "main",
+      "commit": "69e14ee402c54f3d26c2be665f873d40aedbc462",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "sgl-project/sglang",
+      "remote_url": "https://github.com/sgl-project/sglang.git",
+      "branch": "main",
+      "commit": "a4e165d2c5d81ec5e96bfb2289c0c4c2f65b00b2",
+      "license": "Apache-2.0"
+    }
+  ],
+  "papers": [
+    {
+      "name": "Medusa",
+      "arxiv_id": "arXiv:2401.10774v3",
+      "url": "https://arxiv.org/abs/2401.10774",
+      "submitted": "2024-01-19",
+      "revised": "2024-06-14"
+    },
+    {
+      "name": "EAGLE-2",
+      "arxiv_id": "arXiv:2406.16858v2",
+      "url": "https://arxiv.org/abs/2406.16858",
+      "submitted": "2024-06-24",
+      "revised": "2024-06-30"
+    },
+    {
+      "name": "EAGLE-3",
+      "arxiv_id": "arXiv:2503.01840v3",
+      "url": "https://arxiv.org/abs/2503.01840",
+      "submitted": "2025-03-03",
+      "revised": "2025-04-23"
+    }
+  ]
+}

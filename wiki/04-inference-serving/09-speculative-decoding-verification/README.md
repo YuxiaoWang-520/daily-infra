@@ -15,7 +15,7 @@ source_checked_at: "2026-12-02T15:23:12+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 4 章：大模型推理引擎与服务调度](../README.md) ｜ 本节编号：`04.09` ｜ 发布日期：`2026-12-02`
-> 上一节：[Prefill／Decode 分离部署与 KV 传输](../08-prefill-decode-disaggregation/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[Prefill／Decode 分离部署与 KV 传输](../08-prefill-decode-disaggregation/README.md) ｜ 下一节：[多分支树状投机解码与异步 Agentic 调度](../10-tree-speculative-and-agentic-scheduling/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：在小批量 Decode 阶段，GPU 读取一次完整目标模型权重只能产出 1 个 token，算力单元严重闲置；投机解码先用极轻量的草稿源串行“猜”出 $\gamma$ 个候选 token，再让目标模型在**单次并行前向**中同时校验 $\gamma + 1$ 个位置，用近似不变的访存耗时换取单步推进 $1 \sim \gamma + 1$ 个 token，并通过**修正拒绝采样（残差分布重采样）**在数学上严格保证输出分布与纯目标模型完全一致。但它并非“免费加速”：一旦并发批量 $B$ 增大、总校验 token 数 $B(\gamma + 1)$ 越过硬件 Roofline 计算拐点，校验成本会线性放大，投机解码反而会显著降低吞吐。读完本节后，你能从零推导分布无损性、定位错误重采样偏差、读懂 vLLM V1 的拒绝采样与 KV 回滚代码，并用 Roofline 模型计算出特定业务下该开多大前瞻步数或何时关闭投机解码。
 

@@ -1,0 +1,95 @@
+# Source: .cache/upstream/sglang/python/sglang/srt/sampling/host_verify_tree.py (L1-L94)
+1: """The verify tree copied to the host, and the uncommitted output ids derived
+2: from it."""
+3: 
+4: from __future__ import annotations
+5: 
+6: from typing import List, Tuple
+7: 
+8: import torch
+9: 
+10: from sglang.srt.utils.device import async_d2h
+11: 
+12: 
+13: class HostVerifyTree:
+14:     """The verify tree on the host, for the grammar bitmask and the custom logit
+15:     processors' uncommitted output ids (``VerifyStep.adjust``).
+16: 
+17:     ``from_device`` starts an async copy, so build it as soon as the ids exist;
+18:     ``from_host`` is for algorithms that build the tree there (NGRAM).
+19:     """
+20: 
+21:     def __init__(self, host: Tuple[torch.Tensor, ...], done_event):
+22:         self._host = host
+23:         self._done = done_event
+24: 
+25:     @classmethod
+26:     def from_device(
+27:         cls,
+28:         retrieve_next_token: torch.Tensor,
+29:         retrieve_next_sibling: torch.Tensor,
+30:         draft_tokens: torch.Tensor,
+31:     ) -> HostVerifyTree:
+32:         tensors = (retrieve_next_token, retrieve_next_sibling, draft_tokens)
+33:         host = tuple(async_d2h(t) for t in tensors)
+34:         # Sources may be mixed -- an algorithm can synthesize part of the tree on
+35:         # the host -- so the event has to key off whichever one is on device.
+36:         device = next((t.device for t in tensors if t.device.type != "cpu"), None)
+37:         if device is None:
+38:             return cls(host, None)
+39:         done = torch.get_device_module(device).Event()
+40:         done.record()
+41:         return cls(host, done)
+42: 
+43:     @classmethod
+44:     def from_host(
+45:         cls,
+46:         retrieve_next_token: torch.Tensor,
+47:         retrieve_next_sibling: torch.Tensor,
+48:         draft_tokens: torch.Tensor,
+49:     ) -> HostVerifyTree:
+50:         return cls((retrieve_next_token, retrieve_next_sibling, draft_tokens), None)
+51: 
+52:     @classmethod
+53:     def from_block(cls, draft_tokens: torch.Tensor) -> HostVerifyTree:
+54:         """Degenerate tree for a block verify: node i's only child is i + 1.
+55: 
+56:         ``draft_tokens`` is (bs, width) with column 0 the already-committed
+57:         token, so mask rows line up with the target's logits rows one-for-one.
+58:         Only the tokens need a copy; the links are fixed by the shape.
+59:         """
+60:         bs, width = draft_tokens.shape
+61:         next_token = torch.full((bs, width), -1, dtype=torch.int64)
+62:         next_token[:, :-1] = torch.arange(1, width, dtype=torch.int64)
+63:         next_sibling = torch.full((bs, width), -1, dtype=torch.int64)
+64:         return cls.from_device(next_token, next_sibling, draft_tokens)
+65: 
+66:     def resolve(self) -> Tuple[torch.Tensor, ...]:
+67:         if self._done is not None:
+68:             self._done.synchronize()
+69:         return self._host
+70: 
+71:     def uncommitted_output_ids(
+72:         self, pending_output_ids: List[List[int]]
+73:     ) -> List[List[int]]:
+74:         """Per verify row, the request's `pending_output_ids`, then the draft path
+75:         from the root (excluded: the last committed token) to the row's node."""
+76:         retrieve_next_token, retrieve_next_sibling, draft_tokens = self.resolve()
+77:         uncommitted_output_ids = []
+78:         for next_token, next_sibling, tokens, pending in zip(
+79:             retrieve_next_token.tolist(),
+80:             retrieve_next_sibling.tolist(),
+81:             draft_tokens.tolist(),
+82:             pending_output_ids,
+83:         ):
+84:             prefixes = [list(pending) for _ in tokens]
+85:             stack = [0]
+86:             while stack:
+87:                 node = stack.pop()
+88:                 child = next_token[node]
+89:                 while child != -1:
+90:                     prefixes[child] = [*prefixes[node], tokens[child]]
+91:                     stack.append(child)
+92:                     child = next_sibling[child]
+93:             uncommitted_output_ids.extend(prefixes)
+94:         return uncommitted_output_ids

@@ -1,0 +1,110 @@
+Wrote evidence/runs/cpu/results.json
+{
+  "target_only_lossless": {
+    "empirical_step1": [
+      0.100208,
+      0.4492,
+      0.351067,
+      0.099525
+    ],
+    "target_step1": [
+      0.1,
+      0.45,
+      0.35,
+      0.1
+    ],
+    "tv_distance": 0.001275,
+    "mean_emitted_tokens": 2.3521
+  },
+  "relaxed_lossy_threshold": {
+    "empirical_step1": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "target_step1": [
+      0.1,
+      0.45,
+      0.35,
+      0.1
+    ],
+    "tv_distance": 0.55,
+    "mean_emitted_tokens": 3.0
+  },
+  "buggy_independent": {
+    "empirical_step1": [
+      0.03605,
+      0.60995,
+      0.317575,
+      0.036425
+    ],
+    "target_step1": [
+      0.1,
+      0.45,
+      0.35,
+      0.1
+    ],
+    "tv_distance": 0.15995,
+    "mean_emitted_tokens": 2.0385
+  }
+}
+crossover_batch_48_nodes = 17
+crossover_batch_16_nodes = 41
+agentic_sim = {
+  "pin_ample_hbm": {
+    "completed_turns": 4,
+    "preemptions": 0,
+    "async_spec_bubbles": 0,
+    "grammar_deferred_stalls": 0,
+    "leaked_draft_tokens": 0,
+    "offloaded_blocks": 0,
+    "recomputed_tokens": 0,
+    "total_step_ms": 410.0,
+    "turn_resume_ttft_ms": 0.5
+  },
+  "pin_tight_hbm": {
+    "completed_turns": 4,
+    "preemptions": 23,
+    "async_spec_bubbles": 0,
+    "grammar_deferred_stalls": 0,
+    "leaked_draft_tokens": 0,
+    "offloaded_blocks": 0,
+    "recomputed_tokens": 47464,
+    "total_step_ms": 410.0,
+    "turn_resume_ttft_ms": 194.9375
+  },
+  "offload_guarded": {
+    "completed_turns": 4,
+    "preemptions": 4,
+    "async_spec_bubbles": 0,
+    "grammar_deferred_stalls": 0,
+    "leaked_draft_tokens": 0,
+    "offloaded_blocks": 520,
+    "recomputed_tokens": 4,
+    "total_step_ms": 410.0,
+    "turn_resume_ttft_ms": 8.632392000000001
+  },
+  "offload_unguarded": {
+    "completed_turns": 4,
+    "preemptions": 22,
+    "async_spec_bubbles": 0,
+    "grammar_deferred_stalls": 0,
+    "leaked_draft_tokens": 112,
+    "offloaded_blocks": 2878,
+    "recomputed_tokens": 45836,
+    "total_step_ms": 410.0,
+    "turn_resume_ttft_ms": 259.75
+  },
+  "grammar_constrained_async": {
+    "completed_turns": 4,
+    "preemptions": 4,
+    "async_spec_bubbles": 0,
+    "grammar_deferred_stalls": 60,
+    "leaked_draft_tokens": 0,
+    "offloaded_blocks": 520,
+    "recomputed_tokens": 4,
+    "total_step_ms": 455.0,
+    "turn_resume_ttft_ms": 8.632392000000001
+  }
+}

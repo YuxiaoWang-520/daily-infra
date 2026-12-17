@@ -1,0 +1,148 @@
+# Source: .cache/upstream/vllm-src/vllm/v1/core/sched/scheduler.py (L2066-L2212)
+2066:     def _preempt_request(
+2067:         self, request: Request, timestamp: float, drop_stale_output: bool = False
+2068:     ) -> None:
+2069:         """Preempt a request and put it back to the waiting queue.
+2070: 
+2071:         NOTE: The request should be popped from the running queue outside of this
+2072:         method.
+2073: 
+2074:         drop_stale_output: drop (rather than deliver) any in-flight output; used
+2075:         by reset_prefix_cache, whose same-step resume would otherwise deliver
+2076:         tokens out of order, and for connectors with a pending KV hand-off,
+2077:         which the preemption's block free would leave without valid KV.
+2078:         """
+2079:         assert request.status == RequestStatus.RUNNING, (
+2080:             "Only running requests can be preempted"
+2081:         )
+2082:         if self.aux_output_connector is not None:
+2083:             self.aux_output_connector.request_finished(request)
+2084:         self._free_request_blocks(request)
+2085:         self.encoder_cache_manager.free(request)
+2086:         self._pending_encoder_input_ids.pop(request.request_id, None)
+2087:         self._inflight_prefills.discard(request)
+2088:         request.status = RequestStatus.PREEMPTED
+2089:         request.num_computed_tokens = 0
+2090:         if request.spec_token_ids:
+2091:             request.spec_token_ids = []
+2092:         # Async scheduling: mark all in-flight output as stale. Its tokens are
+2093:         # still delivered on return (dropping them would perturb spec-decode
+2094:         # acceptance) but must not mutate the reset counters; each step drains
+2095:         # its share in update_from_output. num_in_flight_tokens already
+2096:         # includes any undrained stale share, so assign rather than accumulate.
+2097:         # An undrained drop-mode share stays dropped: its positions have
+2098:         # already been resampled.
+2099:         request.drop_stale_output = drop_stale_output or (
+2100:             request.drop_stale_output and request.num_stale_output_tokens > 0
+2101:         )
+2102:         request.num_stale_output_tokens = request.num_in_flight_tokens
+2103:         request.num_output_placeholders = 0
+2104:         request.num_output_placeholder_steps = 0
+2105:         request.num_preemptions += 1
+2106:         if self.collect_stats:
+2107:             self._num_preempted_reqs += 1
+2108:             request.record_event(EngineCoreEventType.PREEMPTED, timestamp)
+2109: 
+2110:         # Put the request back to the waiting queue.
+2111:         self.waiting.prepend_request(request)
+2112:         self.reset_preempted_req_ids.add(request.request_id)
+2113: 
+2114:     def _update_after_schedule(self, scheduler_output: SchedulerOutput) -> None:
+2115:         # Advance the number of computed tokens for the request AFTER
+2116:         # the request is scheduled.
+2117:         # 1. The scheduler_output of the current step has to include the
+2118:         #    original number of scheduled tokens to determine input IDs.
+2119:         # 2. Advance the number of computed tokens here allowing us to
+2120:         #    schedule the prefill request again immediately in the next
+2121:         #    scheduling step.
+2122:         # 3. If some tokens (e.g. spec tokens) are rejected later, the number of
+2123:         #    computed tokens will be adjusted in update_from_output.
+2124:         num_scheduled_tokens = scheduler_output.num_scheduled_tokens
+2125:         for req_id, num_scheduled_token in num_scheduled_tokens.items():
+2126:             request = self.requests[req_id]
+2127:             request.num_computed_tokens += num_scheduled_token
+2128:             request.num_in_flight_tokens += num_scheduled_token
+2129:             if self.defer_block_free:
+2130:                 # Record the in-flight step, to fence deferred block freeing.
+2131:                 request.last_sched_seq = self.sched_step_seq
+2132:             request.is_prefill_chunk = request.num_computed_tokens < (
+2133:                 request.num_tokens + request.num_output_placeholders
+2134:             )
+2135:             scheduler_output.has_structured_output_requests |= (
+2136:                 request.use_structured_output and not request.is_prefill_chunk
+2137:             )
+2138:             # Drop from the in-flight-prefill set once it's no longer prefilling.
+2139:             if not request.is_prefill_chunk:
+2140:                 self._inflight_prefills.discard(request)
+2141:             # Safe before the step runs: a freed entry stays in the worker's
+2142:             # cache until a later step evicts it, and the worker runs steps
+2143:             # in order.
+2144:             if request.has_encoder_inputs:
+2145:                 self._free_encoder_inputs(request)
+2146: 
+2147:         # Clear the finished and preempted request IDs.
+2148:         # NOTE: We shouldn't just clear() here because it will also affect
+2149:         # the scheduler output.
+2150:         self.finished_req_ids = set()
+2151:         self.reset_preempted_req_ids = set()
+2152: 
+2153:     def _update_request_as_session(
+2154:         self, session: Request, update: StreamingUpdate
+2155:     ) -> bool:
+2156:         """Updates the waiting session with the next streaming update.
+2157: 
+2158:         Discards the last sampled output token from the prior input chunk.
+2159:         Returns False if the update was dropped for exceeding max_model_len.
+2160:         """
+2161:         new_num_tokens = session.num_tokens - 1 + len(update.prompt_token_ids or ())
+2162:         if new_num_tokens + self.num_sampled_tokens_per_step > self.max_model_len:
+2163:             logger.warning(
+2164:                 "Dropping streaming update for request %s: session would "
+2165:                 "exceed max_model_len=%d.",
+2166:                 session.request_id,
+2167:                 self.max_model_len,
+2168:             )
+2169:             self.dropped_streaming_updates.append(session)
+2170:             return False
+2171: 
+2172:         # Keep all output tokens but the final sampled one.
+2173:         keep_end = session.num_tokens - 1
+2174:         assert keep_end >= session.num_computed_tokens
+2175:         del session._all_token_ids[keep_end:]
+2176:         del session.block_hashes[keep_end // self.hash_block_size :]
+2177:         session._output_token_ids.clear()
+2178:         assert session.prompt_token_ids is not None
+2179:         # Extend prompt with kept output tokens.
+2180:         extend_from_slice(
+2181:             session.prompt_token_ids,
+2182:             session._all_token_ids,
+2183:             session.num_prompt_tokens,
+2184:             keep_end,
+2185:         )
+2186: 
+2187:         if update.mm_features:
+2188:             base = session.num_tokens
+2189:             for mm_feature in update.mm_features:
+2190:                 mm_feature.mm_position = replace(
+2191:                     mm_feature.mm_position, offset=mm_feature.mm_position.offset + base
+2192:                 )
+2193:             session.mm_features.extend(update.mm_features)
+2194: 
+2195:         session._all_token_ids.extend(update.prompt_token_ids or ())
+2196:         session.prompt_token_ids.extend(update.prompt_token_ids or ())
+2197:         # Update block hashes for the new tokens.
+2198:         session.update_block_hashes()
+2199:         session.num_prompt_tokens = len(session.prompt_token_ids)
+2200:         session.arrival_time = update.arrival_time
+2201:         session.sampling_params = update.sampling_params
+2202:         session.prefix_cache_hit_limit = session.get_prefix_cache_hit_limit()
+2203:         session.max_tokens = update.max_tokens
+2204:         if session.status == RequestStatus.WAITING_FOR_STREAMING_REQ:
+2205:             self.num_waiting_for_streaming_input -= 1
+2206:         session.status = RequestStatus.WAITING
+2207:         self._refresh_queued_workload(session)
+2208: 
+2209:         if self.collect_stats:
+2210:             session.record_event(EngineCoreEventType.QUEUED)
+2211:         return True
+2212: 

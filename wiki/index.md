@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**73 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**74 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：第 1—14 章核心主干已全部成形闭环，后续将按需求扩展高阶专题与勘误演进（详见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -13,7 +13,7 @@
 flowchart TB
   C1["第 1 章：张量布局与数值表示<br/>01.01—01.03（3 节）"] --> C2["第 2 章：GPU 执行模型与核心算子<br/>02.01—02.07（7 节）"]
   C2 --> C3["第 3 章：编译、运行时与显存管理<br/>03.01—03.03（3 节）"]
-  C2 --> C4["第 4 章：大模型推理引擎与服务调度<br/>04.01—04.09（9 节）"]
+  C2 --> C4["第 4 章：大模型推理引擎与服务调度<br/>04.01—04.10（10 节）"]
   C3 --> C4
   C2 --> C5["第 5 章：分布式并行与集合通信<br/>05.01—05.08（8 节）"]
   C3 --> C6["第 6 章：训练显存、容错恢复与性能观测<br/>06.01—06.05（5 节）"]
@@ -56,7 +56,7 @@ flowchart TB
 | 第 1 章 | [张量布局与数值表示](01-tensor-and-numerics/README.md) | 已成形 | 3／3 | storage／stride、广播物化、FP32／BF16／FP16 范围与误差 |
 | 第 2 章 | [GPU 执行模型与核心算子](02-gpu-and-kernels/README.md) | 已成形 | 7／7 | Roofline、SIMT 映射、异步计时、GEMM 分块、Tensor Core、算子融合、FlashAttention |
 | 第 3 章 | [编译、运行时与显存管理](03-compiler-runtime-and-memory/README.md) | 已成形 | 3／3 | CUDA Graph、`torch.compile` guards、CUDA caching allocator 与碎片 |
-| 第 4 章 | [大模型推理引擎与服务调度](04-inference-serving/README.md) | 已成形 | 9／9 | Prefill／Decode、KV 容量与 GQA、PagedAttention、Continuous Batching、Chunked Prefill、Prefix Caching、压测 Goodput、PD 分离、投机解码 |
+| 第 4 章 | [大模型推理引擎与服务调度](04-inference-serving/README.md) | 已成形 | 10／10 | Prefill／Decode、KV 容量与 GQA、PagedAttention、Continuous Batching、Chunked Prefill、Prefix Caching、压测 Goodput、PD 分离、投机解码、树状校验与异步 Agentic 调度 |
 | 第 5 章 | [分布式并行与集合通信](05-distributed-parallelism/README.md) | 已成形 | 8／8 | DDP、AllReduce 拓扑、FSDP／ZeRO、TP、PP、CP、MoE／EP AllToAll、DeepEP／DualPipe 重叠 |
 | 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 5／5 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](07-training-data-and-optimization/README.md) | 已成形 | 7／7 | DataLoader、分片 Shuffle、Sequence Packing、AMP 跳步、AdamW、全局梯度裁剪、LR 时钟 |
@@ -70,7 +70,7 @@ flowchart TB
 
 ---
 
-## 全书已发布小节清单（共 73 篇）
+## 全书已发布小节清单（共 74 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -113,6 +113,7 @@ flowchart TB
 | `04.07` | 2026-12-02 | [在线推理压测怎样区分开环与闭环，吞吐和尾延迟为何可能误导容量规划？](04-inference-serving/07-serving-benchmark-open-vs-closed-loop/README.md) | 开环／闭环压测、协调遗漏、Little 定律、TPOT／ITL 与 SLO Goodput | `02.03`、`04.04`—`04.05`、`06.05` |
 | `04.08` | 2026-12-02 | [Prefill 与 Decode 为什么要分离部署（PD Disaggregation），KV 传输瓶颈在哪里？](04-inference-serving/08-prefill-decode-disaggregation/README.md) | PD 分离、层间流水线传输、P:D 配比、TP 映射与 NIXL KV 租约 | `04.01`—`04.02`、`04.05`、`05.02` |
 | `04.09` | 2026-12-02 | [投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](04-inference-serving/09-speculative-decoding-verification/README.md) | 修正拒绝采样、Bonus Token、KV 回滚、EAGLE／MTP 与大 batch 拐点 | `02.01`、`04.01`、`04.04` |
+| `04.10` | 2026-12-17 | [多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](04-inference-serving/10-tree-speculative-and-agentic-scheduling/README.md) | Tree Attention、动态草稿树、EAGLE-3 TTT、非连续 KV 压缩、异步占位符与 `on_preemption` 卸载 | `04.04`、`04.06`、`04.09`、`13.01` |
 
 ### [第 5 章：分布式并行与集合通信](05-distributed-parallelism/README.md)
 

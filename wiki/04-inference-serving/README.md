@@ -2,7 +2,7 @@
 chapter: "04-inference-serving"
 title: "第 4 章：大模型推理引擎与服务调度"
 status: active
-published_sections: 9
+published_sections: 10
 planned_sections: 0
 ---
 
@@ -28,6 +28,7 @@ flowchart LR
   S6 --> S7["04.07 在线压测与容量规划<br/>开环 vs 闭环与 Goodput"]
   S5 --> S8["04.08 PD 分离部署<br/>KV 传输流水线与租约"]
   S4 --> S9["04.09 投机解码<br/>无损拒绝采样与大 batch 拐点"]
+  S9 --> S10["04.10 多分支树状校验与<br/>异步 Agentic 调度协同"]
 ```
 
 ## 本章小节
@@ -43,6 +44,7 @@ flowchart LR
 | `04.07` | 已发布 | [在线推理压测怎样区分开环与闭环，吞吐和尾延迟为何可能误导容量规划？](07-serving-benchmark-open-vs-closed-loop/README.md) | 开环到达率 vs 闭环并发、协调遗漏、Little 定律、TPOT 掩盖 ITL 尖峰与 SLO Goodput | `02.03`、`04.04`、`04.05`、`06.05` |
 | `04.08` | 已发布 | [Prefill 与 Decode 为什么要分离部署（PD Disaggregation），KV 传输瓶颈在哪里？](08-prefill-decode-disaggregation/README.md) | 算力／带宽解耦、层间流水线传输、P:D 集群配比、TP 映射与 NIXL KV 租约生命周期 | `04.01`、`04.02`、`04.05`、`05.02` |
 | `04.09` | 已发布 | [投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](09-speculative-decoding-verification/README.md) | 修正拒绝采样无损证明、Bonus Token、KV 回滚、EAGLE／MTP 与大 batch Roofline 拐点 | `02.01`、`04.01`、`04.04` |
+| `04.10` | 已发布 | [多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](10-tree-speculative-and-agentic-scheduling/README.md) | Tree Attention 隔离、EAGLE-2 动态树、EAGLE-3 特征融合／TTT、非连续 KV 压缩、异步占位符／Grammar 延迟与 `on_preemption` 截断 | `04.04`、`04.06`、`04.09`、`13.01` |
 
 ## 本章核心机制与指标对照
 
@@ -55,6 +57,7 @@ flowchart LR
 | 开环压测与 SLO Goodput（`04.07`） | 闭环压测协调遗漏与 TPOT 均值掩盖长尾卡顿 | 得到满足 TTFT／ITL 双 SLO 的真实副本容量 | 需控制到达突发度、预热／冷却窗并同时审计单 token ITL 分布 |
 | PD 分离部署（`04.08`） | 混部时 Prefill 算力密集与 Decode 带宽密集互相干扰 | 独立扩缩 P／D 节点与并行度，提升有效 Goodput | 暴露跨机 KV 传输带宽约束；需动态调节 P:D 比例并防止租约泄漏或早回收 |
 | 投机解码（`04.09`） | 小 batch Decode 访存受限导致单步只产 1 个 token | 利用空闲算力并行校验 $\gamma+1$ 步，降低 ITL | 仅在低 batch 访存受限区有效；大 batch 跨过脊点后反增算力开销，拒绝时需回滚 KV |
+| 多分支树校验 + 异步 Agentic 调度（`04.10`） | 高熵工具分支断链、同步调度气泡与长上下文工具等待 HBM 挤压 | 拉长低并发单步产出，并把长等待恢复 TTFT 由秒级重算压至毫秒级重载 | 树节点在极低批量即跨入计算受限（如 48 节点 $B=17$）；需非连续 KV 压缩与 `committed_cap` 截断防脏写 |
 
 ## 跨章衔接
 

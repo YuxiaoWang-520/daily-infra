@@ -1,0 +1,136 @@
+# Source: .cache/upstream/sglang/python/sglang/kernels/ops/speculative/spec_tree.py (L46-L180)
+46: class TreeMaskMode(IntEnum):
+47:     FULL_MASK = 0
+48:     QLEN_ONLY = 1
+49:     QLEN_ONLY_BITPACKING = 2
+50: 
+51: 
+52: @triton.jit
+53: def sgl_build_tree_kernel_efficient_triton(
+54:     parent_list_ptr,
+55:     selected_index_ptr,
+56:     verified_seq_len_ptr,
+57:     seq_len_prefix_sum_ptr,
+58:     tree_mask_ptr,
+59:     positions_ptr,
+60:     retrieve_index_ptr,
+61:     retrieve_next_token_ptr,
+62:     retrieve_next_sibling_ptr,
+63:     topk: tl.constexpr,
+64:     depth: tl.constexpr,
+65:     draft_token_num: tl.constexpr,
+66:     tree_mask_mode: tl.constexpr,
+67:     batch_size: tl.constexpr,
+68:     parent_list_stride: tl.constexpr,
+69:     selected_index_stride: tl.constexpr,
+70: ):
+71:     """
+72:     Triton kernel for building EAGLE tree structure.
+73:     Each program handles one batch item (batch_idx).
+74:     """
+75:     batch_idx = tl.program_id(0)
+76: 
+77:     # Calculate seq_tree_idx
+78:     seq_len = tl.load(verified_seq_len_ptr + batch_idx)
+79:     seq_len_prefix_sum = tl.load(seq_len_prefix_sum_ptr + batch_idx)
+80: 
+81:     # Cast initial value to match the dtype of loaded tensors to avoid type inconsistency
+82:     seq_tree_idx = (
+83:         tl.cast(draft_token_num * draft_token_num * batch_idx, seq_len.dtype)
+84:         + seq_len_prefix_sum * draft_token_num
+85:     )
+86: 
+87:     positions_offset = batch_idx * draft_token_num
+88:     tl.store(positions_ptr + positions_offset, seq_len)
+89: 
+90:     retrieve_index_offset = batch_idx * draft_token_num
+91: 
+92:     # Build retrieval index structure (reverse loop from draft_token_num-1 to 1)
+93:     for i in range(draft_token_num - 1, 0, -1):
+94:         current_token_idx = retrieve_index_offset + i
+95:         tl.store(
+96:             retrieve_index_ptr + batch_idx * draft_token_num + i,
+97:             current_token_idx,
+98:         )
+99: 
+100:         parent_tb_idx = (
+101:             tl.load(selected_index_ptr + batch_idx * selected_index_stride + (i - 1))
+102:             // topk
+103:         )
+104:         parent_position = 0
+105:         found = 0
+106: 
+107:         if parent_tb_idx == 0:
+108:             found = 1
+109:         else:
+110:             parent_token_idx = tl.load(
+111:                 parent_list_ptr + batch_idx * parent_list_stride + parent_tb_idx
+112:             )
+113: 
+114:             # Find parent position
+115:             for pp in range(draft_token_num - 1):
+116:                 if found == 0:
+117:                     sel_idx = tl.load(
+118:                         selected_index_ptr + batch_idx * selected_index_stride + pp
+119:                     )
+120:                     if sel_idx == parent_token_idx:
+121:                         parent_position = pp + 1
+122:                         found = 1
+123: 
+124:         if found == 1:
+125:             # Update next token links
+126:             next_tok_addr = (
+127:                 retrieve_next_token_ptr + batch_idx * draft_token_num + parent_position
+128:             )
+129:             next_tok = tl.load(next_tok_addr)
+130: 
+131:             if next_tok == -1:
+132:                 tl.store(next_tok_addr, i)
+133:             else:
+134:                 tl.store(next_tok_addr, i)
+135:                 tl.store(
+136:                     retrieve_next_sibling_ptr + batch_idx * draft_token_num + i,
+137:                     next_tok,
+138:                 )
+139: 
+140:     tl.store(retrieve_index_ptr + batch_idx * draft_token_num, retrieve_index_offset)
+141: 
+142:     # Process all draft token indices for tree mask
+143:     for draft_tokenx in range(draft_token_num):
+144:         if tree_mask_mode == 0:  # FULL_MASK
+145:             token_tree_idx = (
+146:                 seq_tree_idx + (seq_len + draft_token_num) * draft_tokenx + seq_len + 1
+147:             )
+148:         else:
+149:             token_tree_idx = (
+150:                 draft_token_num * draft_token_num * batch_idx
+151:                 + draft_token_num * draft_tokenx
+152:                 + 1
+153:             )
+154: 
+155:         tl.store(tree_mask_ptr + token_tree_idx - 1, 1)
+156:         for i in range(draft_token_num - 1):
+157:             tl.store(tree_mask_ptr + token_tree_idx + i, 0)
+158: 
+159:         if draft_tokenx > 0:
+160:             # Build tree path for draft_tokenx > 0
+161:             cur_position = draft_tokenx - 1
+162:             position = 0
+163:             should_continue = 1
+164: 
+165:             for _ in range(depth):
+166:                 if should_continue:
+167:                     position += 1
+168:                     tl.store(tree_mask_ptr + token_tree_idx + cur_position, 1)
+169: 
+170:                     parent_tb_idx = (
+171:                         tl.load(
+172:                             selected_index_ptr
+173:                             + batch_idx * selected_index_stride
+174:                             + cur_position
+175:                         )
+176:                         // topk
+177:                     )
+178:                     if parent_tb_idx == 0:
+179:                         should_continue = 0
+180:                     else:

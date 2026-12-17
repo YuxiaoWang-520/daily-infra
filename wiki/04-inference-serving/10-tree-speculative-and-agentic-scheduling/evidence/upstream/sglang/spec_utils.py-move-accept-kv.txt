@@ -1,0 +1,54 @@
+# Source: .cache/upstream/sglang/python/sglang/srt/speculative/spec_utils.py (L850-L902)
+850: def move_accept_tokens_to_target_kvcache(
+851:     batch: ScheduleBatch,
+852:     accept_index: torch.Tensor,
+853:     num_correct_drafts: torch.Tensor,
+854:     token_to_kv_pool_allocator: BaseTokenToKVPoolAllocator,
+855: ):
+856:     """
+857:     Move accepted tokens (drafts + bonus) to the target KV cache.
+858: 
+859:     Args:
+860:         batch: The batch to run.
+861:         accept_index: The index of the accepted tokens (incl. bonus).
+862:         num_correct_drafts: Per-req count of correct drafts (excludes bonus);
+863:             seq_lens is advanced by ``num_correct_drafts + 1`` to cover the bonus slot.
+864:     """
+865:     bs = len(batch.seq_lens)
+866:     device = batch.seq_lens.device
+867:     # accept_index element count, NOT bs * num_draft_tokens: for topk > 1 the
+868:     # tree exceeds the accepted chain, over-reading accept_index (illegal memory).
+869:     size = bs * accept_index.shape[1]
+870: 
+871:     # fill_accept_out_cache_loc reads out_cache_loc[accept_index]; -1 sentinel ok.
+872:     maybe_detect_oob(
+873:         accept_index,
+874:         -1,
+875:         batch.out_cache_loc.size(0),
+876:         "spec v2 move_accept_tokens accept_index",
+877:     )
+878: 
+879:     tgt_cache_loc = torch.zeros(
+880:         size,
+881:         dtype=torch.int64,
+882:         device=device,
+883:     )
+884:     accept_out_cache_loc = torch.zeros(size, dtype=torch.int64, device=device)
+885:     # The targets lead each request's verify window. Read them from that window,
+886:     # not req_to_token: after verify's read-done the scheduler may hand a finished
+887:     # request's row to a new request.
+888:     fill_front_out_cache_loc_func(
+889:         num_correct_drafts + 1,
+890:         batch.out_cache_loc,
+891:         tgt_cache_loc,
+892:     )
+893:     fill_accept_out_cache_loc_func(
+894:         accept_index,
+895:         batch.out_cache_loc,
+896:         accept_out_cache_loc,
+897:         size,
+898:     )
+899:     token_to_kv_pool_allocator.get_kvcache().move_kv_cache(
+900:         tgt_cache_loc, accept_out_cache_loc
+901:     )
+902: 

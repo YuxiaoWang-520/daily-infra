@@ -1,0 +1,227 @@
+# Source: .cache/upstream/sglang/python/sglang/srt/speculative/eagle_utils.py (L948-L1173)
+948:     # Sample tokens
+949:     target_predict = None
+950:     accept_lens = None
+951:     if greedy:
+952:         target_predict = (
+953:             sampling_argmax(next_token_logits)
+954:             if sharded_predict is None
+955:             else sharded_predict
+956:         )
+957:         target_predict = target_predict.reshape(bs, verify_input.draft_token_num)
+958:         if fused_verify:
+959:             accept_lens, accept_index = _chain_accept(
+960:                 predict=predict,
+961:                 accept_index=accept_index,
+962:                 num_correct_drafts=num_correct_drafts,
+963:                 candidates=candidates,
+964:                 verify_input=verify_input,
+965:                 target_predict=target_predict,
+966:                 bonus_target=target_predict,
+967:                 simulated_acc_len=simulated_acc_len if SIMULATE_ACC_LEN > 0 else None,
+968:                 real_draft_tokens=SIMULATE_ACC_TOKEN_MODE == "real-draft-token",
+969:                 finish=True,
+970:             )
+971:         else:
+972:             predict, accept_index, num_correct_drafts = verify_tree_greedy_func(
+973:                 predicts=predict,  # mutable
+974:                 accept_index=accept_index,  # mutable
+975:                 accept_token_num=num_correct_drafts,  # mutable
+976:                 candidates=candidates,
+977:                 retrieve_index=verify_input.retrieve_index,
+978:                 retrieve_next_token=verify_input.retrieve_next_token,
+979:                 retrieve_next_sibling=verify_input.retrieve_next_sibling,
+980:                 target_predict=target_predict,
+981:             )
+982: 
+983:         if _is_hip:
+984:             # On ROCm, the per-rank draft tokens can differ, so ranks accept a
+985:             # different number of drafts, desynchronize the committed seq_lens, and
+986:             # deadlock the next TP collective. Broadcast from rank 0 to ensure
+987:             # consistency, the same way the sampling branch below does.
+988:             tp_group = (
+989:                 get_parallel().attn_tp_group
+990:                 if is_dp_attention_enabled()
+991:                 else get_parallel().tp_group
+992:             )
+993:             if tp_group.world_size > 1:
+994:                 tp_group.broadcast(predict, src=0)
+995:                 tp_group.broadcast(accept_index, src=0)
+996:                 tp_group.broadcast(num_correct_drafts, src=0)
+997:     elif vocab_shard is not None:
+998:         # temperature-only rows: a Gumbel-max target sample per row, then the greedy
+999:         # check against it (exact for a topk-1 chain, whose drafts are deterministic)
+1000:         target_predict = sharded_predict.reshape(bs, verify_input.draft_token_num)
+1001:         if fused_verify:
+1002:             _chain_accept(
+1003:                 predict=predict,
+1004:                 accept_index=accept_index,
+1005:                 num_correct_drafts=num_correct_drafts,
+1006:                 candidates=candidates,
+1007:                 verify_input=verify_input,
+1008:                 target_predict=target_predict,
+1009:                 bonus_target=None,
+1010:                 simulated_acc_len=None,
+1011:                 real_draft_tokens=False,
+1012:                 finish=False,
+1013:             )
+1014:         else:
+1015:             predict, accept_index, num_correct_drafts = verify_tree_greedy_func(
+1016:                 predicts=predict,
+1017:                 accept_index=accept_index,
+1018:                 accept_token_num=num_correct_drafts,
+1019:                 candidates=candidates,
+1020:                 retrieve_index=verify_input.retrieve_index,
+1021:                 retrieve_next_token=verify_input.retrieve_next_token,
+1022:                 retrieve_next_sibling=verify_input.retrieve_next_sibling,
+1023:                 target_predict=target_predict,
+1024:             )
+1025:     elif sparse:
+1026:         from sglang.srt.speculative.uno_utils import (
+1027:             sample_uno_tree_target_tokens,
+1028:         )
+1029: 
+1030:         target_predict = sample_uno_tree_target_tokens(
+1031:             next_token_logits=next_token_logits,
+1032:             sampling_info=sampling_info,
+1033:             batch_size=bs,
+1034:             verify_width=verify_input.draft_token_num,
+1035:             max_top_k=uno_target_max_top_k,
+1036:         )
+1037:         if fused_verify:
+1038:             _chain_accept(
+1039:                 predict=predict,
+1040:                 accept_index=accept_index,
+1041:                 num_correct_drafts=num_correct_drafts,
+1042:                 candidates=candidates,
+1043:                 verify_input=verify_input,
+1044:                 target_predict=target_predict,
+1045:                 bonus_target=None,
+1046:                 simulated_acc_len=None,
+1047:                 real_draft_tokens=False,
+1048:                 finish=False,
+1049:             )
+1050:         else:
+1051:             predict, accept_index, num_correct_drafts = verify_tree_greedy_func(
+1052:                 predicts=predict,
+1053:                 accept_index=accept_index,
+1054:                 accept_token_num=num_correct_drafts,
+1055:                 candidates=candidates,
+1056:                 retrieve_index=verify_input.retrieve_index,
+1057:                 retrieve_next_token=verify_input.retrieve_next_token,
+1058:                 retrieve_next_sibling=verify_input.retrieve_next_sibling,
+1059:                 target_predict=target_predict,
+1060:             )
+1061: 
+1062:         tp_group = (
+1063:             get_parallel().attn_tp_group
+1064:             if is_dp_attention_enabled()
+1065:             else get_parallel().tp_group
+1066:         )
+1067:         if tp_group.world_size > 1:
+1068:             if verify_out is not None:
+1069:                 tp_group.broadcast(verify_out, src=0)
+1070:             else:
+1071:                 tp_group.broadcast(predict, src=0)
+1072:                 tp_group.broadcast(accept_index, src=0)
+1073:                 tp_group.broadcast(num_correct_drafts, src=0)
+1074:     else:
+1075:         if use_rejection_sampling:
+1076:             sampling_fn = chain_speculative_sampling_triton
+1077:             if get_spec().speculative_use_block_verification:
+1078:                 sampling_fn = partial(sampling_fn, block_verification=True)
+1079:         else:
+1080:             sampling_fn = tree_speculative_sampling_target_only
+1081: 
+1082:         target_probs = sampling_softmax(
+1083:             next_token_logits,
+1084:             temperatures=sampling_info.temperatures,
+1085:             rows_per_request=verify_input.draft_token_num,
+1086:         )  # (bs * num_draft_tokens, vocab_size)
+1087:         maybe_detect_nan(target_probs, "v2 verify: target_probs after softmax")
+1088:         target_probs = _apply_joint_top_k_top_p(
+1089:             target_probs,
+1090:             sampling_info,
+1091:             verify_input.draft_token_num,
+1092:             top_k_renorm_prob,
+1093:             top_p_renorm_prob,
+1094:         )
+1095:         if sampling_info.facts.need_min_p:
+1096:             target_probs = min_p_renorm_prob(
+1097:                 target_probs,
+1098:                 torch.repeat_interleave(
+1099:                     sampling_info.min_ps, verify_input.draft_token_num, dim=0
+1100:                 ),
+1101:             )
+1102:         target_probs = target_probs.reshape(bs, verify_input.draft_token_num, -1)
+1103:         if not use_rejection_sampling and multi_cta_verify_sampling.applies(
+1104:             target_probs
+1105:         ):
+1106:             # Bitwise to the stock tree sampler.
+1107:             sampling_fn = (
+1108:                 multi_cta_verify_sampling.tree_speculative_sampling_target_only
+1109:             )
+1110:         draft_probs = (
+1111:             verify_input.draft_probs
+1112:             if use_rejection_sampling
+1113:             else torch.zeros_like(target_probs)
+1114:         )
+1115:         # Defense-in-depth behind the spec_hook startup allowlist: validate
+1116:         # the actual kernel inputs before the Triton kernel.
+1117:         if use_rejection_sampling and (
+1118:             draft_probs is None or draft_probs.shape[-1] != target_probs.shape[-1]
+1119:         ):
+1120:             raise ValueError(
+1121:                 "Rejection sampling requires a target-vocab draft proposal "
+1122:                 "distribution; the current speculative algorithm/draft worker "
+1123:                 "does not produce one (draft_probs missing or vocab-mismatched)."
+1124:             )
+1125: 
+1126:         coins, coins_for_final_sampling = _verify_coins(
+1127:             sampling_info=sampling_info,
+1128:             seq_lens=batch.seq_lens,
+1129:             draft_token_num=verify_input.draft_token_num,
+1130:             candidates=candidates,
+1131:             device=device,
+1132:         )
+1133:         sampling_fn(
+1134:             predicts=predict,  # mutable
+1135:             accept_index=accept_index,  # mutable
+1136:             accept_token_num=num_correct_drafts,  # mutable
+1137:             candidates=candidates,
+1138:             # kwarg LHS retained as `retrive_*` to match sgl_kernel op schema.
+1139:             retrive_index=verify_input.retrieve_index,
+1140:             retrive_next_token=verify_input.retrieve_next_token,
+1141:             retrive_next_sibling=verify_input.retrieve_next_sibling,
+1142:             uniform_samples=coins,
+1143:             uniform_samples_for_final_sampling=coins_for_final_sampling,
+1144:             target_probs=target_probs,
+1145:             draft_probs=draft_probs,
+1146:             threshold_single=get_spec().speculative_accept_threshold_single,
+1147:             threshold_acc=get_spec().speculative_accept_threshold_acc,
+1148:             deterministic=True,
+1149:         )
+1150:         del (
+1151:             target_probs,
+1152:             draft_probs,
+1153:             coins,
+1154:             coins_for_final_sampling,
+1155:         )
+1156: 
+1157:         # Sync sampling results across TP ranks: different GPUs may
+1158:         # produce slightly different target_probs due to floating-point
+1159:         # non-determinism in softmax/top_k/top_p, causing different
+1160:         # sampled tokens. Broadcast from rank 0 to ensure consistency.
+1161:         tp_group = (
+1162:             get_parallel().attn_tp_group
+1163:             if is_dp_attention_enabled()
+1164:             else get_parallel().tp_group
+1165:         )
+1166:         if tp_group.world_size > 1:
+1167:             if verify_out is not None:
+1168:                 tp_group.broadcast(verify_out, src=0)
+1169:             else:
+1170:                 tp_group.broadcast(predict, src=0)
+1171:                 tp_group.broadcast(accept_index, src=0)
+1172:                 tp_group.broadcast(num_correct_drafts, src=0)
+1173: 

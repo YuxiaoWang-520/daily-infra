@@ -1,0 +1,70 @@
+# Source: .cache/upstream/vllm-src/vllm/v1/worker/gpu/spec_decode/eagle/eagle3_utils.py (L18-L86)
+18: def set_eagle3_aux_hidden_state_layers(
+19:     model: nn.Module, spec_config: SpeculativeConfig, use_pp: bool = False
+20: ) -> None:
+21:     if not supports_eagle3(model):
+22:         raise RuntimeError("Model does not support EAGLE3 interface")
+23:     if isinstance(model, type):
+24:         raise RuntimeError("Expected model instance for EAGLE3 configuration")
+25:     eagle3_model = cast(SupportsEagle3, model)
+26: 
+27:     aux_layers = get_eagle3_aux_layers_from_config(spec_config)
+28:     if aux_layers:
+29:         logger.info("Using Eagle3 auxiliary layers from config: %s", aux_layers)
+30:     else:
+31:         aux_layers = eagle3_model.get_eagle3_default_aux_hidden_state_layers()
+32:         logger.info("Using Eagle3 auxiliary layers from model: %s", aux_layers)
+33:     eagle3_model.set_aux_hidden_state_layers(aux_layers)
+34: 
+35:     if use_pp:
+36:         assert spec_config.method is not None
+37:         verify_supports_aux_hidden_states_over_pp(model, spec_config.method)
+38: 
+39: 
+40: def verify_supports_aux_hidden_states_over_pp(model: nn.Module, method: str) -> None:
+41:     decoder = get_eagle_decoder(model)
+42:     if decoder is None or not decoder.supports_aux_hidden_states_over_pp:
+43:         raise ValueError(
+44:             f"{type(model).__name__} does not support {method} with "
+45:             "pipeline parallelism"
+46:         )
+47: 
+48: 
+49: def get_eagle3_aux_layers_from_config(
+50:     spec_config: SpeculativeConfig,
+51: ) -> tuple[int, ...] | None:
+52:     if not (spec_config and spec_config.draft_model_config):
+53:         return None
+54:     hf_config = spec_config.draft_model_config.hf_config
+55:     layer_ids = getattr(hf_config, "eagle_aux_hidden_state_layer_ids", None)
+56:     if not layer_ids:
+57:         dflash_config = getattr(hf_config, "dflash_config", None)
+58:         if dflash_config and isinstance(dflash_config, dict):
+59:             # Add 1 to convert DFlash's aux layer id semantics
+60:             layer_ids = [i + 1 for i in (dflash_config.get("target_layer_ids") or [])]
+61:     if not layer_ids:
+62:         dspark_layer_ids = getattr(hf_config, "dspark_target_layer_ids", None)
+63:         if dspark_layer_ids:
+64:             if getattr(hf_config, "model_type", None) == "deepseek_v41":
+65:                 # v4.1 reads the attention *inputs* of its target layers, and
+66:                 # the target model captures the entry stream of layer L when
+67:                 # idx+1 == L, so the ids are used as-is. (v4's ids are in
+68:                 # capture-after semantics and keep the +1.)
+69:                 layer_ids = list(dspark_layer_ids)
+70:             else:
+71:                 layer_ids = [i + 1 for i in dspark_layer_ids]
+72:     if not layer_ids:
+73:         # Dense DSpark (e.g. Qwen3) also uses different aux layer semantics.
+74:         target_layer_ids = getattr(hf_config, "target_layer_ids", None)
+75:         if target_layer_ids:
+76:             layer_ids = [i + 1 for i in target_layer_ids]
+77:     if not layer_ids:
+78:         for config_name in ("dflash_config", "eagle_config"):
+79:             drafter_config = getattr(hf_config, config_name, None)
+80:             if drafter_config and isinstance(drafter_config, dict):
+81:                 layer_ids = drafter_config.get("layer_ids")
+82:                 if layer_ids:
+83:                     break
+84:     if layer_ids and isinstance(layer_ids, (list, tuple)):
+85:         return tuple(layer_ids)
+86:     return None

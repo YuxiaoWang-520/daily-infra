@@ -7,6 +7,7 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-17 | `04.10` | — | [第 4 章](04-inference-serving/README.md) | [多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](04-inference-serving/10-tree-speculative-and-agentic-scheduling/README.md) |
 | 2026-12-16 | `14.04` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [多模态推理服务上线时，怎样定位和消除图像／视频解码 CPU 瓶颈、P0/P1 缓存漂移与突发编码 OOM？](14-multimodal-and-vlm-systems/04-vlm-serving-media-io-and-oom/README.md) |
 | 2026-12-15 | `14.03` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [多模态 VLM 分布式训练怎样解决视觉塔与语言塔异构、样本模态不均与变长序列 Packing 问题？](14-multimodal-and-vlm-systems/03-vlm-distributed-training-and-packing/README.md) |
 | 2026-12-14 | `14.02` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [长视频与高帧率流式 VLM 怎样通过时间采样、M-RoPE、Token 剪枝与多模态 KV Cache 突破显存墙？](14-multimodal-and-vlm-systems/02-long-video-and-streaming-vlm/README.md) |

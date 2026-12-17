@@ -1,0 +1,22 @@
+flowchart TB
+  subgraph Tree["1. 动态草稿树（Rerank 后 6 节点，prefix_len=7）"]
+    N0["idx=0 Root(tok=0)<br/>pos=7 | V=1.000"] --> N1["idx=1 tok=1<br/>pos=8 | V=0.450"]
+    N0 --> N2["idx=2 tok=2<br/>pos=8 | V=0.350"]
+    N1 --> N3["idx=3 tok=0<br/>pos=9 | V=0.225"]
+    N1 --> N4["idx=4 tok=2<br/>pos=9 | V=0.135"]
+    N2 --> N5["idx=5 tok=1<br/>pos=9 | V=0.210"]
+  end
+
+  subgraph Verify["2. Tree Attention 拓扑隔离与并行校验"]
+    M["扁平序列 [0, 1, 2, 3, 4, 5]<br/>QLEN_ONLY 掩码：idx=5 仅看 {0, 2, 5}<br/>兄弟 {1, 2} 互不可见"]
+    V["Target-Only 树校验<br/>命中路径 [0 -> 2 -> 5] + bonus"]
+    M --> V
+  end
+
+  subgraph Compact["3. 非连续 KV 槽位压缩（_finalize_accept_tree_path）"]
+    B["校验缓冲区槽位<br/>100:root | 101:b1 | 102:b2 | 103:b1_0 | 104:b1_2 | 105:b2_1"]
+    A["压缩至连续前缀<br/>100:root | 101<-102(b2) | 102<-105(b2_1)<br/>释放 103, 104, 105（move_count=2）"]
+    B --> A
+  end
+
+  Tree --> Verify --> Compact

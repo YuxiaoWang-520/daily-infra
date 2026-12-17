@@ -1,0 +1,35 @@
+# Source: .cache/upstream/vllm-src/vllm/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py (L142-L175)
+142:         # NOTE(woosuk): To avoid CPU-GPU synchronization without CPU knowing the
+143:         # number of rejected tokens, we maintain the size of input_ids and
+144:         # hidden_states the same as the target model's. This means, we pad each
+145:         # request's query length to include any rejected positions. By doing so,
+146:         # we can also reuse the attention metadata (e.g., query_start_loc,
+147:         # seq_lens) of the target model.
+148:         if aux_hidden_states:
+149:             assert self.method == "eagle3"
+150:             hidden_states = self.model.combine_hidden_states(
+151:                 torch.cat(aux_hidden_states, dim=-1)
+152:             )
+153:         else:
+154:             hidden_states = last_hidden_states
+155:         self._copy_request_inputs(
+156:             num_reqs,
+157:             input_batch.idx_mapping,
+158:             temperature,
+159:             seeds,
+160:             dummy_run=dummy_run,
+161:         )
+162: 
+163:         # Get the input ids and last token indices for the speculator.
+164:         prepare_prefill_inputs(
+165:             self.last_token_indices,
+166:             self.current_draft_step,
+167:             self.input_buffers,
+168:             input_batch,
+169:             num_sampled,
+170:             num_rejected,
+171:             last_sampled,
+172:             next_prefill_tokens,
+173:             self.max_num_reqs,
+174:         )
+175: 

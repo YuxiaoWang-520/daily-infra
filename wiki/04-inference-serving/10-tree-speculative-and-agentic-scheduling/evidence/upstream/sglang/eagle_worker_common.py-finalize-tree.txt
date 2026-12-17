@@ -1,0 +1,32 @@
+# Source: .cache/upstream/sglang/python/sglang/srt/speculative/eagle_worker_common.py (L550-L580)
+550: def _finalize_accept_tree_path(
+551:     batch: ScheduleBatch,
+552:     accept_index: torch.Tensor,
+553:     accept_lens: torch.Tensor,
+554:     predict: torch.Tensor,
+555:     logits_output: Any,
+556:     bs: int,
+557:     *,
+558:     token_to_kv_pool_allocator: Any,
+559:     num_draft_tokens: int,
+560: ) -> torch.Tensor:
+561:     """Tree drafting (topk > 1): move the accepted path -- KV slots, predict,
+562:     hidden_states -- to the contiguous front of each per-req block, which the
+563:     downstream chain-layout code (draft-extend select_index, committed-KV reads)
+564:     assumes. Returns compacted predict; mutates logits_output.hidden_states
+565:     (moved only when present)."""
+566:     move_accept_tokens_to_target_kvcache(
+567:         batch, accept_index, accept_lens - 1, token_to_kv_pool_allocator
+568:     )
+569:     predict = _compact_accept_to_front(
+570:         predict, accept_index, bs, num_draft_tokens=num_draft_tokens
+571:     )
+572:     if logits_output.hidden_states is not None:
+573:         logits_output.hidden_states = _compact_accept_to_front(
+574:             logits_output.hidden_states,
+575:             accept_index,
+576:             bs,
+577:             num_draft_tokens=num_draft_tokens,
+578:         )
+579:     return predict
+580: 

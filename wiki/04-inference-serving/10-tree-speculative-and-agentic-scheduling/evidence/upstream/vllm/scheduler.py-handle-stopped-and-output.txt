@@ -1,0 +1,120 @@
+# Source: .cache/upstream/vllm-src/vllm/v1/core/sched/scheduler.py (L2737-L2855)
+2737:         for req_id, num_tokens_scheduled in num_scheduled_tokens.items():
+2738:             assert num_tokens_scheduled > 0
+2739:             request = self.requests.get(req_id)
+2740:             output_is_stale = False
+2741:             if request is not None:
+2742:                 request.num_in_flight_tokens -= num_tokens_scheduled
+2743:                 # Drain any stale share (see _preempt_request) in lockstep.
+2744:                 if request.num_stale_output_tokens > 0:
+2745:                     output_is_stale = True
+2746:                     request.num_stale_output_tokens -= num_tokens_scheduled
+2747:                     assert request.num_stale_output_tokens >= 0
+2748:             if failed_kv_load_req_ids and req_id in failed_kv_load_req_ids:
+2749:                 # skip failed or rescheduled requests from KV load failure
+2750:                 continue
+2751:             if request is None or request.is_finished():
+2752:                 # The request is already finished. This can happen if the
+2753:                 # request is aborted while the model is executing it (e.g.,
+2754:                 # in pipeline parallelism or in async scheduling).
+2755:                 # NOTE(Kuntai): When delay_free_blocks=True (for async KV
+2756:                 # cache transfer in KV connector), the aborted request will not
+2757:                 # be set to None (in order to finish async KV transfer).
+2758:                 # In this case, we use is_finished() to check.
+2759:                 continue
+2760: 
+2761:             # Drop-mode stale output (same-step resume) is discarded entirely.
+2762:             if output_is_stale and request.drop_stale_output:
+2763:                 continue
+2764: 
+2765:             req_index = req_indices[req_id]
+2766:             generated_token_ids = (
+2767:                 sampled_token_ids[req_index] if sampled_token_ids else []
+2768:             )
+2769: 
+2770:             scheduled_spec_token_ids = (
+2771:                 scheduler_output.scheduled_spec_decode_tokens.get(req_id)
+2772:             )
+2773:             if (not output_is_stale and request.num_output_placeholder_steps > 0) and (
+2774:                 generated_token_ids or scheduled_spec_token_ids
+2775:             ):
+2776:                 # Not a prefill chunk, so this step added placeholders.
+2777:                 request.num_output_placeholder_steps -= 1
+2778:             if scheduled_spec_token_ids and (
+2779:                 generated_token_ids or self.num_sampled_tokens_per_step == 0
+2780:             ):
+2781:                 if num_drafted_tokens_per_req is not None:
+2782:                     assert num_verified_tokens_per_req is not None
+2783:                     num_draft_tokens = num_drafted_tokens_per_req[req_index]
+2784:                     num_verified = num_verified_tokens_per_req[req_index]
+2785:                 else:
+2786:                     # The (out-of-tree) model runner does not report the counts.
+2787:                     num_draft_tokens = num_verified = len(scheduled_spec_token_ids)
+2788:                 num_sampled = self.num_sampled_tokens_per_step
+2789:                 num_accepted = max(len(generated_token_ids) - num_sampled, 0)
+2790:                 num_rejected = len(scheduled_spec_token_ids) - num_accepted
+2791:                 # Rejections roll back num_computed_tokens (and, under async
+2792:                 # scheduling, num_output_placeholders, which covers the spec
+2793:                 # tokens). A stale rejection count predates the preemption
+2794:                 # rollback and must not apply.
+2795:                 if not output_is_stale:
+2796:                     if request.num_computed_tokens > 0:
+2797:                         request.num_computed_tokens -= num_rejected
+2798:                     if request.num_output_placeholders > 0:
+2799:                         request.num_output_placeholders -= num_rejected
+2800: 
+2801:                 spec_decoding_stats = self.make_spec_decoding_stats(
+2802:                     spec_decoding_stats,
+2803:                     num_draft_tokens=num_draft_tokens,
+2804:                     num_accepted_tokens=num_accepted,
+2805:                     num_verified_tokens=num_verified,
+2806:                 )
+2807:                 if request.spec_decode_metrics is not None:
+2808:                     request.spec_decode_metrics.observe(
+2809:                         num_draft_tokens=num_draft_tokens,
+2810:                         num_accepted=num_accepted,
+2811:                         detailed=self.spec_decode_metrics_level == "detailed",
+2812:                         num_verified_tokens=num_verified,
+2813:                     )
+2814: 
+2815:             # Frees inputs held back by pending output placeholders.
+2816:             if request.has_encoder_inputs:
+2817:                 self._free_encoder_inputs(request)
+2818: 
+2819:             stopped = False
+2820:             num_logprob_positions = None
+2821:             new_sampling_mask = None
+2822:             new_token_ids = generated_token_ids
+2823:             pooler_output = pooler_outputs[req_index] if pooler_outputs else None
+2824:             kv_transfer_params = None
+2825:             ec_transfer_params = None
+2826:             prefill_stats = None
+2827:             watermarking = None
+2828:             status_before_stop = request.status
+2829: 
+2830:             # Check for stop and update request status.
+2831:             if new_token_ids:
+2832:                 has_output_placeholders = request.num_output_placeholders > 0
+2833:                 new_token_ids, stopped = self._update_request_with_output(
+2834:                     request, new_token_ids, is_stale=output_is_stale
+2835:                 )
+2836:                 if (
+2837:                     not output_is_stale
+2838:                     and status_before_stop == RequestStatus.RUNNING
+2839:                     and (
+2840:                         has_output_placeholders
+2841:                         or self.num_spec_tokens > 0
+2842:                         or (
+2843:                             self.has_mamba_layers
+2844:                             and not self.scheduler_config.async_scheduling
+2845:                             and self.cache_config.enable_prefix_caching
+2846:                         )
+2847:                     )
+2848:                 ):
+2849:                     # Publish finalized states before retirement or completion.
+2850:                     self.kv_cache_manager.cache_blocks(
+2851:                         request,
+2852:                         request.num_computed_tokens - request.num_in_flight_tokens,
+2853:                     )
+2854:             elif request.pooling_params and pooler_output is not None:
+2855:                 # Pooling stops as soon as there is output.

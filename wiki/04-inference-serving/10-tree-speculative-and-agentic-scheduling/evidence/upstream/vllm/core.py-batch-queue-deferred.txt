@@ -1,0 +1,132 @@
+# Source: .cache/upstream/vllm-src/vllm/v1/engine/core.py (L768-L898)
+768:     def step_with_batch_queue(
+769:         self,
+770:     ) -> tuple[dict[int, EngineCoreOutputs] | None, bool]:
+771:         """Schedule and execute batches with the batch queue.
+772:         Note that if nothing to output in this step, None is returned.
+773: 
+774:         The execution flow is as follows:
+775:         1. Try to schedule a new batch if the batch queue is not full.
+776:         If a new batch is scheduled, directly return an empty engine core
+777:         output. In other words, fulfilling the batch queue has a higher priority
+778:         than getting model outputs.
+779:         2. If there is no new scheduled batch, meaning that the batch queue
+780:         is full or no other requests can be scheduled, we block until the first
+781:         batch in the job queue is finished.
+782:         3. Update the scheduler from the output.
+783:         """
+784:         batch_queue = self.batch_queue
+785:         assert batch_queue is not None
+786: 
+787:         # Try to schedule a new batch if the batch queue is not full, but
+788:         # the scheduler may return an empty batch if all requests are scheduled.
+789:         # Note that this is not blocking.
+790:         assert len(batch_queue) < self.batch_queue_size
+791: 
+792:         model_executed = False
+793:         # Workers need a deferred step's sample_tokens() before the next step.
+794:         if self.deferred_step is None and self.scheduler.should_schedule():
+795:             scheduler_output = self.scheduler.schedule(self._should_throttle_prefills())
+796:             with self.log_error_detail(scheduler_output):
+797:                 exec_future = self.model_executor.execute_model(
+798:                     scheduler_output, non_block=True
+799:                 )
+800:             if not self.is_mm_encoder_only:
+801:                 model_executed = scheduler_output.total_num_scheduled_tokens > 0
+802:             if model_executed:
+803:                 self.num_executed_steps += 1
+804: 
+805:             if self.is_pooling_model or not model_executed:
+806:                 # No sampling required (no requests scheduled).
+807:                 future = cast(Future[ModelRunnerOutput], exec_future)
+808:             else:
+809:                 if not scheduler_output.pending_structured_output_tokens:
+810:                     if scheduler_output.has_structured_output_spec_decode:
+811:                         draft_token_ids = self.model_executor.take_draft_token_ids()
+812:                         if draft_token_ids is not None:
+813:                             self.scheduler.update_draft_token_ids_in_output(
+814:                                 draft_token_ids, scheduler_output
+815:                             )
+816:                     # We aren't waiting for any tokens, get any grammar output
+817:                     # and sample immediately.
+818:                     grammar_output = self.scheduler.get_grammar_bitmask(
+819:                         scheduler_output
+820:                     )
+821:                     future = self.model_executor.sample_tokens(
+822:                         grammar_output, non_block=True
+823:                     )
+824:                 else:
+825:                     # We need to defer sampling until we have processed the model
+826:                     # outputs from the prior steps.
+827:                     self.deferred_step = (scheduler_output, exec_future)
+828: 
+829:             if self.deferred_step is None:
+830:                 # Add this step's future to the queue.
+831:                 batch_queue.appendleft((future, scheduler_output, exec_future))
+832:                 if len(batch_queue) < self.batch_queue_size and (
+833:                     model_executed or self.scheduler.should_schedule()
+834:                 ):
+835:                     # Don't block on next worker response unless the queue is full
+836:                     # or there are no more requests to schedule.
+837:                     return None, model_executed
+838: 
+839:         elif not batch_queue:
+840:             # Queue is empty. We should not reach here since this method should
+841:             # only be called when the scheduler contains requests or the queue
+842:             # is non-empty.
+843:             return None, False
+844: 
+845:         if self._wait_for_new_request(batch_queue):
+846:             # Schedule the newly arrived request into the free slot.
+847:             return None, model_executed
+848: 
+849:         # Block until the next result is available.
+850:         future, scheduler_output, exec_model_fut = batch_queue.pop()
+851:         with self.log_error_detail(scheduler_output):
+852:             model_output = self._wait_for_output(future)
+853:             if model_output is None:
+854:                 # None from sample_tokens() implies that the original execute_model()
+855:                 # call failed - raise that exception.
+856:                 exec_model_fut.result()
+857:                 raise RuntimeError("unexpected error")
+858:         iteration_details = self._untimed_iteration_details(scheduler_output)
+859: 
+860:         # Before processing the model output, process any aborts that happened
+861:         # during the model execution.
+862:         self._process_aborts_queue()
+863:         engine_core_outputs = self.scheduler.update_from_output(
+864:             scheduler_output, model_output
+865:         )
+866:         self._attach_iteration_details(engine_core_outputs, iteration_details)
+867:         self._attach_weight_version(engine_core_outputs)
+868: 
+869:         # NOTE(nick): We can either handle the deferred tasks here or save
+870:         # in a field and do it immediately once step_with_batch_queue is
+871:         # re-called. The latter slightly favors TTFT over TPOT/throughput.
+872:         # With async scheduling depth > 2, wait until no queued step shares a
+873:         # request with the deferred one.
+874:         if self.deferred_step is not None and not any(
+875:             so.shares_requests_with(self.deferred_step[0]) for _, so, _ in batch_queue
+876:         ):
+877:             deferred_scheduler_output, exec_future = self.deferred_step
+878:             self.deferred_step = None
+879:             # Update the deferred scheduler output before computing its grammar
+880:             # bitmask.
+881:             if deferred_scheduler_output.has_structured_output_spec_decode:
+882:                 draft_token_ids = self.model_executor.take_draft_token_ids()
+883:                 if draft_token_ids is not None:
+884:                     # Update the draft token ids in the scheduler output while
+885:                     # preserving the worker-provided draft slots.
+886:                     self.scheduler.update_draft_token_ids_in_output(
+887:                         draft_token_ids, deferred_scheduler_output
+888:                     )
+889:             # We now have the tokens needed to compute the bitmask for the
+890:             # deferred request. Get the bitmask and call sample tokens.
+891:             grammar_output = self.scheduler.get_grammar_bitmask(
+892:                 deferred_scheduler_output
+893:             )
+894:             future = self.model_executor.sample_tokens(grammar_output, non_block=True)
+895:             batch_queue.appendleft((future, deferred_scheduler_output, exec_future))
+896: 
+897:         return engine_core_outputs, model_executed
+898: 

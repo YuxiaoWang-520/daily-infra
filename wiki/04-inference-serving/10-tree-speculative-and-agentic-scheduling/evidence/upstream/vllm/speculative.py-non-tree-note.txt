@@ -1,0 +1,42 @@
+# Source: .cache/upstream/vllm-src/vllm/config/speculative.py (L537-L577)
+537:     draft_lm_head_quantization: QuantSpec | None = None
+538:     """Online quantization of the drafter's copy of a target lm_head it shares
+539:     (EAGLE, MTP and DeepSeek-V4/V4.1 DSpark), or, as "fp8" only, of the Muse
+540:     Spark DSpark drafter's own heads on ROCm and the single_forward and
+541:     double_forward draft heads. Takes an lm_head spec, or "fp8" for
+542:     `fp8_per_channel` and "nvfp4" for `nvfp4_weight_only`;
+543:     `quantization_config.draft_lm_head` sets it. The target verifies with its
+544:     own head, so only the acceptance length can change."""
+545:     use_local_argmax_reduction: bool = False
+546:     """Use vocab-parallel local argmax instead of all-gathering full logits
+547:     for draft token generation. Reduces communication from O(vocab_size) to
+548:     O(2 * tp_size) per token. Only applies to greedy draft selection in
+549:     non-tree speculation."""
+550: 
+551:     # Ngram proposer configuration
+552:     prompt_lookup_max: int | None = Field(default=None, ge=1)
+553:     """Maximum size of ngram token window when using Ngram proposer. Defaults
+554:     to `prompt_lookup_min` if set, otherwise 5."""
+555:     prompt_lookup_min: int | None = Field(default=None, ge=1)
+556:     """Minimum size of ngram token window when using Ngram proposer. Defaults
+557:     to `prompt_lookup_max` if set, otherwise 5."""
+558: 
+559:     # Alternative drafting strategies
+560:     parallel_drafting: bool | None = None
+561:     """Deprecated and has no effect. DFlash and DSpark always draft in
+562:     parallel, and no other method supports it."""
+563: 
+564:     # required configuration params passed from engine
+565:     target_model_config: SkipValidation[ModelConfig] = None
+566:     """The configuration of the target model."""
+567:     target_parallel_config: SkipValidation[ParallelConfig] = None
+568:     """The parallel configuration for the target model."""
+569: 
+570:     # dynamic speculative decoding control
+571:     num_speculative_tokens_per_batch_size: list[tuple[int, int, int]] | None = None
+572:     """Batch-size schedule used to dynamically choose speculative-token count.
+573: 
+574:     Each entry is `(range_start, range_end, num_speculative_tokens)` with an
+575:     inclusive batch-size range.
+576:     """
+577: 

@@ -8,16 +8,16 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-16` 共 73 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-17` 共 74 篇已发布）
 
-截至 `2026-12-16`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环（`73` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
+截至 `2026-12-17`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已推进第 4 章高阶专题扩展 `04.10`（`74` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
 | 第 1 章 | [张量布局与数值表示](wiki/01-tensor-and-numerics/README.md) | 3／3 | `shape`／`stride`／连续性 → 广播零 stride 与物化 → FP32／BF16／FP16 范围与误差 |
 | 第 2 章 | [GPU 执行模型与核心算子](wiki/02-gpu-and-kernels/README.md) | 7／7 | Roofline → SIMT 映射 → 异步计时 → GEMM 分块 → Tensor Core → 算子融合 → FlashAttention |
 | 第 3 章 | [编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) | 3／3 | CUDA Graph → `torch.compile` guards → CUDA caching allocator（衔接[训练代码到芯片全景](knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)） |
-| 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 9／9 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 |
+| 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 10／10 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 → 树状校验与异步 Agentic 调度 |
 | 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 8／8 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll → DeepEP／DualPipe 重叠 |
 | 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 5／5 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](wiki/07-training-data-and-optimization/README.md) | 7／7 | DataLoader → 分片 Shuffle → Sequence Packing → AMP 跳步 → AdamW → 全局梯度裁剪 → LR 时钟 |
@@ -33,14 +33,13 @@
 
 ## 当前活跃连载章与下一篇候选
 
-- **当前章进度**：[第 14 章：多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md) 已完成 `4／4` 全章闭环；第 1—14 章全书主干已全部收束。
-- **下一工作日候选**：`04.10` — 投机解码与异步 Agentic 长上下文调度扩展（多分支树状校验 Medusa／EAGLE-3 与工具调用等待期间 KV 抢占／卸载协同）。
+- **当前章进度**：[第 4 章：大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) 已完成 `04.10` 进阶扩展（全书已发布 `74` 篇）；第 1—14 章全书主干已全部闭环。
+- **下一工作日候选**：`03.04` 或 `11.05` — 深度学习编译器后端深化（Symbolic Shape 符号推导、CUDA Graph + Triton 融合调度与代码生成边界）。
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 投机解码与异步 Agentic 长上下文调度扩展 | 第 4 章进阶 `04.10`（优先候选） | 多分支树状校验（Medusa／EAGLE-3）与工具调用等待期间 KV 抢占／卸载协同 | `04.04`、`04.09`、`13.01` |
-| 深度学习编译器后端深化（Triton / Inductor / CUTLASS） | 第 3 章或第 11 章进阶 | 动态形状 Symbolic Shape 符号推导、CUDA Graph + Triton 融合调度与代码生成边界 | `03.02`、`11.01`、`11.03` |
-| 面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享 | 第 4 章或第 13 章扩展 | 工具返回多轮上下文局部失效、代码执行隔离与 KV 缓存复用策略 | `04.06`、`12.04`、`13.02` |
+| 深度学习编译器后端深化（Triton / Inductor / CUTLASS） | 第 3 章 `03.04` 或第 11 章 `11.05`（优先候选） | 动态形状 Symbolic Shape 符号推导、CUDA Graph + Triton 融合调度与代码生成边界 | `03.02`、`11.01`、`11.03` |
+| 面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享 | 第 4 章 `04.11` 或第 13 章 `13.05` | 工具返回多轮上下文局部失效、代码执行隔离与 KV 缓存复用策略 | `04.06`、`04.10`、`12.04`、`13.02` |
 
 ---
 

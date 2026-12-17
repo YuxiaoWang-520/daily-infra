@@ -1,0 +1,137 @@
+# Source: .cache/upstream/sglang/python/sglang/srt/speculative/eagle_utils.py (L258-L393)
+258: def organize_draft_results(
+259:     score_list: List[torch.Tensor],
+260:     token_list: List[torch.Tensor],
+261:     parents_list: List[torch.Tensor],
+262:     num_draft_token: int,
+263: ):
+264:     # b, n, topk; n = 1 + (num_steps-1) * topk
+265:     score_list = torch.cat(score_list, dim=1).flatten(1)
+266:     # b, (topk + (num_steps-1) * topk)
+267:     ss_token_list = torch.cat(token_list, dim=1)
+268:     top_scores = torch.topk(score_list, num_draft_token - 1, dim=-1)
+269:     top_scores_index = top_scores.indices
+270:     top_scores_index = torch.sort(top_scores_index).values
+271:     maybe_detect_oob(
+272:         top_scores_index,
+273:         0,
+274:         ss_token_list.shape[1],
+275:         "organize_draft_results: top_scores_index OOB for gather on ss_token_list",
+276:     )
+277:     draft_tokens = torch.gather(ss_token_list, index=top_scores_index, dim=1)
+278: 
+279:     if len(parents_list) > 1:
+280:         parent_list = torch.cat(parents_list[:-1], dim=1)
+281:     else:
+282:         batch_size = parents_list[0].shape[0]
+283:         parent_list = torch.empty(
+284:             batch_size, 0, dtype=torch.long, device=parents_list[0].device
+285:         )
+286: 
+287:     return parent_list, top_scores_index, draft_tokens
+288: 
+289: 
+290: def default_tree_mask_mode() -> TreeMaskMode:
+291:     # The CPU verify attention kernel (intel_amx) consumes the qlen x qlen
+292:     # QLEN_ONLY tree mask directly; FULL_MASK is for the GPU kernels.
+293:     return TreeMaskMode.QLEN_ONLY if _is_cpu else TreeMaskMode.FULL_MASK
+294: 
+295: 
+296: def build_tree_kernel_efficient(
+297:     bonus_tokens: torch.Tensor,
+298:     parent_list: List[torch.Tensor],
+299:     top_scores_index: torch.Tensor,
+300:     draft_tokens: torch.Tensor,
+301:     seq_lens: torch.Tensor,
+302:     seq_lens_sum: int,
+303:     topk: int,
+304:     spec_steps: int,
+305:     num_verify_tokens: int,
+306:     tree_mask_mode: TreeMaskMode = TreeMaskMode.FULL_MASK,
+307:     tree_mask_buf: Optional[torch.Tensor] = None,
+308:     fill_prefix_mask: bool = True,
+309: ):
+310:     draft_tokens = torch.cat((bonus_tokens.unsqueeze(1), draft_tokens), dim=1).flatten()
+311: 
+312:     # seq_lens_sum == sum(seq_lens); seq_lens: sequence length without draft tokens
+313:     bs = seq_lens.numel()
+314:     device = seq_lens.device
+315:     # e.g. for bs=1, tree_mask: num_draft_token, seq_lens_sum + num_draft_token (flattened)
+316:     # where each row indicates the attending pattern of each draft token
+317:     # if use_partial_packed_tree_mask is True, tree_mask: num_draft_token (flattened, packed)
+318:     if tree_mask_buf is not None:
+319:         tree_mask = tree_mask_buf
+320:         if tree_mask_mode == TreeMaskMode.QLEN_ONLY:
+321:             tree_mask.fill_(True)
+322:         elif tree_mask_mode == TreeMaskMode.QLEN_ONLY_BITPACKING:
+323:             tree_mask.fill_(0)
+324:         elif tree_mask_mode == TreeMaskMode.FULL_MASK:
+325:             # Only the [0, seq_len) prefix columns depend on this fill; the
+326:             # kernel below writes every tree cell itself. Skip the (up to
+327:             # 100s of MB) per-step memset when nothing reads the mask.
+328:             if fill_prefix_mask:
+329:                 tree_mask.fill_(True)
+330:         else:
+331:             raise NotImplementedError(f"Invalid tree mask: {tree_mask_mode=}")
+332:     elif tree_mask_mode == TreeMaskMode.QLEN_ONLY:
+333:         tree_mask = torch.full(
+334:             (num_verify_tokens * bs * num_verify_tokens,),
+335:             True,
+336:             dtype=torch.bool,
+337:             device=device,
+338:         )
+339:     elif tree_mask_mode == TreeMaskMode.QLEN_ONLY_BITPACKING:
+340:         packed_dtypes = [torch.uint8, torch.uint16, torch.uint32]
+341:         packed_dtype_idx = int(math.ceil(math.log2((num_verify_tokens + 7) // 8)))
+342:         tree_mask = torch.zeros(
+343:             (num_verify_tokens * bs,),
+344:             dtype=packed_dtypes[packed_dtype_idx],
+345:             device=device,
+346:         )
+347:     elif tree_mask_mode == TreeMaskMode.FULL_MASK:
+348:         mask_shape = (
+349:             seq_lens_sum * num_verify_tokens
+350:             + num_verify_tokens * num_verify_tokens * bs,
+351:         )
+352:         # Same reasoning as the preallocated branch above.
+353:         tree_mask = (
+354:             torch.full(mask_shape, True, dtype=torch.bool, device=device)
+355:             if fill_prefix_mask
+356:             else torch.empty(mask_shape, dtype=torch.bool, device=device)
+357:         )
+358:     else:
+359:         raise NotImplementedError(f"Invalid tree mask: {tree_mask_mode=}")
+360: 
+361:     # TODO: make them torch.empty and fuse them into `sgl_build_tree_kernel`
+362:     retrieve_buf = torch.full(
+363:         (3, bs, num_verify_tokens), -1, device=device, dtype=torch.long
+364:     )
+365:     retrieve_index, retrieve_next_token, retrieve_next_sibling = retrieve_buf
+366:     # position: where each token belongs to
+367:     # e.g. if depth of each draft token is [0, 1, 1, 2] and the prompt length is 7
+368:     # then, positions = [7, 8, 8, 9]
+369:     positions = torch.empty((bs * num_verify_tokens,), device=device, dtype=torch.long)
+370: 
+371:     build_tree_kernel_efficient_func(
+372:         parent_list,
+373:         top_scores_index,
+374:         seq_lens,
+375:         tree_mask,
+376:         positions,
+377:         retrieve_index,
+378:         retrieve_next_token,
+379:         retrieve_next_sibling,
+380:         topk,
+381:         spec_steps,
+382:         num_verify_tokens,
+383:         tree_mask_mode,
+384:     )
+385:     return (
+386:         tree_mask,
+387:         positions,
+388:         retrieve_index,
+389:         retrieve_next_token,
+390:         retrieve_next_sibling,
+391:         draft_tokens,
+392:     )
+393: 

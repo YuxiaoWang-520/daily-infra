@@ -1,0 +1,95 @@
+# Source: .cache/upstream/vllm-src/vllm/distributed/kv_transfer/kv_connector/v1/offloading/store_triggers/on_preemption.py (L37-L130)
+37: class OnPreemptionStoreHandler(StoreTriggerHandler):
+38:     """Spills a request's computed KV chunks only on preemption
+39:     (StoreTrigger.ON_PREEMPTION)."""
+40: 
+41:     trigger = StoreTrigger.ON_PREEMPTION
+42: 
+43:     def __init__(
+44:         self,
+45:         config: SchedulerOffloadConfig,
+46:         events_tracker: OffloadingEventsTracker,
+47:     ):
+48:         super().__init__(config, events_tracker)
+49:         # req_id -> last known total computed tokens before preemption resets it.
+50:         self._last_computed_tokens: dict[ReqId, int] = {}
+51: 
+52:     @override
+53:     def on_load_scheduled(
+54:         self,
+55:         req_status: RequestOffloadState,
+56:         num_cached_tokens: int,
+57:     ) -> None:
+58:         req_id = req_status.req.request_id
+59:         self._last_computed_tokens[req_id] = max(
+60:             self._last_computed_tokens.get(req_id, 0),
+61:             num_cached_tokens,
+62:         )
+63: 
+64:     @override
+65:     def on_request_removed(self, req_id: ReqId) -> None:
+66:         self._last_computed_tokens.pop(req_id, None)
+67: 
+68:     @override
+69:     def on_request_restarted(self, req_id: ReqId) -> None:
+70:         self._last_computed_tokens.pop(req_id, None)
+71: 
+72:     @override
+73:     def reset(self) -> None:
+74:         self._last_computed_tokens.clear()
+75: 
+76:     @override
+77:     def first_live_chunk_idx(
+78:         self, req_status: RequestOffloadState, config_group_idx: int
+79:     ) -> int | None:
+80:         return 0
+81: 
+82:     @override
+83:     def build_store_jobs(
+84:         self,
+85:         scheduler_output: SchedulerOutput,
+86:         req_states: Mapping[ReqId, RequestOffloadState],
+87:         sink: StoreJobSink,
+88:     ) -> None:
+89:         preempted = scheduler_output.preempted_req_ids or ()
+90:         new_req_ids = {req.req_id for req in scheduler_output.scheduled_new_reqs}
+91:         finished = scheduler_output.finished_req_ids or ()
+92: 
+93:         for req_id in preempted:
+94:             computed_tokens = self._last_computed_tokens.pop(req_id, 0)
+95:             if req_id in new_req_ids:
+96:                 # Cache-reset same-step reload; GPU blocks are already replaced.
+97:                 continue
+98:             req_status = req_states.get(req_id)
+99:             if req_status is None:
+100:                 continue
+101:             if req_status.transfer_jobs:
+102:                 logger.debug(
+103:                     "Request %s: skipping preemption spill while %d "
+104:                     "transfer job(s) are in flight",
+105:                     req_id,
+106:                     len(req_status.transfer_jobs),
+107:                 )
+108:                 continue
+109:             # Bound to the committed KV horizon so rejected speculative drafts
+110:             # or unconfirmed sampled slots are never stored.
+111:             req = req_status.req
+112:             committed_cap = max(req.num_prompt_tokens, req.num_tokens - 1)
+113:             committed_tokens = min(computed_tokens, committed_cap)
+114:             if committed_tokens <= 0:
+115:                 continue
+116:             self._offer_preempted(req_status, committed_tokens, sink)
+117: 
+118:         for req_id, num_sched in scheduler_output.num_scheduled_tokens.items():
+119:             if req_id in finished or (
+120:                 req_id in preempted and req_id not in new_req_ids
+121:             ):
+122:                 continue
+123:             req_status = req_states.get(req_id)
+124:             if req_status is None:
+125:                 continue
+126:             self._last_computed_tokens[req_id] = (
+127:                 req_status.req.num_computed_tokens + num_sched
+128:             )
+129: 
+130:     def _offer_preempted(

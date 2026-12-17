@@ -1,0 +1,159 @@
+# Source: .cache/upstream/sglang/python/sglang/kernels/ops/speculative/target_only_sampling.py (L24-L181)
+24: @triton.jit
+25: def _target_only_residual(
+26:     TargetProbs,
+27:     DraftProbs,
+28:     Candidates,
+29:     RetriveNextSibling,
+30:     tree_base,
+31:     row_off,
+32:     first_rejected,
+33:     use_draft,
+34:     offs,
+35:     vocab_size,
+36: ):
+37:     mask = offs < vocab_size
+38:     q = tl.load(TargetProbs + row_off + offs, mask=mask, other=0.0)
+39:     # No draft row past the last speculative slot: the bonus samples q itself.
+40:     p = tl.load(DraftProbs + row_off + offs, mask=mask & use_draft, other=0.0)
+41:     val = tl.maximum(q - p, 0.0)
+42:     # Verification set p = q at every rejected child of the last accepted node.
+43:     # Those writes come from other threads of this program, so zero the tokens
+44:     # here instead of reading the stores back.
+45:     child = first_rejected
+46:     while child != -1:
+47:         token = tl.load(Candidates + tree_base + child)
+48:         val = tl.where(offs == token, 0.0, val)
+49:         child = tl.load(RetriveNextSibling + tree_base + child)
+50:     return val
+51: 
+52: 
+53: @triton.jit
+54: def tree_speculative_sampling_target_only_kernel(
+55:     Predicts,
+56:     AcceptIndex,
+57:     AcceptTokenNum,
+58:     Candidates,
+59:     RetriveIndex,
+60:     RetriveNextToken,
+61:     RetriveNextSibling,
+62:     UniformSamples,
+63:     UniformSamplesFinal,
+64:     TargetProbs,
+65:     DraftProbs,
+66:     threshold_single,
+67:     threshold_acc,
+68:     num_spec_tokens,
+69:     num_draft_tokens,
+70:     vocab_size,
+71:     BLOCK_V: tl.constexpr,
+72: ):
+73:     pid = tl.program_id(0).to(tl.int64)
+74:     tree_base = pid * num_draft_tokens
+75:     accept_base = pid * num_spec_tokens
+76: 
+77:     coin = tl.load(UniformSamples + tree_base)
+78:     last_accepted = tl.load(RetriveIndex + tree_base)
+79:     tl.store(AcceptIndex + accept_base, last_accepted.to(tl.int32))
+80: 
+81:     prob_acc = tl.zeros((), dtype=tl.float32)
+82:     num_accepted = tl.zeros((), dtype=tl.int32)
+83:     # Local index of the last accepted node: its target row scores its children.
+84:     cur_row = tl.zeros((), dtype=tl.int64)
+85:     cur_index = tl.zeros((), dtype=tl.int64)
+86:     step = 1
+87:     exhausted = 0
+88:     while (step < num_spec_tokens) and (exhausted == 0):
+89:         cur_index = tl.load(RetriveNextToken + tree_base + cur_index)
+90:         row_off = (tree_base + cur_row) * vocab_size
+91:         accepted = 0
+92:         while (cur_index != -1) and (accepted == 0):
+93:             draft_index = tl.load(RetriveIndex + tree_base + cur_index)
+94:             draft_token = tl.load(Candidates + tree_base + cur_index)
+95:             target_prob = tl.load(TargetProbs + row_off + draft_token)
+96:             prob_acc += target_prob
+97:             if (target_prob > 0.0) and (
+98:                 (coin < tl.div_rn(prob_acc, threshold_acc))
+99:                 or (target_prob >= threshold_single)
+100:             ):
+101:                 prob_acc = tl.zeros((), dtype=tl.float32)
+102:                 cur_row = cur_index
+103:                 coin = tl.load(UniformSamples + tree_base + cur_index)
+104:                 tl.store(Predicts + last_accepted, draft_token.to(tl.int32))
+105:                 num_accepted += 1
+106:                 tl.store(
+107:                     AcceptIndex + accept_base + num_accepted,
+108:                     draft_index.to(tl.int32),
+109:                 )
+110:                 last_accepted = draft_index
+111:                 accepted = 1
+112:             else:
+113:                 tl.store(DraftProbs + row_off + draft_token, target_prob)
+114:                 cur_index = tl.load(RetriveNextSibling + tree_base + cur_index)
+115:         exhausted = (cur_index == -1).to(tl.int32)
+116:         step += 1
+117:     tl.store(AcceptTokenNum + pid, num_accepted)
+118: 
+119:     # Sample the final token from relu(q - p) at the last accepted node, by the
+120:     # CDF inversion of flashinfer's DeviceSamplingFromProb.
+121:     use_draft = num_accepted != num_spec_tokens - 1
+122:     row_off = (tree_base + cur_row) * vocab_size
+123:     # Short of the last slot, the walk stopped because every child was rejected.
+124:     first_rejected = tl.load(RetriveNextToken + tree_base + cur_row)
+125:     first_rejected = tl.where(use_draft, first_rejected, -1)
+126: 
+127:     norm = tl.zeros((), dtype=tl.float32)
+128:     for v_start in range(0, vocab_size, BLOCK_V):
+129:         offs = v_start + tl.arange(0, BLOCK_V)
+130:         val = _target_only_residual(
+131:             TargetProbs,
+132:             DraftProbs,
+133:             Candidates,
+134:             RetriveNextSibling,
+135:             tree_base,
+136:             row_off,
+137:             first_rejected,
+138:             use_draft,
+139:             offs,
+140:             vocab_size,
+141:         )
+142:         norm += tl.sum(val, axis=0)
+143:     u = tl.load(UniformSamplesFinal + pid) * norm
+144: 
+145:     sampled_id = vocab_size + tl.zeros((), dtype=tl.int32)
+146:     last_valid_id = tl.full((), -1, dtype=tl.int32)
+147:     aggregate = tl.zeros((), dtype=tl.float32)
+148:     stop = 0
+149:     for v_start in range(0, vocab_size, BLOCK_V):
+150:         if stop == 0:
+151:             offs = v_start + tl.arange(0, BLOCK_V)
+152:             val = _target_only_residual(
+153:                 TargetProbs,
+154:                 DraftProbs,
+155:                 Candidates,
+156:                 RetriveNextSibling,
+157:                 tree_base,
+158:                 row_off,
+159:                 first_rejected,
+160:                 use_draft,
+161:                 offs,
+162:                 vocab_size,
+163:             )
+164:             valid = val > 0.0
+165:             chunk_sum = tl.sum(val, axis=0)
+166:             if aggregate + chunk_sum > u:
+167:                 above = ((aggregate + tl.cumsum(val, axis=0)) > u) & valid
+168:                 if tl.max(above.to(tl.int32), axis=0) > 0:
+169:                     sampled_id = v_start + tl.argmax(above.to(tl.int32), axis=0)
+170:             last_valid_id = tl.maximum(
+171:                 last_valid_id, tl.max(tl.where(valid, offs, -1), axis=0)
+172:             )
+173:             aggregate += chunk_sum
+174:             if aggregate > u:
+175:                 stop = 1
+176:     # u can sit at or past the summed mass when the coin is close to 1 or the
+177:     # residual is empty: fall back to the last positive token, else the last id.
+178:     if sampled_id == vocab_size:
+179:         sampled_id = tl.where(last_valid_id == -1, vocab_size - 1, last_valid_id)
+180:     tl.store(Predicts + last_accepted, sampled_id)
+181: 
