@@ -1,0 +1,148 @@
+# Source: torch/_inductor/cudagraph_trees.py#L2717-L2862 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+2717:     def _run(self, new_inputs: list[InputType], function_id: FunctionID) -> OutputType:
+2718:         # we will try to end the current execution lazily, since
+2719:         # we don't want to do unnecessary checking of the existing outputs
+2720:         # on the hot path, but both recording and warmup only happen once
+2721:         # so we check up front
+2722:         if self.in_recording:
+2723:             self.try_end_curr_recording(function_id)
+2724: 
+2725:         if self.in_warmup:
+2726:             self.try_end_curr_warmup(function_id)
+2727: 
+2728:         if (
+2729:             self.has_live_user_visible_output_cloning
+2730:             and self.path_state == ExecutionState.EXECUTION
+2731:         ):
+2732:             curr_generation = self.get_curr_generation()
+2733:             # current_node is cleared lazily, so the first invocation in a new
+2734:             # generation may still see children from the previous generation.
+2735:             # Enforce the existing generation boundary before matching children.
+2736:             if self.in_new_torch_compile_invocation(curr_generation):
+2737:                 self.try_end_curr_execution(
+2738:                     curr_generation,
+2739:                     skip_dead_output_cleanup=True,
+2740:                 )
+2741: 
+2742:         node_id = self._get_node_id()
+2743:         if function_id not in self.skip_cudagraph[node_id]:
+2744:             self._update_non_cudagraph_managed_mutation(function_id, new_inputs)
+2745: 
+2746:         # Early exit if the function mutates inputs which are neither parameters/buffers nor
+2747:         # cudagraph recorded tensors. This check should happen after `try_end_curr_recording`
+2748:         # and `try_end_curr_warmup` which may change self.current_node.
+2749:         if self.skip_cudagraph[node_id][function_id] or self.exceed_rerecord_limit(
+2750:             node_id, function_id
+2751:         ):
+2752:             return self.ids_to_funcs[function_id].model(new_inputs)
+2753: 
+2754:         # warming up a function and subsequentally recording may use different memory addresses
+2755:         # because both depend on the state of the caching allocator. if we warm up graph A,
+2756:         # then warm up graph B and make more allocations, the subsequent recording of A will not
+2757:         # necessarily use the same addresses as in the warm up. Thus any warm up of a node can only
+2758:         # be followed by warm up runs.
+2759:         if (
+2760:             (
+2761:                 not (
+2762:                     function_id in self.warmed_up_functions
+2763:                     or config.triton.skip_cudagraph_warmup
+2764:                 )
+2765:             )
+2766:             or self.in_warmup
+2767:             or config.triton.force_cudagraphs_warmup
+2768:         ):
+2769:             # If we are in the middle of executing cuda graphs, then we need to checkpoint memory state.
+2770:             # Both Recording and Warmup will be reflected in the allocator and don't need changes
+2771:             if self.path_state == ExecutionState.EXECUTION:
+2772:                 self.apply_checkpoint_execution_state_in_allocator()
+2773: 
+2774:             with graph_capture_lock:
+2775:                 return self.run_eager(new_inputs, function_id)
+2776: 
+2777:         if isinstance(self.current_node, CUDAWarmupNode):
+2778:             raise AssertionError("expected current_node to not be a CUDAWarmupNode")
+2779:         child_nodes = (
+2780:             self.roots if self.current_node is None else self.current_node.children
+2781:         )
+2782: 
+2783:         if not self.in_recording:
+2784:             unexpected_rerecord = False
+2785:             unexpected_rerecord_reason = None
+2786:             for child in child_nodes[function_id]:
+2787:                 # here we are checking memory consistency between recording and execution,
+2788:                 # as well as things like stability of tensor locations, etc
+2789:                 # and other
+2790:                 status, status_logger = child.check_invariants(new_inputs)
+2791:                 if status == CheckInvariantStatus.SUCCESS:
+2792:                     return self.execute_node(child, new_inputs)
+2793: 
+2794:                 if status != CheckInvariantStatus.SUCCESS:
+2795:                     # StaticInputIdxMismatch fires on non-cudagraph-managed
+2796:                     # static inputs (nn parameters and mark_static_address
+2797:                     # tensors) whose identity can churn under
+2798:                     # inline_inbuilt_nn_modules. We re-record but don't count
+2799:                     # those toward cudagraph_unexpected_rerecord_limit. All
+2800:                     # other mismatch reasons do count.
+2801:                     if status != CheckInvariantStatus.StaticInputIdxMismatch:
+2802:                         unexpected_rerecord = True
+2803:                     # Only compute detailed reason when debug logging is enabled
+2804:                     if log.isEnabledFor(logging.DEBUG):
+2805:                         unexpected_rerecord_reason = status_logger()
+2806:                         log.debug(
+2807:                             "[%s] Re-recording function=%s, mode=%s, reason=%s",
+2808:                             self.compile_id,
+2809:                             self.get_func_name(function_id),
+2810:                             self.id_to_mode[function_id].name,
+2811:                             unexpected_rerecord_reason,
+2812:                         )
+2813:                     else:
+2814:                         # Defer reason computation until needed (for exceed_rerecord_limit)
+2815:                         unexpected_rerecord_reason = status_logger
+2816: 
+2817:             # now that we know the new function can't be run as a child of the
+2818:             # current node, if it is a root, try to end the current execution.
+2819:             # as noted above, we want to do this lazily to avoid having to
+2820:             # check all existing outputs
+2821:             if self.current_node is not None and function_id in self.roots:
+2822:                 self.try_end_curr_execution()
+2823: 
+2824:                 # run again to hit the root matching case which must succeed
+2825:                 if self.current_node is None:
+2826:                     return self.run(new_inputs, function_id)
+2827: 
+2828:             if len(self.ids_to_funcs[function_id].mutated_input_idxs) > 0:
+2829:                 self._update_non_cudagraph_managed_mutation(function_id, new_inputs)
+2830:                 if self.skip_cudagraph[self._get_node_id()][function_id]:
+2831:                     return self.ids_to_funcs[function_id].model(new_inputs)
+2832: 
+2833:             demotable_cudagraph_managed_idxs: OrderedSet[int] = OrderedSet()
+2834:             if children := child_nodes[function_id]:
+2835:                 # Old specializations must not keep charging inputs that stabilized.
+2836:                 latest = children[-1]
+2837:                 demotable_cudagraph_managed_idxs = OrderedSet(
+2838:                     idx
+2839:                     for idx in latest.mismatched_cudagraph_managed_idxs(new_inputs)
+2840:                     if latest.can_copy_cudagraph_managed_input(idx)
+2841:                 )
+2842:             skip_cudagraph_managed_input_idxs: tuple[int, ...] = ()
+2843:             if demotable_cudagraph_managed_idxs:
+2844:                 skip_cudagraph_managed_input_idxs = (
+2845:                     self._update_cudagraph_managed_input_rerecord(
+2846:                         self._get_node_id(),
+2847:                         function_id,
+2848:                         demotable_cudagraph_managed_idxs,
+2849:                     )
+2850:                 )
+2851: 
+2852:             # nb: run before checkpointing because checkpointing is slow, and we will
+2853:             # be using the eager caching allocator pool which does not require live
+2854:             # accounting of tensors in cudagraph allocator
+2855:             if unexpected_rerecord:
+2856:                 curr_node_id = self._get_node_id()
+2857:                 self.num_rerecord[curr_node_id][function_id] += 1
+2858:                 if skip_cudagraph_managed_input_idxs:
+2859:                     _id = curr_node_id.id if curr_node_id else None
+2860:                     log_cudagraph_skip_and_bump_counter(
+2861:                         f"skipping cudagraph due to function {function_id.id} reaching "
+2862:                         f"the cudagraph-managed input re-recording threshold "

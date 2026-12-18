@@ -1,0 +1,221 @@
+{
+  "exercise1_symbolic_shapes": {
+    "dynamic_01_trap": [
+      {
+        "compile_count": 1,
+        "recompiled": true,
+        "guard_summary": "s0 >= 2; d1 == 4",
+        "rendered_shape": [
+          "s0",
+          "4"
+        ],
+        "error_type": null
+      },
+      {
+        "compile_count": 1,
+        "recompiled": false,
+        "guard_summary": "s0 >= 2; d1 == 4",
+        "rendered_shape": [
+          "s0",
+          "4"
+        ],
+        "error_type": null
+      },
+      {
+        "compile_count": 2,
+        "recompiled": true,
+        "guard_summary": "d0 == 1 (0/1 specialized); d1 == 4",
+        "rendered_shape": [
+          "1",
+          "4"
+        ],
+        "error_type": null
+      },
+      {
+        "compile_count": 2,
+        "recompiled": false,
+        "guard_summary": "s0 >= 2; d1 == 4",
+        "rendered_shape": [
+          "s0",
+          "4"
+        ],
+        "error_type": null
+      }
+    ],
+    "mark_unbacked_sequence": [
+      {
+        "compile_count": 1,
+        "recompiled": true,
+        "guard_summary": "u0 in [0, inf) (oblivious); d1 == 4",
+        "rendered_shape": [
+          "u0",
+          "4"
+        ],
+        "error_type": null
+      },
+      {
+        "compile_count": 1,
+        "recompiled": false,
+        "guard_summary": "u0 in [0, inf) (oblivious); d1 == 4",
+        "rendered_shape": [
+          "u0",
+          "4"
+        ],
+        "error_type": null
+      },
+      {
+        "compile_count": 1,
+        "recompiled": false,
+        "guard_summary": "u0 in [0, inf) (oblivious); d1 == 4",
+        "rendered_shape": [
+          "u0",
+          "4"
+        ],
+        "error_type": null
+      },
+      {
+        "compile_count": 1,
+        "recompiled": false,
+        "guard_summary": "u0 in [0, inf) (oblivious); d1 == 4",
+        "rendered_shape": [
+          "u0",
+          "4"
+        ],
+        "error_type": null
+      }
+    ],
+    "unbacked_branch_error": {
+      "succeeded": false,
+      "resolved_value": null,
+      "used_where_lowering": false,
+      "error_type": "GuardOnDataDependentSymNode",
+      "reason": "u0 > 0 is undecidable on ValueRanges[0, inf]"
+    },
+    "unbacked_branch_checked": {
+      "succeeded": true,
+      "resolved_value": true,
+      "used_where_lowering": false,
+      "error_type": null,
+      "reason": "statically decided True on ValueRanges[1, inf]"
+    },
+    "unbacked_branch_where": {
+      "succeeded": true,
+      "resolved_value": null,
+      "used_where_lowering": true,
+      "error_type": null,
+      "reason": "lowered branch via torch.where without evaluate_expr guard"
+    }
+  },
+  "exercise2_inductor_and_cudagraph_trees": {
+    "fusion_plan": {
+      "fused_groups": [
+        [
+          "op0_mm"
+        ],
+        [
+          "op1_max",
+          "op2_sum",
+          "op3_epilogue"
+        ]
+      ],
+      "unfused_hbm_bytes": 10880,
+      "fused_hbm_bytes": 10368,
+      "saved_hbm_bytes": 512,
+      "rejection_reasons": {
+        "op0_mm->op1_max": "extern kernel barrier (e.g. cuBLAS mm/addmm)",
+        "op0_mm->op2_sum": "extern kernel barrier (e.g. cuBLAS mm/addmm)"
+      },
+      "triton_index_expr": "128 * (xindex // 128) + 16 * ModularIndexing(xindex, 16, 8) + 1 * ModularIndexing(xindex, 1, 16)"
+    },
+    "sample_modular_offset": 19,
+    "cudagraph_tree_branching": {
+      "step_actions": [
+        "warmup:G1",
+        "warmup:G2",
+        "warmup:G4",
+        "record:G1#n1",
+        "record:G2#n2",
+        "record:G4#n3",
+        "replay:G1#n1",
+        "warmup:G3",
+        "replay:G1#n1",
+        "record:G3#n4",
+        "record:G4#n5"
+      ],
+      "total_nodes_recorded": 5,
+      "tree_edges": [
+        [
+          "G1#n1",
+          "G2#n2"
+        ],
+        [
+          "G2#n2",
+          "G4#n3"
+        ],
+        [
+          "G1#n1",
+          "G3#n4"
+        ],
+        [
+          "G3#n4",
+          "G4#n5"
+        ]
+      ],
+      "pool_checkpoints": 1,
+      "pool_peak_bytes": 4194304,
+      "graph_metadata_bytes": 2621440,
+      "skipped_reasons": []
+    },
+    "cudagraph_rerecord_limit": {
+      "step_actions": [
+        "warmup:F",
+        "record:F#n1",
+        "record:F#n2",
+        "eager_limit:F",
+        "replay:F#n1"
+      ],
+      "total_nodes_recorded": 2,
+      "tree_edges": [],
+      "pool_checkpoints": 0,
+      "pool_peak_bytes": 4194304,
+      "graph_metadata_bytes": 1048576,
+      "skipped_reasons": [
+        "hit cudagraph_dynamic_shape_rerecord_limit=2 for (8, 8)"
+      ]
+    }
+  },
+  "pytorch_live_probe": {
+    "torch_version": "2.15.0",
+    "dynamic_true_calls": [
+      [
+        1,
+        [
+          "s77",
+          "s27",
+          "('2', '4')"
+        ]
+      ],
+      [
+        2,
+        [
+          "s27",
+          "('1', '4')"
+        ]
+      ]
+    ],
+    "mark_unbacked_calls": [
+      [
+        1,
+        [
+          "u0",
+          "('2', '4')"
+        ]
+      ]
+    ],
+    "nonzero_branch_error": "UserError: Consider annotating your code using torch._check*(). Could not guard on data-dependent expression u0 > 0 (unhinted: u0 > 0).  (Size-like symbols: u0)",
+    "nonzero_checked_output": 2.0,
+    "inductor_fused_shape": [
+      4
+    ]
+  }
+}

@@ -1,0 +1,157 @@
+# Source: torch/_inductor/codegen/simd.py#L3251-L3405 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+3251:     def can_fuse(self, node1, node2):
+3252:         """
+3253:         Hook called by Scheduler to determine if the Triton backend
+3254:         can fuse node1 and node2.  These nodes might already be
+3255:         FusedSchedulerNodes.
+3256:         """
+3257:         if isinstance(node1, scheduler.ForeachKernelSchedulerNode) or isinstance(
+3258:             node2, scheduler.ForeachKernelSchedulerNode
+3259:         ):
+3260:             return scheduler.ForeachKernelSchedulerNode.can_fuse(node1, node2)
+3261: 
+3262:         split = self._native_matmul_row_split(node1.get_nodes())
+3263:         if split is not None:
+3264:             row_epilogue = self._native_matmul_row_epilogue_can_fuse(node1, node2)
+3265:             # Once the row stage has started, only row nodes can follow it.
+3266:             if row_epilogue or split[2] < len(node1.get_nodes()):
+3267:                 return row_epilogue
+3268: 
+3269:         _, (numel1, rnumel1) = node1.group
+3270:         _, (numel2, rnumel2) = node2.group
+3271:         why = WhyNoFuse(node1, node2)
+3272: 
+3273:         grid_splits = (
+3274:             [scheduler.grid_split_factors(node.get_nodes()) for node in (node1, node2)]
+3275:             if config.triton.split_reductions_as_grid
+3276:             else []
+3277:         )
+3278:         if any(split is not None for splits in grid_splits for split in splits):
+3279:             if not (node1.is_reduction() and node2.is_reduction()):
+3280:                 why("grid split reduction cannot fuse with pointwise node")
+3281:                 return False
+3282:             if grid_splits[0] != grid_splits[1] or len(grid_splits[0]) != 1:
+3283:                 why("incompatible grid split factors")
+3284:                 return False
+3285:             if not (
+3286:                 V.graph.sizevars.statically_known_equals(numel1, numel2)
+3287:                 and V.graph.sizevars.statically_known_equals(rnumel1, rnumel2)
+3288:             ):
+3289:                 why("grid split reductions must share an iteration space")
+3290:                 return False
+3291: 
+3292:         if (
+3293:             config.triton.template_reduction_epilogue
+3294:             and node1.is_template()
+3295:             and node1.is_reduction()
+3296:             and not self.can_fuse_template_reduction_epilogue(node1, node2)
+3297:         ):
+3298:             why("template reduction epilogue not satisfied")
+3299:             return False
+3300: 
+3301:         if isinstance(node1, scheduler.FusedNestedReductions):
+3302:             # The scheduler already validated this vertical append. The normal
+3303:             # SIMD ladder cannot represent its two iteration spaces.
+3304:             return True
+3305:         if node1.is_split_scan() and not node2.is_split_scan():
+3306:             if node2.is_reduction():
+3307:                 why("Split scan cannot fuse with reductions")
+3308:                 return False
+3309:         elif node2.is_split_scan() and not node1.is_split_scan():
+3310:             if node1.is_reduction():
+3311:                 why("Split scan cannot fuse with reductions")
+3312:                 return False
+3313: 
+3314:         if node1.is_reduction() and node2.is_reduction():
+3315:             reduction_can_fuse = numel1 == numel2 and rnumel1 == rnumel2
+3316:             if not reduction_can_fuse:
+3317:                 from torch._inductor.scheduler import MixOrderReduction
+3318: 
+3319:                 reduction_can_fuse = MixOrderReduction.can_fuse(node1, node2)
+3320: 
+3321:             if not reduction_can_fuse:
+3322:                 # Scheduler legality creates the fused nested node, but SIMD
+3323:                 # still runs this backend fusion gate. The regular
+3324:                 # numel/rnumel checks reject nested reductions because the two
+3325:                 # reductions intentionally use different iteration spaces.
+3326:                 from torch._inductor.scheduler import NestedReduction
+3327: 
+3328:                 reduction_can_fuse = NestedReduction._is_dependent_reduction_pair(
+3329:                     node1, node2
+3330:                 ) and NestedReduction.can_fuse(node1, node2)
+3331: 
+3332:             if not reduction_can_fuse:
+3333:                 why(
+3334:                     "numel/rnumel mismatch (reduce) (%s, %s), (%s, %s)",
+3335:                     numel1,
+3336:                     numel2,
+3337:                     rnumel1,
+3338:                     rnumel2,
+3339:                 )
+3340: 
+3341:             if reduction_can_fuse and (
+3342:                 node1.is_native_matmul() or node2.is_native_matmul()
+3343:             ):
+3344:                 # Ensure node1 is always the native matmul side
+3345:                 if not node1.is_native_matmul():
+3346:                     node1, node2 = node2, node1
+3347: 
+3348:                 # 1. A native matmul node keeps its original loop order.
+3349:                 #    For example: C[z,y,x] = torch.bmm(A[z,y,r], B[z,r,x]) keeps (z,y,x) order.
+3350:                 #    (see simplify_and_reorder in ir.py)
+3351:                 #
+3352:                 # 2. Triton kernels with native matmul always tile loops as (z,y,x)
+3353:                 #    (see get_tiling_and_scores in this file)
+3354:                 #
+3355:                 # 3. If a candidate node (node2) uses a different loop order (e.g., (z,x,y,r)),
+3356:                 #    its tiling is incompatible with native matmul tiling (z,y,x,r).
+3357:                 #    This means _split_iteration_ranges will fail, so these nodes should not be fused.
+3358:                 tiling = node1.get_tiling(numel1, rnumel1)
+3359:                 if not all(
+3360:                     SIMDKernel.is_compatible(
+3361:                         tiling.values(), n2.get_ranges(), reduction_numel=rnumel1
+3362:                     )
+3363:                     for n2 in node2.get_nodes()
+3364:                 ):
+3365:                     why("invalid loop order and tiling for native matmul")
+3366:                     return False
+3367: 
+3368:                 # The dots of a kernel share its (z, y, x) tiles, so they need equal
+3369:                 # [B, M, N] ranges. An mm [40, 136] and a bmm [2, 20, 136] have
+3370:                 # compatible loops, but the bmm's mat2 index then depends on y // 20.
+3371:                 dot_ranges = OrderedSet(
+3372:                     tuple(map(tuple, n.get_ranges()))
+3373:                     for n in (*node1.get_nodes(), *node2.get_nodes())
+3374:                     if n.is_native_matmul()
+3375:                 )
+3376:                 if len(dot_ranges) > 1:
+3377:                     why("native matmuls with different ranges")
+3378:                     return False
+3379: 
+3380:             if reduction_can_fuse and any(
+3381:                 isinstance(node, scheduler.FusedStagedReduction)
+3382:                 and not isinstance(node, scheduler.FusedNestedReductions)
+3383:                 for node in (node1, node2)
+3384:             ):
+3385:                 nodes = [*node1.get_nodes(), *node2.get_nodes()]
+3386:                 if self._find_sub_parent_epilogue_plan(nodes) is None:
+3387:                     why("staged reduction plan would be lost")
+3388:                     return False
+3389: 
+3390:             return reduction_can_fuse
+3391: 
+3392:         if not node1.is_reduction() and not node2.is_reduction():
+3393:             if not (numel1 == numel2 and rnumel1 == rnumel2):
+3394:                 if not node2.is_template():
+3395:                     why(
+3396:                         "numel/rnumel mismatch (non-reduce) (%s, %s), (%s, %s)",
+3397:                         numel1,
+3398:                         numel2,
+3399:                         rnumel1,
+3400:                         rnumel2,
+3401:                     )
+3402:                     return False
+3403:                 else:
+3404:                     # prologue fusion input sizes differ from output group
+3405:                     # fuse so long as this node matches the group of existing prologue nodes

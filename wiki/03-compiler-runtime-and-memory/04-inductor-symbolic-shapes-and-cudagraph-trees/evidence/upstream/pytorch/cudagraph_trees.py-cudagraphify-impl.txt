@@ -1,0 +1,97 @@
+# Source: torch/_inductor/cudagraph_trees.py#L430-L524 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+430: def cudagraphify_impl(
+431:     model: ModelType,
+432:     inputs: list[InputType],
+433:     static_input_idxs: Sequence[int],
+434:     *args: Any,
+435:     **kwargs: Any,
+436: ) -> ModelType:
+437:     """
+438:     Wrap ``model`` so it is cudagraphified lazily on first call, recording a
+439:     separate cudagraph tree function per distinct set of int (dynamic shape)
+440:     inputs. Shapes excluded by ``cudagraph_capture_sizes`` or beyond
+441:     ``cudagraph_dynamic_shape_rerecord_limit`` run eagerly.
+442:     """
+443:     fn_cache: dict[tuple[int, ...], Callable[..., Any]] = {}
+444: 
+445:     # Detect int inputs: we need to index on these
+446:     int_key = [i for i, v in enumerate(inputs) if isinstance(v, int)]
+447:     get_ints: Any = operator.itemgetter(*int_key) if int_key else lambda _: None
+448: 
+449:     has_warn = False
+450: 
+451:     del inputs
+452: 
+453:     def run_eager(inputs: list[InputType]) -> OutputType:
+454:         # See [Backward Generation Handling]: the forward may have been
+455:         # cudagraphed even though this backward runs eager.
+456:         if kwargs.get("is_backward"):
+457:             mark_running_backward(kwargs["device_index"])
+458:         return model(inputs)
+459: 
+460:     def deferred_cudagraphify(inputs: list[InputType]) -> OutputType:
+461:         nonlocal has_warn
+462: 
+463:         int_key = get_ints(inputs)
+464: 
+465:         if not is_cudagraph_capture_sizes(int_key):
+466:             return run_eager(inputs)
+467: 
+468:         fn = fn_cache.get(int_key)
+469:         if fn is not None:
+470:             return fn(inputs)
+471: 
+472:         compile_id = kwargs.get("compile_id", "")
+473: 
+474:         limit = config.triton.cudagraph_dynamic_shape_rerecord_limit
+475:         if limit is not None and len(fn_cache) >= limit:
+476:             if kwargs["is_backward"]:
+477:                 mode = CompilationMode.BACKWARD
+478:             elif kwargs["is_inference"]:
+479:                 mode = CompilationMode.INFERENCE
+480:             else:
+481:                 mode = CompilationMode.FORWARD
+482:             # warning_once caches on its args, and fwd/bwd share compile_id, so
+483:             # include the mode or a backward skip after a forward one is silent.
+484:             torch._logging.warning_once(
+485:                 log,
+486:                 "[%s] %s graph hit cudagraph_dynamic_shape_rerecord_limit=%s; "
+487:                 "already-recorded shapes still replay, new shapes run eager.",
+488:                 compile_id,
+489:                 mode.name.lower(),
+490:                 limit,
+491:             )
+492:             return run_eager(inputs)
+493: 
+494:         if int_key is None:
+495:             log.info(
+496:                 "[%s] Recording cudagraph tree for graph without symints", compile_id
+497:             )
+498:         else:
+499:             log.info(
+500:                 "[%s] Recording cudagraph tree for symint key %s", compile_id, int_key
+501:             )
+502: 
+503:         if not has_warn:
+504:             has_warn = maybe_warning_due_to_dynamic_shape(fn_cache, int_key)
+505: 
+506:         # first get indices we need to check to align, then update our static inputs,
+507:         # and finally copy
+508:         check_input_idxs = get_input_idxs_to_check(inputs, static_input_idxs)
+509:         new_static_input_idxs = remove_unaligned_input_idxs(inputs, static_input_idxs)
+510:         copy_misaligned_inputs(inputs, check_input_idxs)
+511: 
+512:         fn, out = cudagraphify(model, inputs, new_static_input_idxs, *args, **kwargs)
+513:         # cudagraph will already clones input locally, no need to copy back
+514:         mutated_input_idxs: OrderedSet[int] = OrderedSet()
+515:         fn = align_inputs_from_check_idxs(
+516:             fn, inputs_to_check=check_input_idxs, mutated_input_idxs=mutated_input_idxs
+517:         )
+518: 
+519:         fn_cache[int_key] = fn
+520: 
+521:         return out
+522: 
+523:     return deferred_cudagraphify
+524: 

@@ -1,0 +1,36 @@
+# Source: torch/fx/experimental/symbolic_shapes.py#L8743-L8776 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+8743:     def evaluate_expr(
+8744:         self,
+8745:         orig_expr: sympy.Basic,
+8746:         hint: int | bool | float | None = None,
+8747:         fx_node: torch.fx.Node | None = None,
+8748:         fallback_value: bool | None = None,
+8749:         *,
+8750:         forcing_spec: bool = False,
+8751:     ) -> sympy.Basic:
+8752:         """
+8753:         Given an expression, evaluates it, adding guards if necessary
+8754:         When fallback_value is not None the function return fallback_value instead of failing with data dependent error.
+8755:         """
+8756: 
+8757:         # Add extra state that evaluate_expr() depends on.
+8758:         suppress_guards_tls = ShapeEnv._suppress_guards_tls()
+8759:         if fallback_value is None:
+8760:             return self._cached_evaluate_expr(
+8761:                 orig_expr,
+8762:                 hint,
+8763:                 fx_node,
+8764:                 forcing_spec,
+8765:                 suppress_guards_tls,
+8766:                 allow_fallback=False,
+8767:             )
+8768:         return self._cached_evaluate_expr_or_fallback(
+8769:             orig_expr,
+8770:             hint,
+8771:             fx_node,
+8772:             forcing_spec,
+8773:             suppress_guards_tls,
+8774:             fallback_value,
+8775:         )
+8776: 

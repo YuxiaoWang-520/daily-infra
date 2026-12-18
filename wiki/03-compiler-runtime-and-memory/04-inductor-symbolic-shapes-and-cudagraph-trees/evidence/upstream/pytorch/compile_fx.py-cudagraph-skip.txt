@@ -1,0 +1,78 @@
+# Source: torch/_inductor/compile_fx.py#L2060-L2135 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+2060:                     # Skip when partitioning splits off cudagraph-unsafe ops: it handles dynamic shapes
+2061:                     if (
+2062:                         cudagraphs
+2063:                         and config.triton.cudagraph_skip_dynamic_graphs
+2064:                         and not V.graph.partition_plan.cudagraphs_per_partition
+2065:                         and not V.graph.disable_cudagraphs_reason
+2066:                         and torch._inductor.utils.any_is_symbolic(*example_inputs)
+2067:                     ):
+2068:                         stack_trace = None
+2069:                         for node in gm.graph.nodes:
+2070:                             meta_val = node.meta.get("val", None)
+2071:                             if (
+2072:                                 node.op == "placeholder"
+2073:                                 or not isinstance(meta_val, torch.Tensor)
+2074:                                 or not torch._inductor.utils.any_is_symbolic(meta_val)
+2075:                             ):
+2076:                                 continue
+2077: 
+2078:                             if stack_trace := node.meta.get("stack_trace", None):
+2079:                                 break
+2080:                         disable = "graph with symbolic shapes inputs and config.triton.cudagraph_skip_dynamic_graphs=True."
+2081:                         if stack_trace:
+2082:                             disable = f"{disable} Found from {stack_trace}\n"
+2083:                         else:
+2084:                             disable = f"{disable}\n"
+2085:                         # pyrefly: ignore [unbound-name]
+2086:                         V.graph.disable_cudagraphs_reason = disable
+2087: 
+2088:                     # pyrefly: ignore [unbound-name]
+2089:                     # Skip when partitioning splits off cudagraph-unsafe ops: it handles incompatible ops
+2090:                     if (
+2091:                         cudagraphs
+2092:                         # pyrefly: ignore [unbound-name]
+2093:                         and not V.graph.partition_plan.cudagraphs_per_partition
+2094:                         # pyrefly: ignore [unbound-name]
+2095:                         and not V.graph.disable_cudagraphs_reason
+2096:                     ):
+2097:                         maybe_incompat_node = get_first_incompatible_cudagraph_node(gm)
+2098:                         if maybe_incompat_node:
+2099:                             disable = f"disabling cudagraphs due to incompatible op {maybe_incompat_node.target}"
+2100:                             if stack_trace := maybe_incompat_node.meta.get(
+2101:                                 "stack_trace", None
+2102:                             ):
+2103:                                 disable = f"{disable} Found from {stack_trace}\n"
+2104:                             # pyrefly: ignore [unbound-name]
+2105:                             V.graph.disable_cudagraphs_reason = disable
+2106: 
+2107:                     # pyrefly: ignore [unbound-name]
+2108:                     if V.aot_compilation:
+2109:                         if not isinstance(
+2110:                             compiled_fn,
+2111:                             # pyrefly: ignore [unbound-name]
+2112:                             (str, list, torch.fx.GraphModule),
+2113:                         ):
+2114:                             raise AssertionError(
+2115:                                 f"Expected compiled_fn to be str, list, or GraphModule, got {type(compiled_fn)}"
+2116:                             )
+2117:                         return CompiledAOTI(
+2118:                             filename=compiled_fn, device_type=graph.device_type
+2119:                         )
+2120: 
+2121:                     # TODO: Hoist this above V.aot_compilation
+2122:                     # pyrefly: ignore [unbound-name]
+2123:                     if cudagraphs and not V.graph.disable_cudagraphs_reason:
+2124:                         from torch._inductor.cudagraph_utils import (
+2125:                             check_lowering_disable_cudagraph,
+2126:                         )
+2127: 
+2128:                         # pyrefly: ignore [unbound-name]
+2129:                         V.graph.disable_cudagraphs_reason = (
+2130:                             check_lowering_disable_cudagraph(
+2131:                                 # pyrefly: ignore [unbound-name]
+2132:                                 V.graph.device_node_mapping,
+2133:                                 V.graph.device_type,
+2134:                                 cpu_nodes_partitioned_out=(
+2135:                                     # pyrefly: ignore [unbound-name]

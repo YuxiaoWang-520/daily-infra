@@ -1,0 +1,29 @@
+# Source: torch/fx/experimental/symbolic_shapes.py#L5689-L5715 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+5689:     @record_shapeenv_event()
+5690:     def create_unbacked_symint(self, source: Source | None = None) -> SymInt:
+5691:         """Create a symbolic integer without a hint value"""
+5692:         symbol: sympy.Symbol = make_symbol(
+5693:             SymT.UNBACKED_INT, self.unbacked_symint_counter, integer=True
+5694:         )
+5695:         self.unbacked_symint_counter += 1
+5696:         self.name_to_symbol[symbol.name] = symbol
+5697:         if not self._ignore_fresh_unbacked_symbols_tls():
+5698:             self.pending_fresh_unbacked_symbols.append(symbol)
+5699:         self.counter["create_unbacked_symbol"] += 1
+5700:         self.var_to_stack[symbol] = CapturedTraceback.extract(skip=1)
+5701:         vr = self.var_to_range[symbol] = self._default_unspecified_value_range()
+5702:         if not vr.is_int:
+5703:             raise AssertionError("vr must be int")
+5704:         sloc = self._get_sloc()
+5705:         self.var_to_range_sloc[symbol] = ValueRangesSLoc(sloc, sloc)
+5706: 
+5707:         # Create a new FX placeholder and Z3 variable for 'symbol'.
+5708:         fx_node = self._create_fx_placeholder_and_z3var(symbol, int)
+5709: 
+5710:         sym_node = SymNode(symbol, self, int, None, fx_node=fx_node)
+5711:         self._log_create_unbacked_symbol(
+5712:             "create_unbacked_symint", symbol, vr, source, sym_node=sym_node
+5713:         )
+5714:         return SymInt(sym_node)
+5715: 

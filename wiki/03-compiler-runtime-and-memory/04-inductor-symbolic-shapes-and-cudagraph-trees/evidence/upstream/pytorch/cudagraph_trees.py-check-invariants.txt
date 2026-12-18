@@ -1,0 +1,75 @@
+# Source: torch/_inductor/cudagraph_trees.py#L2112-L2184 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+2112:     def check_invariants(
+2113:         self, inputs: list[InputType]
+2114:     ) -> tuple[CheckInvariantStatus, Callable[..., str]]:
+2115:         """
+2116:         Checks if this node can be run. The same pattern of tensor liveness, static inputs,
+2117:         and tensors managed in the cudagraph private pool must remain stable.
+2118:         """
+2119: 
+2120:         _logger = functools.partial(
+2121:             log_data_ptr_mismatch,
+2122:             self.wrapped_function.placeholders,
+2123:             inputs,
+2124:             self.static_input_data_ptrs,
+2125:         )
+2126: 
+2127:         # previously managed data pointers remain stable
+2128:         # this is on the hot path so moved to C++. equivalent to:
+2129:         # return all(t.data_ptr() == data_ptr for (t, data_ptr) in zip(tensors, data_ptrs))
+2130:         if not torch._C._tensors_data_ptrs_at_indices_equal(
+2131:             inputs,  # type: ignore[arg-type]
+2132:             self.static_input_data_ptrs,
+2133:             self.cudagraph_managed_idxs,
+2134:         ):
+2135:             status = CheckInvariantStatus.CudagraphManagedIdxMismatch
+2136:             _logger = functools.partial(
+2137:                 _logger,
+2138:                 self.cudagraph_managed_idxs,
+2139:                 status,
+2140:             )
+2141:             return status, _logger
+2142: 
+2143:         if not self._check_liveness(
+2144:             self.expected_dead_indices_before_graph, self.path_weakrefs
+2145:         ):
+2146:             status = CheckInvariantStatus.ExpectedDeadIndicesBeforeGraphMismatch
+2147:             return status, lambda: f"{status}"
+2148: 
+2149:         # static input data pointers should remain stable
+2150:         # if we are inlining builtin nn modules we re-record in this case
+2151:         # if we are not inlining builtin nn modules, we check this in check_static_inputs_are_stable
+2152:         # and error if they are not stable
+2153:         if (
+2154:             self.rerecord_if_static_inputs_change
+2155:             and not torch._C._tensors_data_ptrs_at_indices_equal(
+2156:                 inputs,  # type: ignore[arg-type]
+2157:                 self.static_input_data_ptrs,
+2158:                 self.tensor_static_input_idxs,
+2159:             )
+2160:         ):
+2161:             status = CheckInvariantStatus.StaticInputIdxMismatch
+2162:             _logger = functools.partial(
+2163:                 _logger,
+2164:                 self.tensor_static_input_idxs,
+2165:                 status,
+2166:             )
+2167:             return status, _logger
+2168: 
+2169:         # Release managed arguments before the post-copy lifetime check in run().
+2170:         for idx in self.cudagraph_managed_idxs:
+2171:             if not self.preserved_aliased_inputs[idx]:
+2172:                 inputs[idx] = None  # type: ignore[call-overload]
+2173: 
+2174:         return CheckInvariantStatus.SUCCESS, lambda: f"{CheckInvariantStatus.SUCCESS}"
+2175: 
+2176:     def mismatched_cudagraph_managed_idxs(self, inputs: list[InputType]) -> list[int]:
+2177:         # Only called on the re-record path, so this does not need to be fast.
+2178:         return [
+2179:             idx
+2180:             for idx in self.cudagraph_managed_idxs
+2181:             if cast(torch.Tensor, inputs[idx]).data_ptr()
+2182:             != self.static_input_data_ptrs[idx]
+2183:         ]
+2184: 

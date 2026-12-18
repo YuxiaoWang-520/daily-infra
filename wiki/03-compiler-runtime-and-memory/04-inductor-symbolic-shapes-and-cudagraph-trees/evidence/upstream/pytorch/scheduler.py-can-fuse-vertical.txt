@@ -1,0 +1,87 @@
+# Source: torch/_inductor/scheduler.py#L12186-L12270 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+12186:     def can_fuse_vertical(
+12187:         self,
+12188:         node1: BaseSchedulerNode,
+12189:         node2: BaseSchedulerNode,
+12190:     ) -> bool:
+12191:         """
+12192:         Check if it is legal to fuse a consumer (node2) into a producer (node1).
+12193: 
+12194:         We can fuse them if all the reads of node2 either match
+12195:         corresponding writes in node1, or are written by nodes that can
+12196:         be scheduled before the fusion of node1 and node2.
+12197:         """
+12198:         return self._can_fuse_vertical_impl(node1, node2, ())
+12199: 
+12200:     def _can_fuse_vertical_impl(
+12201:         self,
+12202:         node1: BaseSchedulerNode,
+12203:         node2: BaseSchedulerNode,
+12204:         additional_matches: tuple[MemoryDepMatch, ...],
+12205:     ) -> bool:
+12206:         """Implement vertical fusion with additional exact dependency matches.
+12207: 
+12208:         Other dependencies and intermediate checks still use ordinary vertical
+12209:         fusion legality.
+12210:         """
+12211:         node1_buf_names = node1.get_buffer_names()
+12212:         why = WhyNoFuse(node1, node2)
+12213:         remaining_deps_by_name: dict[str, list[Dep]] = defaultdict(list)
+12214: 
+12215:         for dep in node2.unmet_dependencies:
+12216:             name = self.mutation_renames.get(dep.name, dep.name)
+12217:             if isinstance(dep, WeakDep) and self.fusable_weak_dep(dep, node1, node2):
+12218:                 continue
+12219:             remaining_deps_by_name[name].append(dep)
+12220: 
+12221:         for cd in node1.read_writes.writes:
+12222:             if not isinstance(cd, MemoryDep) and not isinstance(cd, StarDep):
+12223:                 continue
+12224:             write_name = self.mutation_renames.get(cd.name, cd.name)
+12225:             remaining = remaining_deps_by_name.get(write_name)
+12226:             if remaining:
+12227:                 for rd in list(remaining):
+12228:                     if isinstance(cd, MemoryDep) and self.fusable_read_and_write(
+12229:                         rd.rename(self.mutation_renames), cd
+12230:                     ):
+12231:                         remaining.remove(rd)
+12232:                     elif (
+12233:                         isinstance(cd, MemoryDep)
+12234:                         and isinstance(rd, MemoryDep)
+12235:                         and MemoryDepMatch(
+12236:                             cd.rename(self.mutation_renames),
+12237:                             rd.rename(self.mutation_renames),
+12238:                         )
+12239:                         in additional_matches
+12240:                     ):
+12241:                         remaining.remove(rd)
+12242:                     elif isinstance(cd, StarDep) and (
+12243:                         self.fusable_stardep_write_and_read_on_empty_tensor(
+12244:                             rd, cd, node1.node
+12245:                         )
+12246:                     ):
+12247:                         remaining.remove(rd)
+12248: 
+12249:         remaining_deps = OrderedSet(
+12250:             dep.name
+12251:             for dep in itertools.chain.from_iterable(remaining_deps_by_name.values())
+12252:         )
+12253: 
+12254:         if remaining_deps & node1_buf_names:
+12255:             # MemoryDeps didn't match and read different locations of the same buffer.
+12256:             # Examples here include:
+12257:             #   - MemoryDep("foo", x) != MemoryDep("foo", x + 1)
+12258:             #   - MemoryDep("foo", x) != StarDep("foo")
+12259:             why("memory deps did not match")
+12260:             return False
+12261: 
+12262:         node1_op_names = node1.get_operation_names()
+12263:         for name in remaining_deps:
+12264:             op_name = self.name_to_buf[name].defining_op_name()
+12265:             if node1_op_names & self.name_to_fused_node[op_name].ancestors:
+12266:                 why("intermediate nodes between node1 & node2")
+12267:                 return False
+12268: 
+12269:         return True
+12270: 

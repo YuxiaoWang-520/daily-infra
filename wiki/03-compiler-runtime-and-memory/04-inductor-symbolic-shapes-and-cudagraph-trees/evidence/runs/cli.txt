@@ -1,0 +1,6 @@
+PyTorch live version: 2.15.0
+Live dynamic=True calls: [(1, ['s77', 's27', "('2', '4')"]), (2, ['s27', "('1', '4')"])]
+Live mark_unbacked calls: [(1, ['u0', "('2', '4')"])]
+Exercise 1 dynamic 0/1 compiles: [1, 1, 2, 2]
+Exercise 2 fusion groups: (('op0_mm',), ('op1_max', 'op2_sum', 'op3_epilogue')), saved HBM bytes=512, ModularIndexing(xindex=19)=19
+Exercise 2 CUDAGraphTree nodes=5, pool_checkpoints=1, metadata_bytes=2621440

@@ -16,7 +16,7 @@ source_checked_at: "2026-11-16 Asia/Shanghai UTC+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 3 章：编译、运行时与显存管理](../README.md) ｜ 本节编号：`03.03`（原第 26 篇） ｜ 发布日期：`2026-11-16`
-> 上一节：[torch.compile 图捕获、guards 与重编译](../02-torch-compile-guards/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[torch.compile 图捕获、guards 与重编译](../02-torch-compile-guards/README.md) ｜ 下一节：[Symbolic Shapes、Inductor 融合与 CUDAGraphTrees](../04-inductor-symbolic-shapes-and-cudagraph-trees/README.md) ｜ [全书总目录](../../index.md)
 
 设一个教学内存池的预算为 16 MiB，每次至少取得一个 8 MiB 的大段。依次申请 6、2、6、2 MiB，再释放两个 6 MiB 块，池里共有 12 MiB 空闲。此时申请 7 MiB 仍然失败。两个空闲块各为 6 MiB，它们身旁的 2 MiB 块仍在使用，池也没有预算再取得一个新段。[CPU 模型与实际输出](evidence/runs/05-model-lab.json)
 

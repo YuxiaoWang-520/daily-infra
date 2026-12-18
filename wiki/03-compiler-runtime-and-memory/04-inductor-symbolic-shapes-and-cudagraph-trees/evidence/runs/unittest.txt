@@ -1,0 +1,20 @@
+test_cli_runner_writes_json_and_rejects_symlinks (test_answers.TestSymbolicShapesAndInductor.test_cli_runner_writes_json_and_rejects_symlinks) ... ok
+test_cudagraph_disqualifiers_and_zero_rerecord_limit (test_answers.TestSymbolicShapesAndInductor.test_cudagraph_disqualifiers_and_zero_rerecord_limit) ... ok
+test_cudagraph_trees_branching_liveness_and_limits (test_answers.TestSymbolicShapesAndInductor.test_cudagraph_trees_branching_liveness_and_limits) ... ok
+test_inductor_fusion_extern_barrier_and_modular_indexing (test_answers.TestSymbolicShapesAndInductor.test_inductor_fusion_extern_barrier_and_modular_indexing) ... ok
+test_inductor_rejects_mismatched_deps_and_self_cycle (test_answers.TestSymbolicShapesAndInductor.test_inductor_rejects_mismatched_deps_and_self_cycle) ... ok
+test_input_validation_rejects_bool_and_invalid (test_answers.TestSymbolicShapesAndInductor.test_input_validation_rejects_bool_and_invalid) ... ok
+test_live_pytorch_probe_matches_model (test_answers.TestSymbolicShapesAndInductor.test_live_pytorch_probe_matches_model) ... ok
+test_unbacked_branch_dde_and_torch_check_fixes (test_answers.TestSymbolicShapesAndInductor.test_unbacked_branch_dde_and_torch_check_fixes) ... ok
+test_zero_one_specialization_vs_disable_and_unbacked (test_answers.TestSymbolicShapesAndInductor.test_zero_one_specialization_vs_disable_and_unbacked) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.962s
+
+OK
+PyTorch live version: 2.15.0
+Live dynamic=True calls: [(1, ['s77', 's27', "('2', '4')"]), (2, ['s27', "('1', '4')"])]
+Live mark_unbacked calls: [(1, ['u0', "('2', '4')"])]
+Exercise 1 dynamic 0/1 compiles: [1, 1, 2, 2]
+Exercise 2 fusion groups: (('op0_mm',), ('op1_max', 'op2_sum', 'op3_epilogue')), saved HBM bytes=512, ModularIndexing(xindex=19)=19
+Exercise 2 CUDAGraphTree nodes=5, pool_checkpoints=1, metadata_bytes=2621440

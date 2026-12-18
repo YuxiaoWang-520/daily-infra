@@ -1,0 +1,11 @@
+flowchart TB
+  CALL["调用编译后图<br/>(function_id, shape_key, inputs)"] --> GATE{"静态／运行时准入检查<br/>compile_fx.py / cudagraph_trees.py"}
+  GATE -->|"CPU op / 自由 unbacked / 修改 eager 输入 /<br/>cudagraph_skip_dynamic_graphs=True"| EAGER["跳过 CUDAGraph<br/>回退普通 Inductor 执行"]
+  GATE -->|"通过准入"| KEY{"查找 fn_cache[shape_key]"}
+  KEY -->|"新 shape 且达到<br/>cudagraph_dynamic_shape_rerecord_limit"| EAGER2["新 shape 退回 Eager<br/>已录制的 shape 仍可 Replay"]
+  KEY -->|"未超出限制"| WARM{"是否已完成 Warmup?"}
+  WARM -->|"否"| RUNW["Run Warmup (Eager)<br/>初始化 cuBLAS/Triton 缓存"]
+  WARM -->|"是"| MATCH{"检查当前树节点子节点<br/>check_invariants()"}
+  MATCH -->|"shape 与存活状态<br/>expected_dead_indices 一致"| REPLAY["CUDAGraph.replay()<br/>单次提交，复用私有显存池"]
+  MATCH -->|"分叉到新路径 G3 或<br/>keep_previous_output_alive 冲突"| CKPT["Checkpoint 私有池状态<br/>保护存活输出，回收死节点缓冲"]
+  CKPT --> REC["录制新树节点 (+64 KiB/kernel 元数据)<br/>挂载到当前父节点下"]

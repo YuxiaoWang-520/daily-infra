@@ -1,0 +1,137 @@
+# Source: torch/_inductor/codegen/triton.py#L4554-L4688 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+4554:     def indexing(
+4555:         self,
+4556:         index: sympy.Expr,
+4557:         *,
+4558:         copy_shape: str | tuple[str] | None = None,
+4559:         dense_indexing=False,
+4560:         override_mask=None,
+4561:         block_ptr=False,
+4562:         tma_compatibility_checker: TMACompatibilityChecker | None = None,
+4563:         mask_constant_index=False,
+4564:         allow_reduction_invariant_indexing=False,
+4565:     ):
+4566:         """
+4567:         Compute the index and mask to pass to tl.load() or tl.store().
+4568: 
+4569:         ``allow_reduction_invariant_indexing`` lets a caller request narrower
+4570:         indexing when it can consume a shape with omitted reduction axes. The
+4571:         returned ``IndexingOptions.reduction_axes_omitted`` records whether the
+4572:         narrowing was actually applied.
+4573:         """
+4574:         index = self.prepare_indexing(index)
+4575:         index_vars = index.free_symbols
+4576:         has_rindex = False
+4577: 
+4578:         mask_vars: OrderedSet[str] = OrderedSet()
+4579:         for var in sorted(index_vars, key=operator.attrgetter("name")):
+4580:             if not isinstance(var, sympy.Symbol):
+4581:                 raise AssertionError(f"expected sympy.Symbol, got {type(var)}")
+4582:             has_rindex = has_rindex or TritonSymbols.is_reduction_index_symbol(
+4583:                 self, var
+4584:             )
+4585:             if override_mask:
+4586:                 pass
+4587:             elif symbol_is_type(var, SymT.TMP):
+4588:                 # indirect indexing
+4589:                 cse_var = self.cse.varname_map[var.name]
+4590:                 mask_vars.update(cse_var.mask_vars)
+4591:             elif symbol_is_type(
+4592:                 var,
+4593:                 (
+4594:                     SymT.UNBACKED_INT,
+4595:                     SymT.SIZE,
+4596:                     SymT.PRECOMPUTED_SIZE,
+4597:                     SymT.INDEX,
+4598:                     SymT.FLOAT,
+4599:                     SymT.UNBACKED_FLOAT,
+4600:                 ),
+4601:             ):
+4602:                 pass
+4603:             else:
+4604:                 if (
+4605:                     mask_name := TritonSymbols.mask_name_for_symbol(self, var)
+4606:                 ) is not None:
+4607:                     mask_vars.add(mask_name)
+4608: 
+4609:         need_dense = (
+4610:             config.triton.dense_indexing
+4611:             or dense_indexing
+4612:             or self._load_mask is not None
+4613:         ) and index != 0
+4614: 
+4615:         have_dense = True
+4616:         have_loop_vars = False
+4617:         dense_mask_vars: OrderedSet[str] = OrderedSet()
+4618: 
+4619:         for tree in self.active_range_trees():
+4620:             if index_vars.intersection(tree.var_list):
+4621:                 have_loop_vars = True
+4622:             else:
+4623:                 have_dense = False
+4624:             dense_mask_vars.add(tree.mask_name())
+4625: 
+4626:         # Rows of a mix-order row group are G apart, so they do not form blocks.
+4627:         contiguous_x = self.mix_order_row_groups == 1
+4628:         can_use_block_ptr = (
+4629:             block_ptr
+4630:             and contiguous_x
+4631:             and self.allow_block_ptr
+4632:             and use_block_ptr_enabled()
+4633:             # workaround https://github.com/triton-lang/triton/issues/2821
+4634:             and self.index_dtype == "tl.int32"
+4635:         )
+4636:         can_use_tma = (
+4637:             contiguous_x
+4638:             and tma_compatibility_checker is not None
+4639:             and tma_compatibility_checker.can_use_tma()
+4640:             and tma_compatibility_checker.can_use_32bit_indexing()
+4641:         )
+4642:         if (
+4643:             (can_use_block_ptr or can_use_tma)
+4644:             and not override_mask
+4645:             and not self._load_mask
+4646:             and len(mask_vars - dense_mask_vars) == 0
+4647:             and not self.is_indirect_indexing(index)
+4648:             and have_loop_vars
+4649:         ):
+4650: 
+4651:             def match_affine_block(
+4652:                 index: sympy.Expr, range_tree: IterationRangesRoot
+4653:             ) -> BlockParameters | None:
+4654:                 """
+4655:                 Matches expressions of the form:
+4656:                     idx = s * xindex
+4657: 
+4658:                 This implies stride (s,), and shape (XBLOCK,).
+4659:                 """
+4660:                 stride = BlockPatternMatcher.match_affine_block_expr(
+4661:                     index, range_tree.symbol()
+4662:                 )
+4663:                 if stride is None:
+4664:                     return None
+4665: 
+4666:                 return BlockParameters(
+4667:                     shape=[range_tree.numel],
+4668:                     block_shape=[TritonSymbols.get_block_size(range_tree)],
+4669:                     strides=[stride],
+4670:                     offsets=[TritonSymbols.get_block_offset(range_tree)],
+4671:                 )
+4672: 
+4673:             def match_mod_div_block(
+4674:                 index: sympy.Expr, range_tree: IterationRangesRoot
+4675:             ) -> BlockParameters | None:
+4676:                 """
+4677:                 Matches higher-dimensional blocks coming from FloorDiv and ModularIndexing.
+4678: 
+4679:                 Example expression to match:
+4680:                    sN * ((rindex//(d1 * ... * d(N-1))))
+4681:                        + s1 * ModularIndexing(rindex, 1, d1)
+4682:                        + ...
+4683:                        + s(N-1) * ModularIndexing(rindex, d1 * ... * d(N-2), d(N-1))
+4684: 
+4685:                 This iterates over a block of shape (dN, ..., d1) and stride
+4686:                 (sN, ..., s1). (d1,...,d(N-1)) and (s1,...,sN) are
+4687:                 wildcards that we match.
+4688: 

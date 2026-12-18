@@ -1,0 +1,157 @@
+# Source: torch/_inductor/scheduler.py#L11631-L11785 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+11631:     def can_fuse(
+11632:         self,
+11633:         node1: BaseSchedulerNode,
+11634:         node2: BaseSchedulerNode,
+11635:         can_reorder: bool = False,
+11636:         allow_mix_order_reduction: bool = True,
+11637:         check_cycle: bool = True,
+11638:     ) -> bool:
+11639:         """Determine if node1 and node2 can be combined into a single fused node.
+11640: 
+11641:         Speculative loop mutations (reordering, reindexing) are automatically
+11642:         rolled back if the fusion decision ultimately fails.
+11643:         """
+11644:         if config.no_fusion:
+11645:             return False
+11646:         memory_state = self._fusion_memory_state
+11647:         is_nested_fusion = False
+11648:         if memory_state is not None:
+11649:             # Foreach and FusedMixOrderReductions recursively check whether their
+11650:             # constituent nodes can fuse.
+11651:             # Graph-level checks only apply to outer fusions.
+11652:             is_nested_fusion = (
+11653:                 self.get_fused_node(node1) is not node1
+11654:                 or self.get_fused_node(node2) is not node2
+11655:             )
+11656:         tracker = _LoopMutationTracker(tuple(OrderedSet((node1, node2))))
+11657:         self._loop_mutation_trackers.append(tracker)
+11658:         try:
+11659:             can_fuse = self._can_fuse_impl(
+11660:                 node1,
+11661:                 node2,
+11662:                 can_reorder=can_reorder,
+11663:                 allow_mix_order_reduction=allow_mix_order_reduction,
+11664:             )
+11665:             if (
+11666:                 can_fuse
+11667:                 and check_cycle
+11668:                 and memory_state is not None
+11669:                 and not is_nested_fusion
+11670:                 and self.will_fusion_create_cycle(node1, node2)
+11671:             ):
+11672:                 can_fuse = False
+11673:             memory_update = None
+11674:             if can_fuse and memory_state is not None and not is_nested_fusion:
+11675:                 can_fuse, memory_update = self._can_fuse_peak_memory_check(
+11676:                     memory_state, node1, node2
+11677:                 )
+11678:             if memory_state is not None and not is_nested_fusion:
+11679:                 memory_state.pending_update = memory_update
+11680:         finally:
+11681:             self._loop_mutation_trackers.pop()
+11682:         tracker.finish(rollback=not can_fuse)
+11683:         return can_fuse
+11684: 
+11685:     def _can_fuse_impl(
+11686:         self,
+11687:         node1: BaseSchedulerNode,
+11688:         node2: BaseSchedulerNode,
+11689:         can_reorder: bool = False,
+11690:         allow_mix_order_reduction: bool = True,
+11691:     ) -> bool:
+11692:         """
+11693:         Determine if it is possible to combine node1 and node2 into a
+11694:         single fused node.
+11695:         """
+11696:         if isinstance(node2, FusedNestedReductions):
+11697:             return False
+11698: 
+11699:         if isinstance(node1, FusedMixOrderReductions):
+11700:             if self._fusion_blocked_by_placement(node1, node2):
+11701:                 return False
+11702:             return node1.can_fuse_with(node2)
+11703:         if isinstance(node2, FusedMixOrderReductions):
+11704:             return False
+11705: 
+11706:         return self._can_fuse(
+11707:             node1,
+11708:             node2,
+11709:             can_reorder=can_reorder,
+11710:             allow_mix_order_reduction=allow_mix_order_reduction,
+11711:         )
+11712: 
+11713:     def _fusion_blocked_by_placement(
+11714:         self, node1: BaseSchedulerNode, node2: BaseSchedulerNode
+11715:     ) -> bool:
+11716:         if node1 is node2:
+11717:             return True
+11718:         if self._has_multi_stream_nodes():
+11719:             if self.get_node_stream(node1) != self.get_node_stream(node2):
+11720:                 return True
+11721:         if self._has_mempool_nodes():
+11722:             if self.node_to_mempool.get(node1) != self.node_to_mempool.get(node2):
+11723:                 return True
+11724:         return False
+11725: 
+11726:     def _can_fuse(
+11727:         self,
+11728:         node1: BaseSchedulerNode,
+11729:         node2: BaseSchedulerNode,
+11730:         can_reorder: bool = False,
+11731:         allow_mix_order_reduction: bool = True,
+11732:     ) -> bool:
+11733:         if self._fusion_blocked_by_placement(node1, node2):
+11734:             return False
+11735: 
+11736:         why = WhyNoFuse(node1, node2)
+11737:         if not self.get_backend(node1.get_device()).can_fuse_reduction_pair(
+11738:             node1, node2
+11739:         ):
+11740:             why("incompatible reduction contracts")
+11741:             return False
+11742: 
+11743:         if node1.is_template() and node2.has_strict_reduction():
+11744:             why("template fusion does not preserve strict reduction ordering")
+11745:             return False
+11746: 
+11747:         if (
+11748:             (node1.has_strict_reduction() or node2.has_strict_reduction())
+11749:             and node1.is_reduction()
+11750:             and node2.is_reduction()
+11751:         ):
+11752:             why("reduction fusion does not preserve strict reduction ordering")
+11753:             return False
+11754: 
+11755:         if node1.is_template() and self.get_backend(
+11756:             node1.get_device()
+11757:         ).can_fuse_multi_outputs_template(node1, node2):
+11758:             return True
+11759:         if (
+11760:             node1.is_template() or isinstance(node1, FusedSchedulerNode)
+11761:         ) and self.get_backend(node1.get_device()).can_fuse_reduction_epilogue(
+11762:             node1, node2
+11763:         ):
+11764:             return True
+11765:         if isinstance(node1, GroupedSchedulerNode) or isinstance(
+11766:             node2, GroupedSchedulerNode
+11767:         ):
+11768:             why("grouped node must not be fused with other nodes")
+11769:             return False
+11770:         if isinstance(node1, NopKernelSchedulerNode) and not node1.is_template():
+11771:             why("node1 is nop")
+11772:             return False
+11773: 
+11774:         if isinstance(node1, ExternKernelSchedulerNode):
+11775:             if not isinstance(node1.node, ir.UserDefinedTritonKernel):
+11776:                 why("node1 is extern but not a triton kernel")
+11777:                 return False
+11778: 
+11779:             if not node1.node.can_fuse_epilogue():
+11780:                 why("node1's triton kernel doesn't support epilogue fusion")
+11781:                 return False
+11782: 
+11783:             if not isinstance(node2, SchedulerNode):
+11784:                 why("node1 is extern but node2 is not SchedulerNode")
+11785:                 return False

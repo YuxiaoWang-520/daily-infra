@@ -1,0 +1,34 @@
+/Users/wangyuxiao/miniforge3/envs/ai-infra/lib/python3.12/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+V1218 11:09:12.469000 75708 site-packages/torch/_inductor/scheduler.py:7061] [0/0] [__fusion] ===== attempting fusion (1/10): 4 nodes =====
+V1218 11:09:12.470000 75708 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1218 11:09:12.470000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   ExternKernelSchedulerNode(name='op0')
+V1218 11:09:12.470000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op1'), Reduction(['[s21]', 'max', 'origins=OrderedSet([max_1, mul, relu, add])'])
+V1218 11:09:12.470000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op3'), Reduction(['[s21]', 'sum', 'origins=OrderedSet([sum_1, relu, add])'])
+V1218 11:09:12.470000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op4'), Pointwise(['[s77]', 'origins=OrderedSet([add_1])'])
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 1 possible fusions
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:7964] [0/0] [__fusion] fusing op1 with op3
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] completed fusion round (1/10): fused 4 nodes into 3 nodes
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] 
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:7061] [0/0] [__fusion] ===== attempting fusion (2/10): 3 nodes =====
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   ExternKernelSchedulerNode(name='op0')
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   FusedSchedulerNode(nodes=op1_op3), snodes: ["SchedulerNode(name='op1'), Reduction(['[s21]', 'max', 'origins=OrderedSet([max_1, mul, relu, add])'])", "SchedulerNode(name='op3'), Reduction(['[s21]', 'sum', 'origins=OrderedSet([sum_1, relu, add])'])"]
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op4'), Pointwise(['[s77]', 'origins=OrderedSet([add_1])'])
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 1 possible fusions
+V1218 11:09:12.471000 75708 site-packages/torch/_inductor/scheduler.py:7964] [0/0] [__fusion] fusing op1_op3 with op4
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] completed fusion round (2/10): fused 3 nodes into 2 nodes
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] 
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:7061] [0/0] [__fusion] ===== attempting fusion (3/10): 2 nodes =====
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   ExternKernelSchedulerNode(name='op0')
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   OuterLoopFusedSchedulerNode(nodes=op1_op3_op4), snodes: ["SchedulerNode(name='op1'), Reduction(['[s21]', 'max', 'origins=OrderedSet([max_1, mul, relu, add])'])", "SchedulerNode(name='op3'), Reduction(['[s21]', 'sum', 'origins=OrderedSet([sum_1, relu, add])'])", "SchedulerNode(name='op4'), Pointwise(['[s77]', 'origins=OrderedSet([add_1])'])"]
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 0 possible fusions
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] completed fusion round (3/10): fused 2 nodes into 2 nodes
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] 
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:7075] [0/0] [__fusion] ===== fusion complete (3 iterations) =====
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   ExternKernelSchedulerNode(name='op0')
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   OuterLoopFusedSchedulerNode(nodes=op1_op3_op4), snodes: ["SchedulerNode(name='op1'), Reduction(['[s21]', 'max', 'origins=OrderedSet([max_1, mul, relu, add])'])", "SchedulerNode(name='op3'), Reduction(['[s21]', 'sum', 'origins=OrderedSet([sum_1, relu, add])'])", "SchedulerNode(name='op4'), Pointwise(['[s77]', 'origins=OrderedSet([add_1])'])"]
+V1218 11:09:12.472000 75708 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 0 possible fusions
+torch.Size([4])

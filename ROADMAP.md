@@ -8,15 +8,15 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-17` 共 74 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-18` 共 75 篇已发布）
 
-截至 `2026-12-17`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已推进第 4 章高阶专题扩展 `04.10`（`74` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
+截至 `2026-12-18`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10` 与第 3 章扩展 `03.04`（`75` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
 | 第 1 章 | [张量布局与数值表示](wiki/01-tensor-and-numerics/README.md) | 3／3 | `shape`／`stride`／连续性 → 广播零 stride 与物化 → FP32／BF16／FP16 范围与误差 |
 | 第 2 章 | [GPU 执行模型与核心算子](wiki/02-gpu-and-kernels/README.md) | 7／7 | Roofline → SIMT 映射 → 异步计时 → GEMM 分块 → Tensor Core → 算子融合 → FlashAttention |
-| 第 3 章 | [编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) | 3／3 | CUDA Graph → `torch.compile` guards → CUDA caching allocator（衔接[训练代码到芯片全景](knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)） |
+| 第 3 章 | [编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) | 4／4 | CUDA Graph → `torch.compile` guards → CUDA caching allocator → Symbolic Shapes／Inductor 融合与 `ModularIndexing`／`CUDAGraphTrees`（衔接[训练代码到芯片全景](knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)） |
 | 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 10／10 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 → 树状校验与异步 Agentic 调度 |
 | 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 8／8 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll → DeepEP／DualPipe 重叠 |
 | 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 5／5 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 |
@@ -33,13 +33,13 @@
 
 ## 当前活跃连载章与下一篇候选
 
-- **当前章进度**：[第 4 章：大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) 已完成 `04.10` 进阶扩展（全书已发布 `74` 篇）；第 1—14 章全书主干已全部闭环。
-- **下一工作日候选**：`03.04` 或 `11.05` — 深度学习编译器后端深化（Symbolic Shape 符号推导、CUDA Graph + Triton 融合调度与代码生成边界）。
+- **当前章进度**：[第 3 章：编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) 已完成 `03.04` 进阶扩展（全书已发布 `75` 篇）；第 1—14 章全书主干已全部闭环。
+- **下一工作日候选**：`04.11` 或 `13.05` — 面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享（工具返回多轮上下文局部失效、代码执行隔离与 KV 缓存复用策略）。
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 深度学习编译器后端深化（Triton / Inductor / CUTLASS） | 第 3 章 `03.04` 或第 11 章 `11.05`（优先候选） | 动态形状 Symbolic Shape 符号推导、CUDA Graph + Triton 融合调度与代码生成边界 | `03.02`、`11.01`、`11.03` |
-| 面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享 | 第 4 章 `04.11` 或第 13 章 `13.05` | 工具返回多轮上下文局部失效、代码执行隔离与 KV 缓存复用策略 | `04.06`、`04.10`、`12.04`、`13.02` |
+| 面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享 | 第 4 章 `04.11` 或第 13 章 `13.05`（优先候选） | 工具返回多轮上下文局部失效、代码执行隔离与 KV 缓存复用策略 | `04.06`、`04.10`、`12.04`、`13.02` |
+| Triton / CUTLASS Kernel 模板与自动调优深化 | 第 11 章 `11.05` | Inductor `max_autotune` GEMM Epilogue 模板、Mix-Order Reduction 与多架构调优边界 | `03.04`、`11.01`、`11.03`、`11.04` |
 
 ---
 

@@ -1,0 +1,14 @@
+flowchart TB
+  IN["输入张量形状或数据操作<br/>batch=2 / batch=1 / x.nonzero()"] --> POL{"ShapeEnv 符号策略<br/>symbolic_shapes.py"}
+  POL -->|"dynamic=True 且 val >= 2<br/>specialize_zero_one=True"| BK["Backed SymInt s0<br/>提示 hint=2，默认范围 [2, inf)"]
+  POL -->|"val in {0, 1} 且未关闭 0/1 特化"| Z1["立即静态特化为 0 或 1<br/>触发重编译"]
+  POL -->|"mark_unbacked / nonzero()"| UB["Unbacked SymInt u0<br/>hint=None，范围 [0, inf)"]
+  UB -->|"if u0 > 0 无约束"| DDE["GuardOnDataDependentSymNode<br/>编译中止或 graph break"]
+  UB -->|"torch._check(u0 >= 1) 或 torch.where"| FX
+  BK -->|"s0 >= 2 等 guards 挂接编译产物"| FX["FX Graph + AOTAutograd<br/>符号维度传递"]
+  Z1 --> FX
+  FX --> SCH{"Inductor Scheduler 融合门<br/>scheduler.py / simd.py"}
+  SCH -->|"ExternKernel (如 torch.mm)<br/>或 MemoryDep / stream 不匹配"| SEP["拆分为独立 Kernel<br/>中间缓冲落回 HBM"]
+  SCH -->|"Reduction + Pointwise / 同组 Reduction<br/>MemoryDep 一致"| FUS["FusedSchedulerNode<br/>寄存器／SRAM 驻留，省去 HBM 读写"]
+  FUS --> TRI["Triton / SIMD 代码生成<br/>triton.py indexing()"]
+  TRI --> MOD["符号索引下降<br/>s * (xindex // (D1*D2)) + ModularIndexing + XBLOCK 掩码"]

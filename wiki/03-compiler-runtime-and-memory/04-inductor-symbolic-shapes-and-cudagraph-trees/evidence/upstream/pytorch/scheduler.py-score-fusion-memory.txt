@@ -1,0 +1,105 @@
+# Source: torch/_inductor/scheduler.py#L12618-L12720 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+12618:     def score_fusion_memory(
+12619:         self,
+12620:         node1: BaseSchedulerNode,
+12621:         node2: BaseSchedulerNode,
+12622:         count_bytes: bool = True,
+12623:         return_is_mix_order_reduction: bool = False,
+12624:         allow_mix_order_reduction: bool = True,
+12625:     ) -> int | tuple[int, int, bool]:
+12626:         """
+12627:         The first term in our fusion score that estimates number of saved
+12628:         memory operations.
+12629: 
+12630:         This function scores fusion candidates based on shared memory access patterns.
+12631:         Higher scores indicate better fusion candidates.
+12632: 
+12633:         Scoring strategy:
+12634:         1. If nodes share exact memory deps (same buffer + same indexing), return
+12635:            the sum of shared dep sizes (original behavior).
+12636:         2. If no dependency score remains, check for same-buffer reads with
+12637:            different indexing (e.g., split operations reading different slices).
+12638:            - Give bonus if nodes read from exactly the same set of buffers
+12639:            - Score based on overlap ratio: common_buffer_size / total_read_size
+12640:            - High overlap (>50%) suggests good cache locality benefit from fusion
+12641:         """
+12642: 
+12643:         def _construct_return_value(
+12644:             score, buffer_overlap_score, is_mix_order_reduction
+12645:         ):
+12646:             if return_is_mix_order_reduction:
+12647:                 return (score, buffer_overlap_score, is_mix_order_reduction)
+12648:             return score + buffer_overlap_score
+12649: 
+12650:         if allow_mix_order_reduction and MixOrderReduction.can_fuse(node1, node2):
+12651:             # The fusion score for mix order reduction only count
+12652:             # numel so far. It's actually fine. This makes other fusions
+12653:             # sharing the same amount of numels go first; but make
+12654:             # fusions only share weight/bias go later.
+12655:             score = MixOrderReduction.get_fusion_score(node1, node2)
+12656:             return _construct_return_value(score, 0, True)
+12657: 
+12658:         # For UserDefinedTritonKernel, the write deps are StarDep that won't
+12659:         # match the epilogue's MemoryDep via set intersection.  For templates,
+12660:         # view/reshape between the template output and epilogue can produce
+12661:         # different index expressions that don't match via set intersection.
+12662:         # Fall back to name-based matching so that the fusion score reflects
+12663:         # the actual shared buffers.
+12664:         if (
+12665:             (
+12666:                 isinstance(node1.node, ir.UserDefinedTritonKernel)
+12667:                 and node1.node.can_fuse_epilogue()
+12668:             )
+12669:             or node1.is_template()
+12670:             or node2.is_template()
+12671:         ):
+12672:             node1_deps = node1.read_write_deps()
+12673:             node2_deps = node2.read_write_deps()
+12674: 
+12675:             def _match(dep1: Dep, dep2: Dep):
+12676:                 if dep1 == dep2:
+12677:                     return True
+12678:                 if isinstance(dep1, (StarDep, MemoryDep)) and isinstance(
+12679:                     dep2, (StarDep, MemoryDep)
+12680:                 ):
+12681:                     return dep1.name == dep2.name
+12682:                 return False
+12683: 
+12684:             score = 0
+12685:             for node1_dep in node1_deps:
+12686:                 for node2_dep in node2_deps:
+12687:                     if _match(node1_dep, node2_dep):
+12688:                         score += max(
+12689:                             self.dep_size_hint(node1_dep), self.dep_size_hint(node2_dep)
+12690:                         )
+12691: 
+12692:             return _construct_return_value(score, 0, False)
+12693: 
+12694:         # Walk the deps of whichever node has fewer of them and test membership
+12695:         # against the other's raw read/write sets. Materializing the union of a
+12696:         # node's reads and writes would be O(deps), and fusion keeps building
+12697:         # bigger nodes, so doing it here makes the search quadratic.
+12698:         rw1, rw2 = node1.read_writes, node2.read_writes
+12699:         if len(rw1.reads) + len(rw1.writes) > len(rw2.reads) + len(rw2.writes):
+12700:             rw1, rw2 = rw2, rw1
+12701: 
+12702:         common_memory_deps: OrderedSet[Dep] = OrderedSet(
+12703:             dep
+12704:             for dep in itertools.chain(rw1.reads, rw1.writes)
+12705:             if dep in rw2.reads or dep in rw2.writes
+12706:         )
+12707:         score = sum(self.dep_size_hint(dep, count_bytes) for dep in common_memory_deps)
+12708:         if score:
+12709:             return _construct_return_value(score, 0, False)
+12710: 
+12711:         # This is a horizontal/common-read locality heuristic, not a
+12712:         # producer-consumer dependency match.
+12713:         buffer_overlap_score = 0
+12714:         if score == 0 and self._can_use_buffer_overlap_scoring(node1, node2):
+12715:             buffer_overlap_score = self._score_fusion_memory_by_buffer_overlap(
+12716:                 node1, node2
+12717:             )
+12718: 
+12719:         return _construct_return_value(score, buffer_overlap_score, False)
+12720: 

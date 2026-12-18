@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**74 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**75 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：第 1—14 章核心主干已全部成形闭环，后续将按需求扩展高阶专题与勘误演进（详见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -12,7 +12,7 @@
 ```mermaid
 flowchart TB
   C1["第 1 章：张量布局与数值表示<br/>01.01—01.03（3 节）"] --> C2["第 2 章：GPU 执行模型与核心算子<br/>02.01—02.07（7 节）"]
-  C2 --> C3["第 3 章：编译、运行时与显存管理<br/>03.01—03.03（3 节）"]
+  C2 --> C3["第 3 章：编译、运行时与显存管理<br/>03.01—03.04（4 节）"]
   C2 --> C4["第 4 章：大模型推理引擎与服务调度<br/>04.01—04.10（10 节）"]
   C3 --> C4
   C2 --> C5["第 5 章：分布式并行与集合通信<br/>05.01—05.08（8 节）"]
@@ -55,7 +55,7 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | 第 1 章 | [张量布局与数值表示](01-tensor-and-numerics/README.md) | 已成形 | 3／3 | storage／stride、广播物化、FP32／BF16／FP16 范围与误差 |
 | 第 2 章 | [GPU 执行模型与核心算子](02-gpu-and-kernels/README.md) | 已成形 | 7／7 | Roofline、SIMT 映射、异步计时、GEMM 分块、Tensor Core、算子融合、FlashAttention |
-| 第 3 章 | [编译、运行时与显存管理](03-compiler-runtime-and-memory/README.md) | 已成形 | 3／3 | CUDA Graph、`torch.compile` guards、CUDA caching allocator 与碎片 |
+| 第 3 章 | [编译、运行时与显存管理](03-compiler-runtime-and-memory/README.md) | 已成形 | 4／4 | CUDA Graph、`torch.compile` guards、CUDA caching allocator、Symbolic Shapes／Inductor 融合／CUDAGraphTrees |
 | 第 4 章 | [大模型推理引擎与服务调度](04-inference-serving/README.md) | 已成形 | 10／10 | Prefill／Decode、KV 容量与 GQA、PagedAttention、Continuous Batching、Chunked Prefill、Prefix Caching、压测 Goodput、PD 分离、投机解码、树状校验与异步 Agentic 调度 |
 | 第 5 章 | [分布式并行与集合通信](05-distributed-parallelism/README.md) | 已成形 | 8／8 | DDP、AllReduce 拓扑、FSDP／ZeRO、TP、PP、CP、MoE／EP AllToAll、DeepEP／DualPipe 重叠 |
 | 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 5／5 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴 |
@@ -70,7 +70,7 @@ flowchart TB
 
 ---
 
-## 全书已发布小节清单（共 74 篇）
+## 全书已发布小节清单（共 75 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -99,6 +99,7 @@ flowchart TB
 | `03.01` | 2026-11-12 | [CUDA Graph 怎样减少重复提交开销，哪些动态行为会让捕获失效？](03-compiler-runtime-and-memory/01-cuda-graph-replay/README.md) | 图捕获、重复提交、固定地址、缓冲区生命周期与成本摊销 | `02.03`、`02.06` |
 | `03.02` | 2026-11-13 | [torch.compile 怎样捕获计算，graph break 与重新编译各会增加什么开销？](03-compiler-runtime-and-memory/02-torch-compile-guards/README.md) | Dynamo／FX、guards、图分段、动态形状与编译成本 | `02.03`、`02.06`、`03.01` |
 | `03.03` | 2026-11-16 | [CUDA caching allocator 怎样复用显存，为什么会出现碎片与 OOM？](03-compiler-runtime-and-memory/03-cuda-caching-allocator/README.md) | 分配器、块复用、碎片、stream 生命周期与容量排障 | `01.01`、`03.01`、`06.01` |
+| `03.04` | 2026-12-18 | [torch.compile（Inductor 后端）怎样通过 Symbolic Shapes 符号推导、Scheduler 融合与 Triton 索引下降处理动态形状，又如何用 CUDAGraphTrees 划出捕获与显存边界？](03-compiler-runtime-and-memory/04-inductor-symbolic-shapes-and-cudagraph-trees/README.md) | `ShapeEnv`、`0/1` 特化、unbacked `SymInt`、`Scheduler` 融合、`ModularIndexing` 与 `CUDAGraphTrees` | `03.01`—`03.03`、`11.01` |
 
 ### [第 4 章：大模型推理引擎与服务调度](04-inference-serving/README.md)
 

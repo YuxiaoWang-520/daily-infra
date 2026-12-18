@@ -1,0 +1,73 @@
+# Source: torch/fx/experimental/symbolic_shapes.py#L5975-L6045 @ pytorch/afffe6ec18d6da5b23a0b90e208c0f4977b3acd7
+
+5975: 
+5976:         sloc = self._get_sloc()
+5977: 
+5978:         if val in (0, 1) and specialize_zero_one:
+5979:             if val == 0:
+5980:                 return sympy.S.Zero
+5981:             else:
+5982:                 return sympy.S.One
+5983:         elif not duck or val not in self.val_to_var:
+5984:             # If we're not duck shaping, we always create a new symbol
+5985:             # Even if we're duck shaping, if we haven't seen this particular
+5986:             # value before, we also create a new symbol
+5987:             symbol_id = self._generate_unique_id(source.name)
+5988:             if type(val) is int or is_nested_int(val):
+5989:                 sympy_expr = make_symbol(
+5990:                     SymT.SIZE, symbol_id, positive=positive, integer=True
+5991:                 )
+5992:             else:
+5993:                 sympy_expr = make_symbol(
+5994:                     SymT.FLOAT, symbol_id, positive=positive, real=True
+5995:                 )
+5996:             self.name_to_symbol[sympy_expr.name] = sympy_expr
+5997:             self.source_to_var[source_name] = sympy_expr
+5998:             # We always associate vars to vals
+5999:             if isinstance(val, int):
+6000:                 self.backed_var_to_val[sympy_expr] = sympy.Integer(val)
+6001:             elif isinstance(val, float):
+6002:                 self.backed_var_to_val[sympy_expr] = sympy.Float(val)
+6003:             else:
+6004:                 # Only used for jagged layout nested tensors
+6005:                 self.backed_var_to_val[sympy_expr] = SingletonInt(
+6006:                     val.node.nested_int(),
+6007:                     # pyrefly: ignore [missing-attribute]
+6008:                     coeff=val.node.nested_int_coeff(),
+6009:                 )
+6010: 
+6011:             # Do the appending later, because we always want to populate this
+6012:             self.var_to_sources[sympy_expr] = []
+6013:             # Create a Z3 variable for the new symbol.
+6014:             self._add_z3var(sympy_expr, int)
+6015: 
+6016:             if duck:
+6017:                 # Make sure to reuse this symbol for subsequent duck shaping
+6018: 
+6019:                 self.val_to_var[val] = sympy_expr
+6020: 
+6021:             if isinstance(val, int):
+6022:                 if positive:
+6023:                     # Add assertions for the newly created symbols
+6024:                     self._add_assertion(sympy_expr > 1)
+6025: 
+6026:                     # Apply default range, which assumes not zero-one
+6027:                     self.var_to_range[sympy_expr] = self._default_value_range(
+6028:                         do_not_specialize_zero_one
+6029:                     )
+6030:                     self.var_to_range_sloc[sympy_expr] = ValueRangesSLoc(
+6031:                         self._get_sloc(
+6032:                             "user code shown is first use of this value--the guard itself is not "
+6033:                             "due user code but due to 0/1 specialization in the framework; to "
+6034:                             "avoid specialization try torch._dynamo.decorators.mark_unbacked(tensor, dim)"
+6035:                             if self.specialize_zero_one
+6036:                             else None
+6037:                         ),
+6038:                         sloc,
+6039:                     )
+6040:                 else:
+6041:                     self.var_to_range[sympy_expr] = (
+6042:                         self._default_unspecified_value_range()
+6043:                     )
+6044:                     self.var_to_range_sloc[sympy_expr] = ValueRangesSLoc(sloc, sloc)
+6045: 

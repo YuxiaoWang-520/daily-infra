@@ -7,6 +7,7 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-18 | `03.04` | — | [第 3 章](03-compiler-runtime-and-memory/README.md) | [torch.compile（Inductor 后端）怎样通过 Symbolic Shapes 符号推导、Scheduler 融合与 Triton 索引下降处理动态形状，又如何用 CUDAGraphTrees 划出捕获与显存边界？](03-compiler-runtime-and-memory/04-inductor-symbolic-shapes-and-cudagraph-trees/README.md) |
 | 2026-12-17 | `04.10` | — | [第 4 章](04-inference-serving/README.md) | [多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](04-inference-serving/10-tree-speculative-and-agentic-scheduling/README.md) |
 | 2026-12-16 | `14.04` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [多模态推理服务上线时，怎样定位和消除图像／视频解码 CPU 瓶颈、P0/P1 缓存漂移与突发编码 OOM？](14-multimodal-and-vlm-systems/04-vlm-serving-media-io-and-oom/README.md) |
 | 2026-12-15 | `14.03` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [多模态 VLM 分布式训练怎样解决视觉塔与语言塔异构、样本模态不均与变长序列 Packing 问题？](14-multimodal-and-vlm-systems/03-vlm-distributed-training-and-packing/README.md) |
