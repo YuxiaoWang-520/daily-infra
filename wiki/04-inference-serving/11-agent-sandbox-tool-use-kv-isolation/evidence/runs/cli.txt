@@ -1,0 +1,116 @@
+{
+  "sandbox_isolation": {
+    "sbxA_0_matched": 0,
+    "sbxA_1_fork_matched": 8,
+    "sbxB_0_cross_salt_matched": 0,
+    "sbxA_block0_ref_cnt": 2
+  },
+  "promptpeek_probe": {
+    "unsalted_leaked_cand": "cand_an",
+    "unsalted_order": [
+      "pre_dummy_0",
+      "pre_dummy_1",
+      "cand_an",
+      "post_dummy_0",
+      "post_dummy_1",
+      "cand_a",
+      "cand_the"
+    ],
+    "salted_leaked_cand": null,
+    "salted_order": [
+      "pre_dummy_0",
+      "pre_dummy_1",
+      "post_dummy_0",
+      "post_dummy_1",
+      "cand_a",
+      "cand_an",
+      "cand_the"
+    ]
+  },
+  "intentkv_sentinel": {
+    "sentinel_out": [
+      1.25773,
+      0.549271
+    ],
+    "max_abs_err": 0.0,
+    "updated_slot_map": [
+      100,
+      101,
+      999,
+      103,
+      999,
+      999
+    ],
+    "freed_slots": [
+      105
+    ]
+  },
+  "cacheblend_match": {
+    "same_salt_matches": [
+      {
+        "old_start": 4,
+        "cur_start": 5,
+        "rope_shift": 1
+      },
+      {
+        "old_start": 8,
+        "cur_start": 9,
+        "rope_shift": 1
+      }
+    ],
+    "cross_salt_match_count": 0
+  },
+  "continuum_ttl": {
+    "fast_tool_tau_sec": 0.6,
+    "fast_tool_reward": 0.5167,
+    "memoryless_tau_sec": 0.0,
+    "memoryless_reward": 0.0,
+    "eager_evict": {
+      "policy": "eager_evict",
+      "completed_programs": 4,
+      "deadlocked": false,
+      "recomputed_blocks": 16,
+      "unpinned_victims": 0,
+      "avg_jct_sec": 1.5
+    },
+    "infinite_pin": {
+      "policy": "infinite_pin",
+      "completed_programs": 0,
+      "deadlocked": true,
+      "recomputed_blocks": 0,
+      "unpinned_victims": 0,
+      "avg_jct_sec": null
+    },
+    "continuum_ttl": {
+      "policy": "continuum_ttl",
+      "completed_programs": 4,
+      "deadlocked": false,
+      "recomputed_blocks": 12,
+      "unpinned_victims": 3,
+      "avg_jct_sec": 1.4125
+    }
+  },
+  "cacheblend_pipeline": {
+    "llama7b_nvme_only": {
+      "recompute_ratio": 0.6990506666666667,
+      "recompute_ms_per_layer": 13.981013333333333,
+      "load_ms_per_layer": 13.981013333333333,
+      "compute_hidden_by_io": true,
+      "chosen_tier": "NVMe_SSD"
+    },
+    "llama7b_style": {
+      "recompute_ratio": 0.15,
+      "recompute_ms_per_layer": 3.0,
+      "load_ms_per_layer": 2.0971520000000003,
+      "compute_hidden_by_io": false,
+      "chosen_tier": "DRAM"
+    },
+    "llama70b_style": {
+      "recompute_ratio": 0.15,
+      "recompute_ms_per_layer": 7.0005,
+      "load_ms_per_layer": 3.4952533333333333,
+      "compute_hidden_by_io": false,
+      "chosen_tier": "NVMe_SSD"
+    }
+  }
+}

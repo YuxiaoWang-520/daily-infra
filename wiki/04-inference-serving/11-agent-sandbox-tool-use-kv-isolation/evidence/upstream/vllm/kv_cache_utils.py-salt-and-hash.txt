@@ -1,0 +1,102 @@
+676: def generate_block_hash_extra_keys(
+677:     request: Request, start_token_idx: int, end_token_idx: int, start_mm_idx: int
+678: ) -> tuple[tuple[Any, ...] | None, int]:
+679:     """Generate extra keys for the block hash. The extra keys can come from
+680:     the multi-modal inputs, request specific metadata (e.g., LoRA names), and
+681:     hashed data from prompt embeddings.
+682: 
+683:     Args:
+684:         request: The request object.
+685:         start_token_idx: The start token index of the block.
+686:         end_token_idx: The end token index of the block.
+687:         start_mm_idx: The start multi-modal index of the block.
+688: 
+689:     Returns:
+690:         A tuple of extra keys and the next multi-modal index.
+691: 
+692:     """
+693:     mm_extra_keys: list[Any]
+694:     mm_extra_keys, new_start_mm_idx = _gen_mm_extra_hash_keys(
+695:         request, start_token_idx, end_token_idx, start_mm_idx
+696:     )
+697:     lora_extra_keys = _gen_lora_extra_hash_keys(request)
+698:     cache_salt_keys: list[tuple[str, str]] = (
+699:         [("cache_salt", request.cache_salt)]
+700:         if (start_token_idx == 0 and request.cache_salt)
+701:         else []
+702:     )
+703:     prompt_embeds_keys = _gen_prompt_embeds_extra_hash_keys(
+704:         request, start_token_idx, end_token_idx
+705:     )
+706: 
+707:     extra_keys: list[Any] = (
+708:         lora_extra_keys + mm_extra_keys + cache_salt_keys + prompt_embeds_keys
+709:     )
+710: 
+711:     if not extra_keys:
+712:         return None, new_start_mm_idx
+713: 
+714:     return tuple(extra_keys), new_start_mm_idx
+715: 
+716: 
+717: def to_event_extra_keys(
+718:     extra_keys: Iterable[tuple[Any, ...] | None] | None,
+719: ) -> list[tuple[Any, ...] | None] | None:
+720:     """Convert block-hash extra keys to the untagged per-block list published
+721:     in KV events.
+722: 
+723:     External KV event consumers parse the pre-tagging shapes: bare LoRA names
+724:     and cache salts, `(mm_identifier, offset)` pairs and bare prompt-embeds
+725:     digests. Events keep that format until consumers handle the tagged keys.
+726: 
+727:     Args:
+728:         extra_keys: One entry per block, each as returned by
+729:             `generate_block_hash_extra_keys`, or None.
+730: 
+731:     Returns:
+732:         One untagged entry per block, or None if there are no entries.
+733: 
+734:     """
+735:     if not extra_keys:
+736:         return None
+737:     event_keys = [
+738:         None
+739:         if keys is None
+740:         else tuple(key[1:] if key[0] == "mm" else key[1] for key in keys)
+741:         for keys in extra_keys
+742:     ]
+743:     return event_keys or None
+744: 
+745: 
+746: def hash_block_tokens(
+747:     hash_function: Callable[[Any], bytes],
+748:     parent_block_hash: BlockHash | None,
+749:     curr_block_token_ids: Sequence[int],
+750:     extra_keys: tuple[Any, ...] | None = None,
+751: ) -> BlockHash:
+752:     """Computes a hash value corresponding to the contents of a block and
+753:     the contents of the preceding block(s). The hash value is used for
+754:     prefix caching. We use LRU cache for this function to avoid recomputing
+755:     hash values for the same block contents.
+756: 
+757:     Args:
+758:         hash_function: The hash function used to compute block hash.
+759:         parent_block_hash: The hash of the parent block. None
+760:             if this is the first block.
+761:         curr_block_token_ids: A list of token ids in the current
+762:             block. The current block is assumed to be full.
+763:         extra_keys: Extra keys for the block.
+764: 
+765:     Returns:
+766:         The hash value of the block and the token ids in the block.
+767:         The entire tuple is used as the hash key of the block.
+768: 
+769:     """
+770:     if not parent_block_hash:
+771:         parent_block_hash = NONE_HASH
+772: 
+773:     curr_block_token_ids_tuple = tuple(curr_block_token_ids)
+774:     return BlockHash(
+775:         hash_function((parent_block_hash, curr_block_token_ids_tuple, extra_keys))
+776:     )
+777: 

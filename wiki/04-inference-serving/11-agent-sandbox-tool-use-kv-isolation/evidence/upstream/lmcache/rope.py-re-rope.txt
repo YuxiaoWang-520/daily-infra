@@ -1,0 +1,123 @@
+34: @dataclass
+35: class _CBRopeState:
+36:     """Per-instance RoPE state IPC-shared from vLLM; dangles on reallocate.
+37: 
+38:     Models with per-layer-type RoPE (distinct local/global theta)
+39:     register one cache per distinct rope and a per-layer index into
+40:     ``cos_sin_caches``.
+41:     """
+42: 
+43:     head_size: int
+44:     is_neox_style: bool  # NeoX = contiguous halves; else GPT-J.
+45:     cos_sin_caches: list[torch.Tensor]
+46:     group_to_cache: list[int]  # engine group idx -> cache idx; empty = cache 0
+47:     # Per-group rotation window ``(offset_elems, width_elems)``; ``None``
+48:     # skips re-RoPE for the group, empty list = legacy inferred geometry.
+49:     # Required for MLA: inference would rotate the latent's content dims.
+50:     # A third element is a packed uint8 record's rope at::ScalarType.
+51:     group_rot: "list[tuple[int, ...] | None]" = field(default_factory=list)
+52:     group_head_size: list[int] = field(default_factory=list)
+53:     # fp8 flavor of the paged KV ("fp8_e4m3"/"fp8_e5m2"); "" = unquantized.
+54:     kv_quant: str = ""
+55: 
+56:     def head_size_for_group(self, engine_group_idx: int) -> int:
+57:         """The scatter head size for one engine group.
+58: 
+59:         Args:
+60:             engine_group_idx: The kernel group's engine group index.
+61: 
+62:         Returns:
+63:             The group's head size, or the model-wide ``head_size`` when no
+64:             per-group map was registered.
+65:         """
+66:         if not self.group_head_size:
+67:             return self.head_size
+68:         if 0 <= engine_group_idx < len(self.group_head_size):
+69:             return self.group_head_size[engine_group_idx]
+70:         return self.head_size
+71: 
+72:     def rot_for_group(
+73:         self,
+74:         engine_group_idx: int,
+75:         dtype: "torch.dtype | None" = None,
+76:         hidden_dim: "int | None" = None,
+77:     ) -> "tuple[int, int] | None":
+78:         """The rotation window for one kernel group.
+79: 
+80:         A ``-1`` group is rope-less: ``None`` regardless of ``group_rot``
+81:         (checked first, so the legacy ``(0, head_size)`` cannot claim it).
+82: 
+83:         Under a declared map, a non-float kernel group returns ``None``: one
+84:         engine group can hold several kernel groups (e.g. a bf16 latent plus
+85:         a uint8 fp8 index cache), and the rope kernel cannot rotate quantized
+86:         rows. Exceptions: a per-tensor fp8 latent or a packed record whose
+87:         window ends its ``hidden_dim``-byte row. Legacy registrations (empty
+88:         ``group_rot``) get ``(0, head_size)`` with no dtype-based skip.
+89: 
+90:         Returns:
+91:             ``(offset_elems, width_elems)``, in view elements for a packed
+92:             record, or ``None`` when the group's re-RoPE is skipped.
+93: 
+94:         Raises:
+95:             RuntimeError: If ``engine_group_idx`` is outside a non-empty map.
+96:         """
+97:         if (
+98:             self.group_to_cache
+99:             and 0 <= engine_group_idx < len(self.group_to_cache)
+100:             and self.group_to_cache[engine_group_idx] < 0
+101:         ):
+102:             return None  # rope-less group
+103:         if not self.group_rot:
+104:             return (0, self.head_size)
+105:         if dtype is not None and not dtype.is_floating_point:
+106:             if dtype != torch.uint8 or engine_group_idx >= len(self.group_rot):
+107:                 return None
+108:             rot = self.group_rot[engine_group_idx]
+109:             view_scalar = self.view_scalar_for_group(engine_group_idx)
+110:             if view_scalar is None and self.kv_quant not in _FP8_FLAVOR_TO_AT_SCALAR:
+111:                 return None
+112:             itemsize = _VIEW_SCALAR_ITEMSIZE[view_scalar] if view_scalar else 1
+113:             if rot is None or rot[0] <= 0 or (rot[0] + rot[1]) * itemsize != hidden_dim:
+114:                 return None
+115:             return (rot[0], rot[1])
+116:         if engine_group_idx >= len(self.group_rot):
+117:             raise RuntimeError(
+118:                 f"CB re-RoPE: engine group {engine_group_idx} has no rope "
+119:                 f"geometry (map covers {len(self.group_rot)} groups)."
+120:             )
+121:         rot = self.group_rot[engine_group_idx]
+122:         return None if rot is None else (rot[0], rot[1])
+123: 
+124:     def view_scalar_for_group(self, engine_group_idx: int) -> "int | None":
+125:         """The group's packed-record float view (``at::ScalarType``), or ``None``."""
+126:         if not 0 <= engine_group_idx < len(self.group_rot):
+127:             return None
+128:         rot = self.group_rot[engine_group_idx]
+129:         return rot[2] if rot is not None and len(rot) == 3 else None
+130: 
+131:     def cache_for_group(self, engine_group_idx: int) -> "torch.Tensor | None":
+132:         """The cos/sin cache for one engine group.
+133: 
+134:         Rope follows attention type, so each engine group has exactly one
+135:         cache. NoPE models register zero caches; every group then returns
+136:         ``None`` and re-RoPE is skipped, as does a rope-less (``-1``) group.
+137: 
+138:         Raises:
+139:             RuntimeError: If ``engine_group_idx`` is outside the map.
+140:         """
+141:         if not self.cos_sin_caches:
+142:             return None
+143:         if not self.group_to_cache:
+144:             return self.cos_sin_caches[0]
+145:         if (
+146:             0 <= engine_group_idx < len(self.group_to_cache)
+147:             and self.group_to_cache[engine_group_idx] < 0
+148:         ):
+149:             return None  # rope-less group
+150:         if engine_group_idx >= len(self.group_to_cache):
+151:             raise RuntimeError(
+152:                 f"CB re-RoPE: engine group {engine_group_idx} has no rope "
+153:                 f"cache mapping (map covers {len(self.group_to_cache)} groups)."
+154:             )
+155:         return self.cos_sin_caches[self.group_to_cache[engine_group_idx]]
+156: 

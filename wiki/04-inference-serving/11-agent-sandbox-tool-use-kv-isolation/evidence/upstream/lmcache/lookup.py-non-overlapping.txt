@@ -1,0 +1,35 @@
+128:     def _match_fingerprints(self, key: IPCCacheServerKey) -> list[CBMatchResult]:
+129:         """Drain pending registrations, then return raw fingerprint matches
+130:         (any order, possibly overlapping)."""
+131:         self._drain_fingerprints_sync()
+132:         return self._token_range_matcher.match_sub_sequence(
+133:             unpack_token_ids(key.token_bytes)
+134:         )
+135: 
+136:     @staticmethod
+137:     def _non_overlapping_after_prefix(
+138:         matches: list[CBMatchResult], prefix_tokens: int
+139:     ) -> list[CBMatchResult]:
+140:         """Select the matches the sparse leg can actually use.
+141: 
+142:         Drops matches that start inside the prefix (already served by the
+143:         prefix leg), then keeps a non-overlapping subset of the rest: two
+144:         matches writing the same request range cannot both scatter, so on
+145:         overlap the earlier ``cur_st`` wins. Prefix-filtering must come
+146:         first — a prefix-covered match could otherwise win an overlap and
+147:         shadow a usable match, then be dropped anyway, losing both.
+148: 
+149:         Returns the kept matches in ascending ``cur_st`` order.
+150:         """
+151:         kept: list[CBMatchResult] = []
+152:         covered_end = -1
+153:         for r in sorted(
+154:             (r for r in matches if r.cur_st >= prefix_tokens),
+155:             key=lambda r: r.cur_st,
+156:         ):
+157:             if r.cur_st >= covered_end:
+158:                 kept.append(r)
+159:                 covered_end = r.cur_ed
+160:         return kept
+161: 
+162:     def _resolve_cb_read_layouts(

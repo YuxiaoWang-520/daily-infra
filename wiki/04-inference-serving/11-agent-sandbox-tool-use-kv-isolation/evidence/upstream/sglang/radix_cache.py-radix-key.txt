@@ -1,0 +1,77 @@
+70: class RadixKey:
+71:     """is_bigram=True: token_ids holds raw tokens (N+1 for N bigrams); slices share one boundary token."""
+72: 
+73:     __slots__ = (
+74:         "token_ids",
+75:         "extra_key",
+76:         "cache_salt",
+77:         "request_cache_salt",
+78:         "is_bigram",
+79:         "limit",
+80:         "media_identity",
+81:     )
+82: 
+83:     def __init__(
+84:         self,
+85:         token_ids: array[int],
+86:         extra_key: Optional[str] = None,
+87:         is_bigram: bool = False,
+88:         limit: Optional[int] = None,
+89:         cache_salt: Optional[str] = None,
+90:         request_cache_salt: str | None | msgspec.UnsetType = msgspec.UNSET,
+91:         media_identity: Optional[MediaPrefixIdentity] = None,
+92:     ):
+93:         # token ids sequence (raw ints in both modes)
+94:         self.token_ids = token_ids
+95:         # Namespaces the tree and storage; KV events see only its LoRA name.
+96:         self.extra_key = extra_key
+97:         # Engine namespace for tree matching, storage and opaque block IDs.
+98:         self.cache_salt = cache_salt or None
+99:         # Supplied request namespace: event metadata, not a matching/storage key.
+100:         self.request_cache_salt = (
+101:             self.cache_salt
+102:             if request_cache_salt is msgspec.UNSET
+103:             else request_cache_salt or None
+104:         )
+105:         # bigram view over token_ids: length = max(0, len(token_ids) - 1)
+106:         self.is_bigram = is_bigram
+107:         # Optional cap on raw tokens: behave as if token_ids were sliced to
+108:         # token_ids[:limit], without the O(n) copy. None = use all tokens.
+109:         self.limit = limit
+110:         self.media_identity = media_identity or EMPTY_MEDIA_PREFIX
+111: 
+112:     @classmethod
+113:     def from_req(
+114:         cls,
+115:         req: Req,
+116:         token_ids: array[int],
+117:         *,
+118:         is_bigram: bool = False,
+119:         limit: Optional[int] = None,
+120:     ) -> RadixKey:
+121:         if is_mm_page_proof_namespace(req.cache_salt):
+122:             token_ids = req.cache_key_token_ids(token_ids)
+123:         # Avoid keyword dispatch on the request-key hot path.
+124:         return cls(
+125:             token_ids,
+126:             req.extra_key,
+127:             is_bigram,
+128:             limit,
+129:             req.cache_salt,
+130:             req._user_cache_salt,
+131:             req.media_prefix_identity,
+132:         )
+133: 
+134:     @classmethod
+135:     def prefix_hash_key_from_req(cls, req: Req, token_ids: array[int]) -> tuple:
+136:         """Hashable prefix key for exact in-batch prefix deduplication.
+137:         Keep in sync with ``from_req`` and ``child_key_at`` namespacing."""
+138:         if is_mm_page_proof_namespace(req.cache_salt):
+139:             token_ids = req.cache_key_token_ids(token_ids)
+140:         return (
+141:             tuple(token_ids),
+142:             req.extra_key,
+143:             req.cache_salt or None,
+144:             req.media_prefix_identity.slice(0, len(token_ids)).boundaries,
+145:         )
+146: 

@@ -1,0 +1,111 @@
+754:     def _match_prefix_helper(self, node: TreeNode, key: RadixKey):
+755:         access_time = time.monotonic()
+756:         node.last_access_time = access_time
+757: 
+758:         child_key = key.child_key(self.page_size)
+759: 
+760:         value = []
+761:         while len(key) > 0 and child_key in node.children.keys():
+762:             child = node.children[child_key]
+763:             child.last_access_time = access_time
+764:             prefix_len = child.key.match(key, page_size=self.page_size)
+765:             if prefix_len < len(child.key):
+766:                 new_node = self._split_node(child.key, child, prefix_len)
+767:                 value.append(new_node.value)
+768:                 node = new_node
+769:                 break
+770:             else:
+771:                 value.append(child.value)
+772:                 node = child
+773:                 key = key[prefix_len:]
+774: 
+775:                 if len(key):
+776:                     child_key = key.child_key(self.page_size)
+777: 
+778:         return value, node
+779: 
+780:     def _split_node(self, key: RadixKey, child: TreeNode, split_len: int):
+781:         # new_node -> child
+782:         # New node inherits child's priority (represents shared prefix)
+783:         new_node = TreeNode(priority=child.priority)
+784:         new_node.hit_count = child.hit_count
+785:         new_node.children = {key[split_len:].child_key(self.page_size): child}
+786:         new_node.parent = child.parent
+787:         new_node.lock_ref = child.lock_ref
+788:         new_node.key = child.key[:split_len]
+789:         new_node.value = child.value[:split_len].clone()
+790:         child.parent = new_node
+791:         child.key = child.key[split_len:]
+792:         child.value = child.value[split_len:].clone()
+793:         new_node.parent.children[key.child_key(self.page_size)] = new_node
+794: 
+795:         # Split hash_value if it was already computed, otherwise leave as None
+796:         new_node.hash_value, child.hash_value = split_node_hash_value(
+797:             child.hash_value, split_len, self.page_size
+798:         )
+799:         new_node.event_hash_value, child.event_hash_value = split_node_hash_value(
+800:             child.event_hash_value, split_len, self.page_size
+801:         )
+802: 
+803:         return new_node
+804: 
+805:     def _inc_hit_count(self, node: TreeNode):
+806:         node.hit_count += 1
+807: 
+808:     def _insert_helper(
+809:         self,
+810:         node: TreeNode,
+811:         key: RadixKey,
+812:         value,
+813:         priority: int = 0,
+814:         inserted_len: int = 0,
+815:     ):
+816:         # Convert None priority to 0
+817:         if priority is None:
+818:             priority = 0
+819:         access_time = time.monotonic()
+820:         node.last_access_time = access_time
+821:         # Update priority along the path (take max to propagate higher priority)
+822:         node.priority = max(node.priority, priority)
+823:         if len(key) == 0:
+824:             return 0, node
+825: 
+826:         child_key = key.child_key(self.page_size)
+827: 
+828:         total_prefix_length = 0
+829:         while len(key) > 0 and child_key in node.children.keys():
+830:             node = node.children[child_key]
+831:             node.last_access_time = access_time
+832:             prefix_len = node.key.match(key, page_size=self.page_size)
+833:             total_prefix_length += prefix_len
+834:             key = key[prefix_len:]
+835:             value = value[prefix_len:]
+836: 
+837:             if prefix_len < len(node.key):
+838:                 new_node = self._split_node(node.key, node, prefix_len)
+839:                 new_node.priority = max(new_node.priority, priority)
+840:                 node = new_node
+841:             else:
+842:                 node.priority = max(node.priority, priority)
+843:             # Nodes this request already inserted were counted back then.
+844:             if total_prefix_length > inserted_len:
+845:                 self._inc_hit_count(node)
+846:             if len(key):
+847:                 child_key = key.child_key(self.page_size)
+848: 
+849:         if len(key):
+850:             new_node = TreeNode(priority=priority)
+851:             new_node.parent = node
+852:             new_node.key = key
+853:             new_node.value = value.clone()
+854:             if total_prefix_length + len(key) > inserted_len:
+855:                 self._inc_hit_count(new_node)
+856:             node.children[child_key] = new_node
+857:             self.evictable_size_ += len(key)
+858:             self._update_leaf_status(node)
+859:             self._update_leaf_status(new_node)
+860:             # Hash will be computed lazily during event emission
+861:             self.kv_events.record_store(new_node)
+862:             node = new_node
+863:         return total_prefix_length, node
+864: 

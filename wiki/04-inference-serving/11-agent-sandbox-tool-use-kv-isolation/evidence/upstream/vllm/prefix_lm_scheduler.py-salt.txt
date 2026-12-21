@@ -1,0 +1,81 @@
+46: def prefix_lm_salt(prefix_token_ids: Sequence[int], cache_salt: str | None) -> str:
+47:     """PrefixLM `cache_salt`: namespace, prefix digest, then the caller's salt."""
+48:     digest = hashlib.sha256(
+49:         np.asarray(prefix_token_ids, dtype="<i8").tobytes()
+50:     ).hexdigest()
+51:     salt = PREFIX_LM_SALT + digest
+52:     return f"{salt}:{cache_salt}" if cache_salt else salt
+53: 
+54: 
+55: def _request_prefix_lm_len(request: Request) -> int | None:
+56:     return prefix_lm_len(request.sampling_params, request.prompt_token_ids)
+57: 
+58: 
+59: class PrefixLMScheduler(Scheduler):
+60:     def __new__(cls, *args, **kwargs):
+61:         # Model hooks pick this class before async scheduling is decided, so
+62:         # build the async twin here when the engine runs async.
+63:         vllm_config = kwargs["vllm_config"] if "vllm_config" in kwargs else args[0]
+64:         if cls is PrefixLMScheduler and vllm_config.scheduler_config.async_scheduling:
+65:             cls = PrefixLMAsyncScheduler
+66:         return super().__new__(cls)
+67: 
+68:     def add_request(self, request: Request) -> None:
+69:         params = request.sampling_params
+70:         if (
+71:             (request.resumable or request.mm_features)
+72:             and params is not None
+73:             and PREFIX_LM_LEN in (params.extra_args or {})
+74:         ):
+75:             # Later inputs and encoder budgets can cut such a prompt short.
+76:             logger.warning_once(
+77:                 "Requests with streamed or multimodal inputs ignore %s",
+78:                 PREFIX_LM_LEN,
+79:             )
+80:             request.sampling_params = params = copy.copy(params)
+81:             params.extra_args = dict(params.extra_args or {})
+82:             del params.extra_args[PREFIX_LM_LEN]
+83:         # A streaming update re-adds an existing request.
+84:         if request.request_id not in self.requests:
+85:             self._salt_by_kind(request)
+86:         super().add_request(request)
+87: 
+88:     def _salt_by_kind(self, request: Request) -> None:
+89:         """Salt PrefixLM requests by prefix; keep causal requests out."""
+90:         prefix_len = _request_prefix_lm_len(request)
+91:         salt = request.cache_salt
+92:         if prefix_len is None:
+93:             if not (salt and salt.startswith(PREFIX_LM_SALT)):
+94:                 return
+95:             salt = f"causal:{salt}"
+96:         else:
+97:             assert request.prompt_token_ids is not None
+98:             own = prefix_lm_salt(request.prompt_token_ids[:prefix_len], None)
+99:             if salt == own or (salt and salt.startswith(f"{own}:")):
+100:                 return
+101:             salt = f"{own}:{salt}" if salt else own
+102:         request.cache_salt = salt
+103:         request.block_hashes.clear()
+104:         request.update_block_hashes()
+105: 
+106:     def _get_local_prefix_cache_hit(
+107:         self, request: Request, max_cache_hit_length: int | None = None
+108:     ) -> tuple[KVCacheBlocks, int, int, bool]:
+109:         prefix_len = _request_prefix_lm_len(request)
+110:         if prefix_len is None:
+111:             return super()._get_local_prefix_cache_hit(request, max_cache_hit_length)
+112:         # KV past the prefix depends on the rest of the prompt, and a hit keeps
+113:         # the last prompt token to compute.
+114:         cap = min(prefix_len, request.num_tokens - 1)
+115:         if max_cache_hit_length is not None:
+116:             cap = min(cap, max_cache_hit_length)
+117:         blocks, num_tokens, _, diverged = super()._get_local_prefix_cache_hit(
+118:             request, cap
+119:         )
+120:         # Pin the prefix end, where hits stop, so sparse retention keeps the
+121:         # sliding-window blocks before it; Mamba alignment would end a step there.
+122:         junction = 0 if self.has_mamba_layers else prefix_len
+123:         return blocks, num_tokens, junction, diverged
+124: 
+125: 
+126: class PrefixLMAsyncScheduler(PrefixLMScheduler, AsyncScheduler): ...

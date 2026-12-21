@@ -1,0 +1,65 @@
+56: @dataclass(frozen=True)
+57: class BlendNamespace:
+58:     """The retrieval namespace a chunk hash is reachable in.
+59: 
+60:     A blend match is usable only by a requester whose key expansion lands
+61:     in the same namespace. ``object_group_id`` is excluded because object
+62:     groups partition a server-local layout; the Blend read set selects the
+63:     relevant groups when expanding a matched chunk.
+64: 
+65:     Attributes:
+66:         model_name: Model the KV belongs to.
+67:         cache_salt: Per-tenant isolation salt applied to the keys.
+68:         world_size: Parallel world size (TP x PP) selecting the rank
+69:             fan-out.
+70:         tags: Opaque matching tags, snapshotted in canonical order.
+71:     """
+72: 
+73:     model_name: str
+74:     cache_salt: str = ""
+75:     world_size: int = 1
+76:     tags: Mapping[str, str] = field(default_factory=dict)
+77: 
+78:     def __post_init__(self) -> None:
+79:         identity = ObjectKeyIdentity(
+80:             chunk_hash=b"",
+81:             kv_rank=0,
+82:             model_name=self.model_name,
+83:             cache_salt=self.cache_salt,
+84:             tags=self.tags,
+85:         )
+86:         object.__setattr__(self, "tags", identity.tags)
+87: 
+88:     def __hash__(self) -> int:
+89:         return hash(
+90:             (
+91:                 self.model_name,
+92:                 self.cache_salt,
+93:                 self.world_size,
+94:                 tuple(self.tags.items()),
+95:             )
+96:         )
+97: 
+98:     @classmethod
+99:     def from_object_key(cls, key: "ObjectKey") -> "BlendNamespace":
+100:         """Return the namespace ``key`` was stored in.
+101: 
+102:         Args:
+103:             key: A stored key, whose ``kv_rank`` carries the world size.
+104: 
+105:         Returns:
+106:             The namespace a requester must share to reach ``key``.
+107:         """
+108:         return cls(
+109:             model_name=key.model_name,
+110:             cache_salt=key.cache_salt,
+111:             world_size=ObjectKey.WorldSizeFromKVRank(key.kv_rank),
+112:             tags=key.identity.tags,
+113:         )
+114: 
+115: 
+116: @dataclass(frozen=True)
+117: class BlendMatch:
+118:     """One cached chunk found inside a query sequence.
+119: 
+120:     Shared by the coordinator's blend index, which produces matches, and

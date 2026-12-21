@@ -1,0 +1,49 @@
+{
+  "retrieved_at": "2026-12-21T11:04:28+08:00",
+  "repositories": {
+    "vllm": {
+      "remote_url": "https://github.com/vllm-project/vllm.git",
+      "branch": "main",
+      "commit_sha": "36a0cca3139b5ab33bef39d98b18383c33d7a58c",
+      "license": "Apache-2.0"
+    },
+    "sglang": {
+      "remote_url": "https://github.com/sgl-project/sglang.git",
+      "branch": "main",
+      "commit_sha": "2795198f9af80e111a0ad5a24430cda129677272",
+      "license": "Apache-2.0"
+    },
+    "lmcache": {
+      "remote_url": "https://github.com/LMCache/LMCache.git",
+      "branch": "dev",
+      "commit_sha": "c44fcd0e04b6fe2448999f4af99262473198df55",
+      "license": "Apache-2.0"
+    }
+  },
+  "papers": [
+    {
+      "id": "ndss2025-promptpeek",
+      "title": "I Know What You Asked: Prompt Leakage via KV-Cache Sharing in Multi-Tenant LLM Serving",
+      "url": "https://www.ndss-symposium.org/wp-content/uploads/2025-1772-paper.pdf",
+      "venue": "NDSS Symposium 2025 (24-28 February 2025)"
+    },
+    {
+      "id": "arXiv:2405.16444v2",
+      "title": "CacheBlend: Fast Large Language Model Serving for RAG with Cached Knowledge Fusion",
+      "url": "https://arxiv.org/abs/2405.16444",
+      "version": "v2 (2024-06-03)"
+    },
+    {
+      "id": "arXiv:2511.02230v7",
+      "title": "Continnum: Efficient and Robust Multi-Turn LLM Agent Scheduling with KV Cache Time-to-Live",
+      "url": "https://arxiv.org/abs/2511.02230",
+      "version": "v7 (2026-09-08)"
+    },
+    {
+      "id": "arXiv:2606.09916v1",
+      "title": "IntentKV: Cross-Turn Intent-Aware KV Cache Pruning for Agent Inference",
+      "url": "https://arxiv.org/abs/2606.09916",
+      "version": "v1 (2026-06-06)"
+    }
+  ]
+}

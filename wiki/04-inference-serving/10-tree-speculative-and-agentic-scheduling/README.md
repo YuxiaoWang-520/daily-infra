@@ -15,7 +15,7 @@ source_checked_at: "2026-12-17T11:07:24+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 4 章：大模型推理引擎与服务调度](../README.md) ｜ 本节编号：`04.10` ｜ 发布日期：`2026-12-17`
-> 上一节：[投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](../09-speculative-decoding-verification/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](../09-speculative-decoding-verification/README.md) ｜ 下一节：[面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享](../11-agent-sandbox-tool-use-kv-isolation/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：单链投机解码在多分支语义（如工具名选择、JSON 字段分叉）处一旦猜错第 1 步，后续整条草稿链都会作废。**多分支树状投机解码**把“单链校验”扩成“Tree Attention 拓扑隔离下的整棵候选树并行校验”：通过 EAGLE-2 的路径概率乘积 $V_i=\prod c_j$ 动态剪枝保证连通子集、EAGLE-3 的多层特征融合与 Training-Time Test（TTT）解除特征拟合瓶颈、以及校验后的**非连续 KV 槽位压缩（Slot Compaction）**，在不破坏目标分布无损性的前提下显著拉长单步净产出；但树节点数 $N_{\text{tree}}$ 会成倍放大校验 token 数 $B\cdot N_{\text{tree}}$，使系统在极低并发（例如 48 节点树在合成 14B BF16 模型上 $B=17$）即跌破 $1.0\times$ 加速拐点。进入多轮 Agentic 工具调用场景后，必须进一步把**异步调度占位符、受限语法 `deferred_step` 回退、会话停顿 `safe_frontier` 边界与 `on_preemption` 的 `committed_cap` 截断**串联起来，才能既防止未确认投机槽位污染 KV 卸载池，又在长工具等待期以几十毫秒重载代替秒级全量 Prefill 重算。
 

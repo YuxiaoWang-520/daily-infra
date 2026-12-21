@@ -1,0 +1,218 @@
+97: class BlendIndex:
+98:     """Thread-safe content fingerprint index for fragment lookups.
+99: 
+100:     Mutations arrive through :meth:`add`, :meth:`remove_claim`, and
+101:     :meth:`remove_chunk` (driven by binding lifecycle); reads through
+102:     :meth:`match` and :meth:`stats`.
+103:     """
+104: 
+105:     def __init__(self, chunk_size: int = 256, probe_stride: int = 1) -> None:
+106:         """Initialize an empty index.
+107: 
+108:         Args:
+109:             chunk_size: Tokens per indexed chunk, and the match window.
+110:                 Content of any other length is not indexable.
+111:             probe_stride: Query positions between probes; ``1`` gives
+112:                 full recall.
+113: 
+114:         Raises:
+115:             ValueError: If ``chunk_size`` or ``probe_stride`` is < 1.
+116:         """
+117:         if chunk_size < 1:
+118:             raise ValueError(f"chunk_size must be >= 1 (got {chunk_size})")
+119:         if probe_stride < 1:
+120:             raise ValueError(f"probe_stride must be >= 1 (got {probe_stride})")
+121:         self._chunk_size = chunk_size
+122:         self._probe_stride = probe_stride
+123:         self._lock = threading.Lock()
+124:         # Exact resolution: fingerprint -> content. Authoritative.
+125:         self._fingerprint_table: dict[int, _FingerprintEntry] = {}
+126:         # Occupancy filter: 1 where some fingerprint lands. Deliberately
+127:         # carries no identity, so a bucket shared by two fingerprints
+128:         # simply admits both to the dict lookup instead of hiding one.
+129:         self._slots = np.zeros(_MIN_TABLE_SIZE, dtype=np.uint8)
+130:         self._mask = np.uint64(_MIN_TABLE_SIZE - 1)
+131:         # Bits currently set; a removal leaves its bit behind (a stale bit
+132:         # only costs a dict miss), so rebuild once they outgrow the entries.
+133:         self._bits_set = 0
+134:         # Running totals behind stats(), kept in step with every mutation:
+135:         # a metrics scrape reads them, and walking the table under the lock
+136:         # would stall ingest and lookups for time growing with the index.
+137:         self._num_chunks = 0
+138:         self._claims_by_namespace: dict[BlendNamespace, int] = {}
+139: 
+140:     def add(
+141:         self,
+142:         token_ids: np.ndarray,
+143:         chunk_hash: bytes,
+144:         token_offset: int,
+145:         namespace: BlendNamespace,
+146:     ) -> None:
+147:         """Record that ``namespace`` stores ``chunk_hash`` with this content.
+148: 
+149:         Idempotent, and additive in the namespace: a second namespace
+150:         joins the existing occupant rather than replacing its claim.
+151:         Content whose length is not ``chunk_size`` is ignored.
+152: 
+153:         Args:
+154:             token_ids: The chunk's tokens. Held by reference, so the
+155:                 caller must not mutate it afterwards.
+156:             chunk_hash: The chunk's ``ObjectKey.chunk_hash``.
+157:             token_offset: The chunk's position in its stored sequence.
+158:             namespace: The namespace the chunk was stored in.
+159:         """
+160:         if token_ids.shape[0] != self._chunk_size:
+161:             logger.warning(
+162:                 "Not indexing chunk content of %d tokens: the index matches "
+163:                 "a %d-token window, so only full-chunk content is "
+164:                 "discoverable (fleet chunk-size disagreement?)",
+165:                 token_ids.shape[0],
+166:                 self._chunk_size,
+167:             )
+168:             return
+169:         poly = self._fingerprint(token_ids)
+170:         with self._lock:
+171:             entry = self._fingerprint_table.get(poly)
+172:             if entry is None:
+173:                 entry = _FingerprintEntry(token_ids=token_ids)
+174:                 self._fingerprint_table[poly] = entry
+175:                 slot = poly & int(self._mask)
+176:                 if not self._slots[slot]:
+177:                     self._slots[slot] = 1
+178:                     self._bits_set += 1
+179:                 if _TABLE_GROWTH * len(self._fingerprint_table) > self._slots.shape[0]:
+180:                     self._rebuild_table()
+181:             occupant = entry.occupants.get(chunk_hash)
+182:             if occupant is None:
+183:                 entry.occupants[chunk_hash] = _Occupant(
+184:                     token_offset=token_offset, namespaces={namespace}
+185:                 )
+186:                 self._num_chunks += 1
+187:                 self._count_claim(namespace, 1)
+188:                 return
+189:             occupant.token_offset = token_offset
+190:             if namespace not in occupant.namespaces:
+191:                 occupant.namespaces.add(namespace)
+192:                 self._count_claim(namespace, 1)
+193: 
+194:     def remove_claim(
+195:         self, token_ids: np.ndarray, chunk_hash: bytes, namespace: BlendNamespace
+196:     ) -> None:
+197:         """Drop ``namespace``'s claim on ``chunk_hash``.
+198: 
+199:         The chunk survives while another namespace still stores it, and
+200:         the content is dropped with its last chunk. Removing an unknown
+201:         claim, chunk, or content is a no-op.
+202: 
+203:         Args:
+204:             token_ids: The content the chunk was indexed under.
+205:             chunk_hash: The chunk to release.
+206:             namespace: The namespace releasing it.
+207:         """
+208:         if token_ids.shape[0] != self._chunk_size:
+209:             return
+210:         poly = self._fingerprint(token_ids)
+211:         with self._lock:
+212:             entry = self._fingerprint_table.get(poly)
+213:             if entry is None:
+214:                 return
+215:             occupant = entry.occupants.get(chunk_hash)
+216:             if occupant is None or namespace not in occupant.namespaces:
+217:                 return
+218:             occupant.namespaces.discard(namespace)
+219:             self._count_claim(namespace, -1)
+220:             if occupant.namespaces:
+221:                 return
+222:             del entry.occupants[chunk_hash]
+223:             self._num_chunks -= 1
+224:             if entry.occupants:
+225:                 return
+226:             del self._fingerprint_table[poly]
+227:             # The bit stays until a rebuild: clearing it here could hide a
+228:             # different fingerprint sharing the bucket.
+229:             if self._bits_set > 2 * len(self._fingerprint_table):
+230:                 self._rebuild_table()
+231: 
+232:     def remove_chunk(self, token_ids: np.ndarray, chunk_hash: bytes) -> None:
+233:         """Drop ``chunk_hash`` and every namespace's claim on it.
+234: 
+235:         For a re-store under the same hash with different tokens, which
+236:         invalidates every claim at once.
+237: 
+238:         Args:
+239:             token_ids: The content the chunk was indexed under.
+240:             chunk_hash: The chunk to drop.
+241:         """
+242:         if token_ids.shape[0] != self._chunk_size:
+243:             return
+244:         poly = self._fingerprint(token_ids)
+245:         with self._lock:
+246:             entry = self._fingerprint_table.get(poly)
+247:             if entry is None:
+248:                 return
+249:             occupant = entry.occupants.pop(chunk_hash, None)
+250:             if occupant is None:
+251:                 return
+252:             self._num_chunks -= 1
+253:             for namespace in occupant.namespaces:
+254:                 self._count_claim(namespace, -1)
+255:             if entry.occupants:
+256:                 return
+257:             del self._fingerprint_table[poly]
+258:             # The bit stays until a rebuild: clearing it here could hide a
+259:             # different fingerprint sharing the bucket.
+260:             if self._bits_set > 2 * len(self._fingerprint_table):
+261:                 self._rebuild_table()
+262: 
+263:     def match(self, tokens: np.ndarray, namespace: BlendNamespace) -> list[BlendMatch]:
+264:         """Find chunks ``namespace`` can retrieve, contained in ``tokens``.
+265: 
+266:         Candidates are narrowed to the occupants ``namespace`` stores,
+267:         then verified token-exact. Content held only by other namespaces
+268:         yields nothing, and is rejected before the comparison.
+269: 
+270:         Args:
+271:             tokens: The query token ids (any dtype castable to
+272:                 ``uint64``).
+273:             namespace: The requester's retrieval namespace.
+274: 
+275:         Returns:
+276:             Matches in ascending ``cur_st`` order, at most one per chunk.
+277:         """
+278:         query = np.asarray(tokens, dtype=np.uint64)
+279:         if query.shape[0] < self._chunk_size:
+280:             return []
+281:         rolling = rolling_hash_windows_numba(query, self._chunk_size, POLY_BASE)
+282:         probe = rolling[:: self._probe_stride]
+283:         window = self._chunk_size
+284:         matches: list[BlendMatch] = []
+285:         seen: set[bytes] = set()
+286:         with self._lock:
+287:             # One gather through the occupancy filter, then exact dict
+288:             # resolution on the survivors. A shared bucket admits both
+289:             # fingerprints, so recall stays complete.
+290:             occupied = self._slots[probe & self._mask]
+291:             for position in np.nonzero(occupied)[0].tolist():
+292:                 entry = self._fingerprint_table.get(int(probe[position]))
+293:                 if entry is None:
+294:                     continue  # bucket shared with another fingerprint
+295:                 for chunk_hash, occupant in entry.occupants.items():
+296:                     if chunk_hash in seen or namespace not in occupant.namespaces:
+297:                         continue
+298:                     # Verifying only here spares foreign content the comparison.
+299:                     cur_st = position * self._probe_stride
+300:                     if not np.array_equal(
+301:                         query[cur_st : cur_st + window], entry.token_ids
+302:                     ):
+303:                         break  # fingerprint collision: content differs
+304:                     seen.add(chunk_hash)
+305:                     matches.append(
+306:                         BlendMatch(
+307:                             chunk_hash=chunk_hash,
+308:                             old_st=occupant.token_offset,
+309:                             cur_st=cur_st,
+310:                         )
+311:                     )
+312:                     break  # occupants are content-identical; one suffices
+313:         return matches
+314: 

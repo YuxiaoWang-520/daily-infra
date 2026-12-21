@@ -1,0 +1,198 @@
+23: # Shortest run of P that is copied as one piece. P's last LMIN tokens are never
+24: # copied, so the end of the prompt (the question, the assistant header) stays
+25: # last.
+26: LMIN = 16
+27: # Longest short run (e.g. a separator) copied between two pieces when H has it
+28: # there but P has it elsewhere.
+29: GLUE = 3
+30: 
+31: 
+32: class PlanBudgetExceeded(Exception):
+33:     pass
+34: 
+35: 
+36: # Window hash: sum of x[j] * _MUL**(LMIN-1-j), mod 2**64.
+37: _MUL = 0x9E3779B97F4A7C15
+38: _POW = np.array([pow(_MUL, LMIN - 1 - j, 1 << 64) for j in range(LMIN)], np.uint64)
+39: 
+40: 
+41: def _window_hashes(x: np.ndarray) -> np.ndarray:
+42:     """The hash of every LMIN-token window of ``x``."""
+43:     m = max(len(x) - LMIN + 1, 0)
+44:     xu = x.astype(np.uint64)
+45:     h = np.zeros(m, dtype=np.uint64)
+46:     for j in range(LMIN):
+47:         h = h * np.uint64(_MUL) + xu[j : j + m]
+48:     return h
+49: 
+50: 
+51: class _Copier:
+52:     """Step 1 for one prompt ``P`` against any number of candidates ``H``."""
+53: 
+54:     def __init__(self, P: Sequence[int], deadline: float):
+55:         self.Pn = np.asarray(P, dtype=np.int64)
+56:         self.deadline = deadline
+57:         # P's LMIN-token windows sorted by hash; a piece starts at one. A hash
+58:         # collision is harmless: every run is checked token by token.
+59:         h = _window_hashes(self.Pn)
+60:         self._order = np.argsort(h)
+61:         self._sorted = h[self._order]
+62:         self._check()
+63: 
+64:     def _starts(self, Hn: np.ndarray, k: int) -> list[int]:
+65:         """Ascending positions of P whose LMIN-token window has the hash of
+66:         H[k : k + LMIN]."""
+67:         if k + LMIN > len(Hn):
+68:             return []
+69:         key = (Hn[k : k + LMIN].astype(np.uint64) * _POW).sum()
+70:         lo = np.searchsorted(self._sorted, key, "left")
+71:         hi = np.searchsorted(self._sorted, key, "right")
+72:         return np.sort(self._order[lo:hi]).tolist()
+73: 
+74:     def _check(self) -> None:
+75:         if time.monotonic() > self.deadline:
+76:             raise PlanBudgetExceeded
+77: 
+78:     def _longest(
+79:         self, Hn: np.ndarray, k: int, used: np.ndarray
+80:     ) -> tuple[int, int] | None:
+81:         """(start, length) of the longest unused run of P equal to H[k:], at
+82:         least LMIN tokens; ties keep the leftmost."""
+83:         best = None
+84:         for i in self._starts(Hn, k):
+85:             if used[i]:
+86:                 continue
+87:             n = min(len(self.Pn) - i, len(Hn) - k)  # never grows with i
+88:             if best is not None and n <= best[1]:
+89:                 break  # later windows can only tie
+90:             self._check()
+91:             stop = np.flatnonzero(
+92:                 (self.Pn[i : i + n] != Hn[k : k + n]) | used[i : i + n]
+93:             )
+94:             m = int(stop[0]) if stop.size else n
+95:             if m >= LMIN and (best is None or m > best[1]):
+96:                 best = (i, m)
+97:         return best
+98: 
+99:     def copy(self, Hn: np.ndarray, keep_prefix: int) -> list[tuple[int, int]]:
+100:         """Pieces ``(i, j)`` of P that, laid end to end, equal the beginning
+101:         of H. The first piece is P's first ``keep_prefix`` tokens, in place."""
+102:         used = np.zeros(len(self.Pn), dtype=bool)
+103:         used[:keep_prefix] = True
+104:         used[max(len(self.Pn) - LMIN, 0) :] = True  # the prompt's end stays last
+105:         pieces = [(0, keep_prefix)] if keep_prefix else []
+106:         k = keep_prefix
+107:         while k < len(Hn):
+108:             piece = self._longest(Hn, k, used)
+109:             if piece is None:
+110:                 glued = self._glue(Hn, k, used, pieces)  # glue + the piece after it
+111:                 if glued is None:
+112:                     break
+113:                 (i, j), piece = glued
+114:                 pieces.append((i, j))
+115:                 used[i:j] = True
+116:                 k += j - i
+117:             i, m = piece
+118:             pieces.append((i, i + m))
+119:             used[i : i + m] = True
+120:             k += m
+121:         return pieces
+122: 
+123:     def _glue(
+124:         self, Hn: np.ndarray, k: int, used: np.ndarray, pieces: list[tuple[int, int]]
+125:     ) -> tuple[tuple[int, int], tuple[int, int]] | None:
+126:         """Up to GLUE tokens of P equal to H[k:], then a piece for what follows.
+127:         Glue next to copied text comes first, then the leftmost; it is never
+128:         taken from beyond the copy (P's final run, where the question is)."""
+129:         L = len(self.Pn)
+130:         for gl in range(1, GLUE + 1):
+131:             if k + gl >= len(Hn):
+132:                 break
+133:             if not self._starts(Hn, k + gl):
+134:                 continue  # no piece can follow
+135:             cands = [
+136:                 int(i)
+137:                 for i in np.flatnonzero((self.Pn == Hn[k]) & ~used)
+138:                 if i + gl <= L
+139:                 and not used[i : i + gl].any()
+140:                 and np.array_equal(self.Pn[i : i + gl], Hn[k : k + gl])
+141:             ]
+142:             cands.sort(
+143:                 key=lambda i: (
+144:                     not ((i > 0 and used[i - 1]) or (i + gl < L and used[i + gl])),
+145:                     i,
+146:                 )
+147:             )
+148:             for i in cands:
+149:                 self._check()
+150:                 used[i : i + gl] = True  # the next piece must not reuse the glue
+151:                 nxt = self._longest(Hn, k + gl, used)
+152:                 used[i : i + gl] = False
+153:                 if nxt and i + gl <= max([j for _, j in pieces] + [nxt[0] + nxt[1]]):
+154:                     return (i, i + gl), nxt
+155:         return None
+156: 
+157: 
+158: def plan(
+159:     P: Sequence[int],
+160:     candidates: Sequence[Sequence[int]],
+161:     chunk_size: int,
+162:     baseline_chunks: int,
+163:     deadline: float,
+164:     keep_prefix: int = 0,
+165: ) -> list[int] | None:
+166:     """Order P so that it starts with the longest copy of one candidate's
+167:     beginning, then the rest of P in its original order.
+168: 
+169:     Candidates come newest first. The best copies the most whole chunks, then
+170:     the most tokens, with the fewest pieces; ties keep the newest. Only
+171:     candidates that share P's first ``keep_prefix`` tokens are copied, and
+172:     those tokens stay in place. A plan must copy more whole chunks than
+173:     ``baseline_chunks``, the exact prefix P already has; a tie keeps P.
+174: 
+175:     Returns:
+176:         The order to serve P in (``[P[i] for i in perm]``), or None to keep
+177:         P as it is.
+178:     """
+179:     best: tuple[tuple[int, int, int], list[tuple[int, int]], np.ndarray] | None = None
+180:     try:
+181:         copier = _Copier(P, deadline)
+182:         seen: set[bytes] = set()
+183:         for H in candidates:
+184:             Hn = np.asarray(H)  # the store keeps uint32; numpy compares across types
+185:             key = Hn.tobytes()
+186:             if key in seen or not np.array_equal(
+187:                 Hn[:keep_prefix], copier.Pn[:keep_prefix]
+188:             ):
+189:                 continue
+190:             seen.add(key)
+191:             pieces = copier.copy(Hn, keep_prefix)
+192:             k = sum(j - i for i, j in pieces)
+193:             score = (k // chunk_size, k, -len(pieces))
+194:             if best is None or score > best[0]:
+195:                 best = (score, pieces, Hn)
+196:     except PlanBudgetExceeded:
+197:         pass  # out of time: a finished plan still counts
+198:     if best is None or best[0][0] <= baseline_chunks:
+199:         return None
+200:     (_, k, _), pieces, Hn = best
+201:     used = np.zeros(len(P), dtype=bool)
+202:     perm: list[int] = []
+203:     for i, j in pieces:
+204:         perm.extend(range(i, j))
+205:         used[i:j] = True
+206:     # Then H's next token (often a separator), if P has it beside a cut before
+207:     # the copy's end: served prompts keep that junction for later copies.
+208:     if k < len(Hn):
+209:         for i in range(max(j for _, j in pieces)):
+210:             if (
+211:                 not used[i]
+212:                 and P[i] == Hn[k]
+213:                 and ((i > 0 and used[i - 1]) or (i + 1 < len(P) and used[i + 1]))
+214:             ):
+215:                 perm.append(i)
+216:                 used[i] = True
+217:                 break
+218:     perm += np.flatnonzero(~used).tolist()
+219:     return perm if perm != list(range(len(P))) else None
+220: 

@@ -1,0 +1,61 @@
+85: logger = init_logger(__name__)
+86: 
+87: # The hash seed for the first block of any prefix block sequence.
+88: #
+89: # For cryptographic hash algorithms it is derived deterministically from a fixed
+90: # default seed, so independent vLLM processes compute identical block hashes for
+91: # identical content and can share a prefix cache (e.g. KV cache reuse across
+92: # nodes) without extra configuration. This does not weaken collision resistance,
+93: # which for SHA-256 does not depend on keeping the seed secret; ``cache_salt``
+94: # remains the mechanism for intentional cache isolation.
+95: #
+96: # Non-cryptographic algorithms keep a per-process random seed, because a
+97: # predictable seed would let an attacker precompute colliding blocks offline
+98: # (see #12621). Setting PYTHONHASHSEED overrides the seed in both cases.
+99: #
+100: # The function `init_none_hash` initializes this variable globally.
+101: NONE_HASH: BlockHash
+102: 
+103: # Fixed seed used when the PYTHONHASHSEED environment variable is not set and
+104: # the hash algorithm is cryptographic.
+105: DEFAULT_NONE_HASH_SEED = "vllm-none-hash"
+106: 
+107: # Algorithms that are not collision resistant, so the seed must stay secret.
+108: _NON_CRYPTO_HASH_FUNCTIONS = frozenset({xxhash, xxhash_cbor})
+109: 
+110: # The seed NONE_HASH was derived from, set by init_none_hash.
+111: _NONE_HASH_SEED: str | None = None
+112: 
+113: 
+114: def resolve_none_hash_seed(hash_fn: Callable[[Any], bytes]) -> str:
+115:     """Resolve the seed to derive NONE_HASH from.
+116: 
+117:     PYTHONHASHSEED wins if set. Otherwise cryptographic algorithms get the
+118:     fixed default (shareable across processes) and non-cryptographic ones get
+119:     fresh random bytes, keeping the seed unpredictable where collision
+120:     resistance depends on it.
+121:     """
+122:     hash_seed = os.getenv("PYTHONHASHSEED")
+123:     if hash_seed is not None:
+124:         return hash_seed
+125:     if hash_fn in _NON_CRYPTO_HASH_FUNCTIONS:
+126:         return os.urandom(32).hex()
+127:     return DEFAULT_NONE_HASH_SEED
+128: 
+129: 
+130: def get_none_hash_seed() -> str:
+131:     """Return the seed NONE_HASH was derived from.
+132: 
+133:     Components that must agree on NONE_HASH across processes (the P2P tier
+134:     advertises this during its connect handshake) read the resolved seed here
+135:     instead of re-deriving it, so they observe the random seed too. Falls back
+136:     to the deterministic seed before `init_none_hash` has run.
+137:     """
+138:     if _NONE_HASH_SEED is None:
+139:         return DEFAULT_NONE_HASH_SEED
+140:     return _NONE_HASH_SEED
+141: 
+142: 
+143: def init_none_hash(hash_fn: Callable[[Any], bytes]):
+144:     global NONE_HASH, _NONE_HASH_SEED
+145: 

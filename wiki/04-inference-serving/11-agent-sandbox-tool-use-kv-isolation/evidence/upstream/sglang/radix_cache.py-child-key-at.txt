@@ -1,0 +1,48 @@
+294:     def child_key(self, page_size: int = 1):
+295:         """Hashable dict-key for the first ``page_size`` logical units, namespaced by ``extra_key``."""
+296:         return self.child_key_at(offset=0, page_size=page_size)
+297: 
+298:     def child_key_at(self, offset: int, page_size: int = 1):
+299:         """Hashable child key at ``offset`` without slicing token storage."""
+300:         if offset < 0 or offset + page_size > len(self):
+301:             raise IndexError(
+302:                 f"RadixKey child range out of bounds: offset={offset}, "
+303:                 f"page_size={page_size}, len={len(self)}"
+304:             )
+305:         t = self.token_ids
+306:         if self.is_bigram:
+307:             if page_size == 1:
+308:                 plain = (t[offset], t[offset + 1])
+309:             else:
+310:                 plain = tuple(
+311:                     (t[j], t[j + 1]) for j in range(offset, offset + page_size)
+312:                 )
+313:         else:
+314:             plain = (
+315:                 t[offset] if page_size == 1 else tuple(t[offset : offset + page_size])
+316:             )
+317:         if self.media_identity.boundaries:
+318:             # retain full identity even when the page starts inside a media span
+319:             identity = self.media_identity.slice(
+320:                 offset, offset + page_size + int(self.is_bigram)
+321:             ).boundaries
+322:             if identity:
+323:                 plain = (plain, identity)
+324:         if self.cache_salt is not None:
+325:             return ((self.extra_key, self.cache_salt), plain)
+326:         return plain if self.extra_key is None else (self.extra_key, plain)
+327: 
+328: 
+329: @get_native_hash.register(RadixKey)
+330: def _hash_radix_key(key, prior_digest, page_size=None):
+331:     if not key.media_identity.boundaries:
+332:         return get_native_hash.dispatch(object)(key, prior_digest, page_size)
+333:     return get_native_media_hash(
+334:         key.raw_token_ids(),
+335:         len(key),
+336:         key.is_bigram,
+337:         key.media_identity.slice(0, key._raw_len()).boundaries,
+338:         prior_digest,
+339:         page_size,
+340:     )
+341: 

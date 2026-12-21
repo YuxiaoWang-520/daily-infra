@@ -1,0 +1,16 @@
+test_cacheblend_pipeline_crossover_and_validation (test_answers.TestContinuumAndCacheBlendController) ... ok
+test_collect_results_emits_strict_json (test_answers.TestContinuumAndCacheBlendController) ... ok
+test_continuum_ttl_avoids_deadlock_and_beats_eager_evict (test_answers.TestContinuumAndCacheBlendController) ... ok
+test_optimal_ttl_drops_to_zero_and_validates_inputs (test_answers.TestContinuumAndCacheBlendController) ... ok
+test_alias_aware_deallocation_protects_prefix_and_prevents_double_free (test_answers.TestPartialInvalidationAndReuse) ... ok
+test_rolling_chunk_match_respects_salt_and_bounds (test_answers.TestPartialInvalidationAndReuse) ... ok
+test_sentinel_slot_matches_exact_masked_attention (test_answers.TestPartialInvalidationAndReuse) ... ok
+test_promptpeek_lpm_side_channel_blocked_by_salt (test_answers.TestSandboxIsolation) ... ok
+test_salt_isolates_identical_tokens_and_releases_blocks (test_answers.TestSandboxIsolation) ... ok
+test_sandbox_cache_error_paths (test_answers.TestSandboxIsolation) ... ok
+test_type_hints_resolve_on_python39 (test_answers.TestSandboxIsolation) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.001s
+
+OK

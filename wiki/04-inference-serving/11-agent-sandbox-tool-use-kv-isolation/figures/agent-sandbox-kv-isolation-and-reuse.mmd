@@ -1,0 +1,27 @@
+flowchart TB
+  subgraph Untrusted["不互信租户 / 独立沙箱域（不同 cache_salt）"]
+    T1["沙箱 A (salt=sbx_A)<br/>[Sys][Repo][ToolOut_A]"]
+    T2["攻击者 / 沙箱 B (salt=sbx_B)<br/>[Sys][Repo][Probe...]"]
+  end
+
+  subgraph SharedEngine["共享推理引擎：Prefix Cache + 调度器"]
+    Hash["Block 0 注入 extra_keys=(salt)<br/>链式传染所有后续 BlockHash / RadixKey"]
+    LPM["LPM 调度队列与 KV Cache Pool<br/>相同 token 在不同 salt 下键空间完全正交"]
+    Suffix["高危旁路：Suffix Decoding 全局语料库 / 未隔离 KVEvents<br/>需关闭 corpus 或按 salt 隔离"]
+  end
+
+  subgraph Trusted["同沙箱多分支探索（相同 salt=sbx_A）"]
+    B1["分支 1：patch_A 测试<br/>共享 [Sys][Repo]，分支独占 tail"]
+    B2["分支 2：patch_B 测试<br/>引用计数 ref_cnt +1，零拷贝分叉"]
+    TTL["工具执行暂停期（Continuum TTL）<br/>Pin 保护直到 τ* 到期或满载按最晚到达驱逐"]
+  end
+
+  T1 --> Hash
+  T2 --> Hash
+  Hash --> LPM
+  LPM -. "跨 salt 零命中<br/>阻断 PROMPTPEEK 序/时延侧信道" .- T2
+  T1 --> Trusted
+  B1 --> LPM
+  B2 --> LPM
+  Trusted --> TTL
+  LPM -. "注意旁路检查" .- Suffix

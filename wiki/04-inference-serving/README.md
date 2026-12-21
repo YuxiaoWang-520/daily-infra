@@ -2,7 +2,7 @@
 chapter: "04-inference-serving"
 title: "第 4 章：大模型推理引擎与服务调度"
 status: active
-published_sections: 10
+published_sections: 11
 planned_sections: 0
 ---
 
@@ -29,6 +29,7 @@ flowchart LR
   S5 --> S8["04.08 PD 分离部署<br/>KV 传输流水线与租约"]
   S4 --> S9["04.09 投机解码<br/>无损拒绝采样与大 batch 拐点"]
   S9 --> S10["04.10 多分支树状校验与<br/>异步 Agentic 调度协同"]
+  S10 --> S11["04.11 Agent 沙箱隔离、<br/>TTL 保留与局部失效复用"]
 ```
 
 ## 本章小节
@@ -45,6 +46,7 @@ flowchart LR
 | `04.08` | 已发布 | [Prefill 与 Decode 为什么要分离部署（PD Disaggregation），KV 传输瓶颈在哪里？](08-prefill-decode-disaggregation/README.md) | 算力／带宽解耦、层间流水线传输、P:D 集群配比、TP 映射与 NIXL KV 租约生命周期 | `04.01`、`04.02`、`04.05`、`05.02` |
 | `04.09` | 已发布 | [投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](09-speculative-decoding-verification/README.md) | 修正拒绝采样无损证明、Bonus Token、KV 回滚、EAGLE／MTP 与大 batch Roofline 拐点 | `02.01`、`04.01`、`04.04` |
 | `04.10` | 已发布 | [多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](10-tree-speculative-and-agentic-scheduling/README.md) | Tree Attention 隔离、EAGLE-2 动态树、EAGLE-3 特征融合／TTT、非连续 KV 压缩、异步占位符／Grammar 延迟与 `on_preemption` 截断 | `04.04`、`04.06`、`04.09`、`13.01` |
+| `04.11` | 已发布 | [面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享：如何同时解决跨沙箱侧信道隔离、工具等待期 TTL 保留与上下文局部失效后的 KV 复用？](11-agent-sandbox-tool-use-kv-isolation/README.md) | `cache_salt` 防 *PROMPTPEEK*、Suffix／`KVEvents` 旁路、Continuum TTL 防死锁、CacheBlend 非前缀与 IntentKV 哨兵槽位 | `04.06`、`04.10`、`12.04`、`13.02` |
 
 ## 本章核心机制与指标对照
 
@@ -58,6 +60,7 @@ flowchart LR
 | PD 分离部署（`04.08`） | 混部时 Prefill 算力密集与 Decode 带宽密集互相干扰 | 独立扩缩 P／D 节点与并行度，提升有效 Goodput | 暴露跨机 KV 传输带宽约束；需动态调节 P:D 比例并防止租约泄漏或早回收 |
 | 投机解码（`04.09`） | 小 batch Decode 访存受限导致单步只产 1 个 token | 利用空闲算力并行校验 $\gamma+1$ 步，降低 ITL | 仅在低 batch 访存受限区有效；大 batch 跨过脊点后反增算力开销，拒绝时需回滚 KV |
 | 多分支树校验 + 异步 Agentic 调度（`04.10`） | 高熵工具分支断链、同步调度气泡与长上下文工具等待 HBM 挤压 | 拉长低并发单步产出，并把长等待恢复 TTFT 由秒级重算压至毫秒级重载 | 树节点在极低批量即跨入计算受限（如 48 节点 $B=17$）；需非连续 KV 压缩与 `committed_cap` 截断防脏写 |
+| Agent 沙箱隔离 + TTL 保留 + 局部失效复用（`04.11`） | 跨沙箱前缀侧信道、工具暂停早逐出／死锁、删改乱序导致的链式哈希雪崩 | 在不跨盐泄露的前提下维持同域分支复用、缩短多轮 JCT 并挽回非前缀与剪枝后命中 | 须封堵 Suffix 共享语料与 `KVEvents` 旁路；TTL 需防死锁；IntentKV 保留逻辑长度不减 `max_model_len` 占位 |
 
 ## 跨章衔接
 

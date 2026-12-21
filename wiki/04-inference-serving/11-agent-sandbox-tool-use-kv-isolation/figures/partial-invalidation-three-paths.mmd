@@ -1,0 +1,10 @@
+flowchart LR
+  Input["多轮工具上下文发生局部变化<br/>[Sys][Tool1_Long(被删/改)][Tool2_Shared][User_Q]"] --> Case{"变化类型与模型约束"}
+
+  Case -->|"可重排文档/工具块<br/>（对前文序不敏感）"| P1["路径 A：Reorder-to-Prefix<br/>LMCache reorder.plan (LMIN=16, GLUE=3)<br/>把可匹配缓存片段提到头部凑成前缀命中"]
+  Case -->|"共享代码块/工具输出<br/>落在新前缀或噪声之后"| P2["路径 B：非前缀复用 + Re-RoPE + HKVD<br/>CacheBlend / LMCache BlendModule<br/>滚动哈希探针 + 位移重旋转 + 重算 15% 高偏差 token"]
+  Case -->|"需要单会话内剪枝冗长历史<br/>但下轮仍走 Radix 前缀树"| P3["路径 C：保位置哨兵死槽剪枝<br/>IntentKV Slot-Map Eviction<br/>保留物理位置与逻辑长度，被剪槽指向 s† (K=-1e4, V=0)"]
+
+  P1 --> Outcome["避免前缀哈希链雪崩全失效"]
+  P2 --> Outcome
+  P3 --> Outcome
