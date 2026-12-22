@@ -1,0 +1,21 @@
+test_backend_branches_epilogue_flags_and_unknown_backends (test_answers.TestInductorTemplatesAndAutotune.test_backend_branches_epilogue_flags_and_unknown_backends)
+Verify template selection, disabled epilogue fusion, and no-winner case. ... ok
+test_cli_export_and_symlink_rejection (test_answers.TestInductorTemplatesAndAutotune.test_cli_export_and_symlink_rejection)
+Verify CLI writes results.json and rejects symlink dir/file/ancestor. ... ok
+test_cutlass_rejects_fp32_and_reduction_epilogue (test_answers.TestInductorTemplatesAndAutotune.test_cutlass_rejects_fp32_and_reduction_epilogue)
+CUTLASS rejects FP32 output and cannot EVT-fuse row reductions. ... ok
+test_decompose_k_and_backend_competition_regime_shift (test_answers.TestInductorTemplatesAndAutotune.test_decompose_k_and_backend_competition_regime_shift)
+Skinny K triggers decompose_k; huge compute GEMM favors ATEN. ... ok
+test_gemm_epilogue_traffic_and_cutlass_evt_gating (test_answers.TestInductorTemplatesAndAutotune.test_gemm_epilogue_traffic_and_cutlass_evt_gating)
+Verify exact 2*M*N*dtype_bytes HBM savings and SM90+ EVT gating. ... ok
+test_mix_order_reduction_gates_and_split_size (test_answers.TestInductorTemplatesAndAutotune.test_mix_order_reduction_gates_and_split_size)
+Verify MixOrderReduction gates, clamping to [16, 128], and row_groups. ... ok
+test_multiarch_config_pruning (test_answers.TestInductorTemplatesAndAutotune.test_multiarch_config_pruning)
+Verify exhaustive pool size, TMA/Blackwell/ROCm, reg, and SMEM. ... ok
+test_validation_guards_raise_value_error (test_answers.TestInductorTemplatesAndAutotune.test_validation_guards_raise_value_error)
+Verify negative/zero/non-divisible invalid inputs raise ValueError. ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 8.893s
+
+OK

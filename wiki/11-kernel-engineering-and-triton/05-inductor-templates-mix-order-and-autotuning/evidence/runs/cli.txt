@@ -1,0 +1,4 @@
+Exercise1 large_4096 winner=CUTLASS | medium_512 winner=TRITON | skinny_k decompose_k=True
+Exercise2 mix_order_8192x4096 split=16 saved_bytes=100663296 | exhaustive_kept=988/1875
+Live PyTorch CPU probe: {'torch_version': '2.15.0', 'default_max_autotune_backends': 'ATEN,TRITON,CPP', 'epilogue_fusion_enabled': True, 'mix_order_reduction_enabled': True, 'probe1_extern_barrier_detected': True, 'probe2_no_valid_choices_error': 'InductorError: LoweringException: NoValidChoicesError: No choices to select. Provided reason: No choices exist for backend. please consider adding ATEN into max_autotune_gemm_backends config (defined in torch/_inductor/config.py) to allow at least one choice. '}
+Wrote drafts/11-kernel-engineering-and-triton/05-inductor-templates-mix-order-and-autotuning/evidence/runs/cpu/results.json

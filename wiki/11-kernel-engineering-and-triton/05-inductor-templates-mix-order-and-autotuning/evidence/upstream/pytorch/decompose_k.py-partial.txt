@@ -1,0 +1,98 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/kernel/decompose_k.py#L25-L120
+   25: # TODO(@jananisriram): Refine the max-autotune search space.
+   26: BLACKWELL_DECOMPOSE_K_PARTIAL_CONFIGS = (
+   27:     BlackwellBMMConfig(128, 128, 128, 3, 8, 2, 1, True, False),
+   28:     BlackwellBMMConfig(128, 128, 64, 4, 8, 1, 1, True, True),
+   29:     BlackwellBMMConfig(128, 256, 64, 6, 8, 2, 1, True, True),
+   30:     BlackwellBMMConfig(128, 128, 128, 3, 4, 2, 1, True, False),
+   31:     BlackwellBMMConfig(128, 128, 64, 4, 4, 1, 1, True, True),
+   32:     BlackwellBMMConfig(128, 256, 64, 6, 4, 2, 1, True, True),
+   33: )
+   34: 
+   35: 
+   36: def effective_two_ctas(config: BlackwellBMMConfig) -> bool:
+   37:     """Whether a partial config runs as 2CTA: needs Meta autoWS and tl.dot two_ctas."""
+   38:     return config.two_ctas and meta_ws_enabled() and has_two_ctas()
+   39: 
+   40: 
+   41: def _decompose_k_choice_name(
+   42:     input_nodes: list[Buffer],
+   43:     layout: Layout,
+   44:     k_split: int,
+   45:     bmm_backend: str,
+   46:     bmm_config_index: int,
+   47: ) -> str:
+   48:     tensor_geometry = (
+   49:         tuple(
+   50:             (
+   51:                 tuple(node.get_size()),
+   52:                 tuple(node.get_stride()),
+   53:                 node.get_dtype(),
+   54:                 node.get_device(),
+   55:             )
+   56:             for node in input_nodes
+   57:         ),
+   58:         (
+   59:             tuple(layout.size),
+   60:             tuple(layout.stride),
+   61:             layout.dtype,
+   62:             layout.device,
+   63:         ),
+   64:     )
+   65:     geometry_hash = hashlib.sha256(repr(tensor_geometry).encode()).hexdigest()[:12]
+   66:     name = f"decompose_k_mm_{k_split}_split_{bmm_backend}_{geometry_hash}"
+   67:     if bmm_backend == "triton":
+   68:         name = f"{name}_config_{bmm_config_index}"
+   69:     return name
+   70: 
+   71: 
+   72: def decomposeK(a, b, k_splits, bmm_backend="aten", bmm_config_index=-1):
+   73:     """Compute an MM as independent K partitions followed by a reduction."""
+   74:     m = a.shape[0]
+   75:     k = a.shape[1]
+   76: 
+   77:     if bmm_backend == "aten":
+   78:         n = b.shape[1]
+   79:         k_parts = k // k_splits
+   80:         a_reshaped = torch.permute(a.reshape(m, k_splits, k_parts), (1, 0, 2))
+   81:         b_reshaped = b.reshape(k_splits, k_parts, n)
+   82:         result = torch.bmm(a_reshaped, b_reshaped, out_dtype=torch.float32)
+   83:     elif bmm_backend == "triton":
+   84:         result = blackwell_decompose_k_partial(
+   85:             a,
+   86:             b,
+   87:             k_splits,
+   88:             bmm_config_index,
+   89:         )
+   90:     else:
+   91:         raise AssertionError(f"unsupported decompose-K BMM backend: {bmm_backend}")
+   92: 
+   93:     reduced_buf = torch.sum(result, 0)
+   94:     return reduced_buf.to(a.dtype)
+   95: 
+   96: 
+   97: class DecomposeKSubgraphTemplate(SubgraphTemplate):
+   98:     def __init__(self):
+   99:         super().__init__(name="decompose_k")
+  100: 
+  101:     def generate(  # type: ignore[override]
+  102:         self,
+  103:         input_nodes: list[Buffer],
+  104:         layout: Layout,
+  105:         k_split: int,
+  106:         bmm_backend: str = "aten",
+  107:         bmm_config_index: int = -1,
+  108:     ) -> SubgraphChoiceCaller:
+  109:         from torch._dispatch.python import enable_python_dispatcher
+  110: 
+  111:         from ..decomposition import select_decomp_table
+  112: 
+  113:         name = _decompose_k_choice_name(
+  114:             input_nodes,
+  115:             layout,
+  116:             k_split,
+  117:             bmm_backend,
+  118:             bmm_config_index,
+  119:         )
+  120:         description = f"{k_split=}, {bmm_backend=}, {bmm_config_index=}"
+

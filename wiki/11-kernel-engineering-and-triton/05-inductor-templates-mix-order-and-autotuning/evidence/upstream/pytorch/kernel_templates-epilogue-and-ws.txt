@@ -1,0 +1,309 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/kernel/templates/triton_mm.py.jinja#L1-L72
+    1: {{def_kernel("A", "B")}}
+    2:     M = {{size("A", 0)}}
+    3:     N = {{size("B", 1)}}
+    4:     K = {{size("A", 1)}}
+    5:     if M * N == 0:
+    6:         # early exit due to zero-size input(s)
+    7:         return
+    8:     stride_am = {{stride("A", 0)}}
+    9:     stride_ak = {{stride("A", 1)}}
+   10:     stride_bk = {{stride("B", 0)}}
+   11:     stride_bn = {{stride("B", 1)}}
+   12: 
+   13:     # based on triton.ops.matmul
+   14:     pid = tl.program_id(0).to(INDEX_DTYPE)
+   15:     grid_m = (M + BLOCK_M - 1) // BLOCK_M
+   16:     grid_n = (N + BLOCK_N - 1) // BLOCK_N
+   17: 
+   18:     # re-order program ID for better L2 performance
+   19:     width = GROUP_M * grid_n
+   20:     group_id = pid // width
+   21:     group_size = min(grid_m - group_id * GROUP_M, GROUP_M)
+   22:     pid_m = group_id * GROUP_M + (pid % group_size)
+   23:     pid_n = (pid % width) // (group_size)
+   24:     tl.assume(pid_m >= 0)
+   25:     tl.assume(pid_n >= 0)
+   26: 
+   27:     rm = pid_m * BLOCK_M + tl.arange(0, BLOCK_M).to(INDEX_DTYPE)
+   28:     rn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N).to(INDEX_DTYPE)
+   29:     if ((stride_am == 1 and stride_ak == M) or (stride_am == K and stride_ak == 1)) and (M >= BLOCK_M and K > 1):
+   30:         offs_a_m = tl.max_contiguous(tl.multiple_of(rm % M, BLOCK_M), BLOCK_M)
+   31:     else:
+   32:         offs_a_m = rm % M
+   33:     if ((stride_bk == 1 and stride_bn == K) or (stride_bk == N and stride_bn == 1)) and (N >= BLOCK_N and K > 1):
+   34:         offs_b_n = tl.max_contiguous(tl.multiple_of(rn % N, BLOCK_N), BLOCK_N)
+   35:     else:
+   36:         offs_b_n = rn % N
+   37:     offs_k = tl.arange(0, BLOCK_K).to(INDEX_DTYPE)
+   38:     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=ACC_TYPE)
+   39: 
+   40:     for k_idx in range(0, tl.cdiv(K, BLOCK_K)):
+   41:         {% if not EVEN_K %}
+   42:         a_mask = offs_k[None, :] < (K - k_idx * BLOCK_K)
+   43:         b_mask = offs_k[:, None] < (K - k_idx * BLOCK_K)
+   44:         {% endif %}
+   45:         a_k_idx_vals = offs_k[None, :] + (k_idx * BLOCK_K)
+   46:         b_k_idx_vals = offs_k[:, None] + (k_idx * BLOCK_K)
+   47: 
+   48:         idx_m = offs_a_m[:, None]
+   49:         idx_n = a_k_idx_vals
+   50:         {{load_input("A", "a", ("idx_m", "idx_n"), mask=None if EVEN_K else "a_mask",
+   51:                      indent_width=8, index_shape=("BLOCK_M", "BLOCK_K"))}}
+   52: 
+   53:         idx_m = b_k_idx_vals
+   54:         idx_n = offs_b_n[None, :]
+   55:         {{load_input("B", "b", ("idx_m", "idx_n"), mask=None if EVEN_K else "b_mask",
+   56:                      indent_width=8, index_shape=("BLOCK_K", "BLOCK_N"))}}
+   57: 
+   58:         {% if USE_FAST_ACCUM %}
+   59:         acc = tl.dot(a, b, acc, allow_tf32=ALLOW_TF32, out_dtype=ACC_TYPE)
+   60:         {% else %}
+   61:         acc += tl.dot(a, b, allow_tf32=ALLOW_TF32, out_dtype=ACC_TYPE)
+   62:         {% endif %}
+   63: 
+   64:     # rematerialize rm and rn to save registers
+   65:     rm = pid_m * BLOCK_M + tl.arange(0, BLOCK_M).to(INDEX_DTYPE)
+   66:     rn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N).to(INDEX_DTYPE)
+   67:     idx_m = rm[:, None]
+   68:     idx_n = rn[None, :]
+   69:     mask = (idx_m < M) & (idx_n < N)
+   70: 
+   71:     # inductor generates a suffix
+   72:     {{store_output(("idx_m", "idx_n"), "acc", "mask", val_shape=("BLOCK_M", "BLOCK_N"))}}
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/kernel/templates/triton_persistent_tma_mm.py.jinja#L1-L130
+    1: {{def_kernel("A", "B")}}
+    2:     M = {{size("A", 0)}}
+    3:     N = {{size("B", 1)}}
+    4:     K = {{size("A", 1)}}
+    5: 
+    6:     if (M == 0) or (N == 0):
+    7:         # early exit due to zero-size input(s)
+    8:         return
+    9: 
+   10:     start_pid = tl.program_id(0).to(INDEX_DTYPE)
+   11:     grid_m = tl.cdiv(M, BLOCK_M)
+   12:     grid_n = tl.cdiv(N, BLOCK_N)
+   13:     num_tiles = grid_m * grid_n
+   14:     width = GROUP_M * grid_n
+   15: 
+   16:     {%- if TMA_EXPERIMENTAL_API %}
+   17:     workspace_base = ws_ptr + start_pid * 2 * TMA_SIZE
+   18:     a_desc_ptr = workspace_base
+   19:     b_desc_ptr = workspace_base + TMA_SIZE
+   20: 
+   21:     triton.language.extra.cuda.experimental_device_tensormap_create2d(
+   22:         desc_ptr=a_desc_ptr,
+   23:         global_address=A,
+   24:         load_size=[BLOCK_M, BLOCK_K] if A_ROW_MAJOR else [BLOCK_K, BLOCK_M],
+   25:         global_size=[M, K] if A_ROW_MAJOR else [K, M],
+   26:         element_ty=A.dtype.element_ty,
+   27:     )
+   28:     triton.language.extra.cuda.experimental_device_tensormap_create2d(
+   29:         desc_ptr=b_desc_ptr,
+   30:         global_address=B,
+   31:         load_size=[BLOCK_K, BLOCK_N] if B_ROW_MAJOR else [BLOCK_N, BLOCK_K],
+   32:         global_size=[K, N] if B_ROW_MAJOR else [N, K],
+   33:         element_ty=B.dtype.element_ty,
+   34:     )
+   35: 
+   36:     tl.extra.cuda.experimental_tensormap_fenceproxy_acquire(a_desc_ptr)
+   37:     tl.extra.cuda.experimental_tensormap_fenceproxy_acquire(b_desc_ptr)
+   38: 
+   39:     {%- else %}
+   40:     stride_am = {{stride("A", 0)}}
+   41:     stride_ak = {{stride("A", 1)}}
+   42:     stride_bk = {{stride("B", 0)}}
+   43:     stride_bn = {{stride("B", 1)}}
+   44: 
+   45:     a_desc = triton.language.make_tensor_descriptor(
+   46:         base=A,
+   47:         shape=[M, K] if A_ROW_MAJOR else [K, M],
+   48:         strides=[stride_am, 1] if A_ROW_MAJOR else [stride_ak, 1],
+   49:         block_shape=[BLOCK_M, BLOCK_K] if A_ROW_MAJOR else [BLOCK_K, BLOCK_M],
+   50:     )
+   51:     b_desc = triton.language.make_tensor_descriptor(
+   52:         base=B,
+   53:         shape=[K, N] if B_ROW_MAJOR else [N, K],
+   54:         strides=[stride_bk, 1] if B_ROW_MAJOR else [stride_bn, 1],
+   55:         block_shape=[BLOCK_K, BLOCK_N] if B_ROW_MAJOR else [BLOCK_N, BLOCK_K],
+   56:     )
+   57:     {%- endif %}
+   58: 
+   59:     for tile_id in tl.range(start_pid, num_tiles, NUM_SMS):
+   60: 
+   61:         # re-order program ID for better L2 performance
+   62:         group_id = tile_id // width
+   63:         group_size = min(grid_m - group_id * GROUP_M, GROUP_M)
+   64:         pid_m = group_id * GROUP_M + (tile_id % group_size)
+   65:         pid_n = (tile_id % width) // (group_size)
+   66: 
+   67:         rm = pid_m * BLOCK_M
+   68:         rn = pid_n * BLOCK_N
+   69:         rm_desc = rm.to(tl.int32)
+   70:         rn_desc = rn.to(tl.int32)
+   71:         acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=ACC_TYPE)
+   72: 
+   73:         {%- if K_LOOP_OVER_TILES | default(0) %}
+   74: 
+   75:         # XPU's alignment check rejects the nested-loop IV;
+   76:         # k_idx * BLOCK_K proves the even-element K offset needed for A's 2D block IO.
+   77:         for k_idx in tl.range(0, tl.cdiv(K, BLOCK_K)):
+   78:             rk_desc = (k_idx * BLOCK_K).to(tl.int32)
+   79:         {%- else %}
+   80: 
+   81:         for rk in tl.range(0, K, BLOCK_K):
+   82:             rk_desc = rk.to(tl.int32)
+   83:         {%- endif %}
+   84: 
+   85:             {%- if TMA_EXPERIMENTAL_API %}
+   86:             a = tl._experimental_descriptor_load(
+   87:                 a_desc_ptr,
+   88:                 [rm_desc, rk_desc] if A_ROW_MAJOR else [rk_desc, rm_desc],
+   89:                 [BLOCK_M, BLOCK_K] if A_ROW_MAJOR else [BLOCK_K, BLOCK_M],
+   90:                 A.dtype.element_ty,
+   91:             )
+   92:             b = tl._experimental_descriptor_load(
+   93:                 b_desc_ptr,
+   94:                 [rk_desc, rn_desc] if B_ROW_MAJOR else [rn_desc, rk_desc],
+   95:                 [BLOCK_K, BLOCK_N] if B_ROW_MAJOR else [BLOCK_N, BLOCK_K],
+   96:                 B.dtype.element_ty,
+   97:             )
+   98:             {%- else %}
+   99:             a = tl.load_tensor_descriptor(
+  100:                 a_desc,
+  101:                 [rm_desc, rk_desc] if A_ROW_MAJOR else [rk_desc, rm_desc],
+  102:             )
+  103:             b = tl.load_tensor_descriptor(
+  104:                 b_desc,
+  105:                 [rk_desc, rn_desc] if B_ROW_MAJOR else [rn_desc, rk_desc],
+  106:             )
+  107:             {%- endif %}
+  108:             if USE_FAST_ACCUM:
+  109:                 acc = tl.dot(
+  110:                     a if A_ROW_MAJOR else a.T,
+  111:                     b if B_ROW_MAJOR else b.T,
+  112:                     acc,
+  113:                     allow_tf32=ALLOW_TF32,
+  114:                     )
+  115:             else:
+  116:                 acc += tl.dot(
+  117:                     a if A_ROW_MAJOR else a.T,
+  118:                     b if B_ROW_MAJOR else b.T,
+  119:                     allow_tf32=ALLOW_TF32,
+  120:                 )
+  121: 
+  122:         # rematerialize rm and rn to save registers
+  123:         rm = pid_m * BLOCK_M
+  124:         rn = pid_n * BLOCK_N
+  125: 
+  126:         # inductor generates a suffix
+  127:         {%- if TMA_EXPERIMENTAL_API %}
+  128:         rcm = rm + tl.arange(0, BLOCK_M)
+  129:         rcn = rn + tl.arange(0, BLOCK_N)
+  130:         idx_m = rcm[:, None]
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/kernel/templates/triton_blackwell_ws_persistent_tma_mm.py.jinja#L1-L101
+    1: {{def_kernel("A", "B")}}
+    2:     M = {{size("A", 0)}}
+    3:     N = {{size("B", 1)}}
+    4:     K = {{size("A", 1)}}
+    5:     if M * N == 0:
+    6:         # early exit due to zero-size input(s)
+    7:         return
+    8:     start_pid = tl.program_id(0)
+    9:     grid_m = tl.cdiv(M, BLOCK_M)
+   10:     {%- if TWO_CTAS %}
+   11:     # even M-tile count so CTAs pair into clusters; must match blackwell_persistent_mm_grid
+   12:     grid_m = (grid_m + 1) // 2 * 2
+   13:     {%- endif %}
+   14:     grid_n = tl.cdiv(N, BLOCK_N)
+   15:     k_tiles = tl.cdiv(K, BLOCK_K)
+   16:     num_tiles = grid_m * grid_n
+   17: 
+   18:     {{tma_descriptor("a_desc", "A",
+   19:         [BLOCK_M, BLOCK_K] if A_ROW_MAJOR else [BLOCK_K, BLOCK_M],
+   20:         [0, 1] if A_ROW_MAJOR else [1, 0]
+   21:     )}}
+   22:     {{tma_descriptor("b_desc", "B",
+   23:         [BLOCK_K, BLOCK_N] if B_ROW_MAJOR else [BLOCK_N, BLOCK_K],
+   24:         [0, 1] if B_ROW_MAJOR else [1, 0]
+   25:     )}}
+   26: 
+   27:     # tile_id_c is used in the epilogue to break the dependency between
+   28:     # the prologue and the epilogue
+   29:     tile_id_c = start_pid - NUM_SMS
+   30:     num_pid_in_group = GROUP_M * grid_n
+   31: 
+   32:     {%- if USE_META_WS %}
+   33:     for tile_id in tl.range(
+   34:         start_pid,
+   35:         num_tiles,
+   36:         NUM_SMS,
+   37:         flatten=FLATTEN,
+   38:         warp_specialize=WARP_SPECIALIZE,
+   39:         data_partition_factor=DATA_PARTITION_FACTOR,
+   40:         separate_epilogue_store=SEPARATE_EPILOGUE_STORE,
+   41:     ):
+   42:     {%- else %}
+   43:     for tile_id in tl.range(
+   44:         start_pid, num_tiles, NUM_SMS, flatten=FLATTEN, warp_specialize=WARP_SPECIALIZE
+   45:     ):
+   46:     {%- endif %}
+   47:         pid_m, pid_n = _compute_pid(
+   48:             tile_id, num_pid_in_group, grid_m, GROUP_M
+   49:         )
+   50:         offs_am = pid_m * BLOCK_M
+   51:         offs_bn = pid_n * BLOCK_N
+   52:         offs_am_desc = offs_am.to(tl.int32)
+   53:         offs_bn_desc = offs_bn.to(tl.int32)
+   54: 
+   55:         accumulator = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+   56:         for ki in range(k_tiles):
+   57:             offs_k = ki * BLOCK_K
+   58:             offs_k_desc = offs_k.to(tl.int32)
+   59:             a = a_desc.load(
+   60:                 [offs_am_desc, offs_k_desc]
+   61:                 if A_ROW_MAJOR
+   62:                 else [offs_k_desc, offs_am_desc],
+   63:             )
+   64:             b = b_desc.load(
+   65:                 [offs_k_desc, offs_bn_desc]
+   66:                 if B_ROW_MAJOR
+   67:                 else [offs_bn_desc, offs_k_desc],
+   68:             )
+   69:             {%- if TWO_CTAS %}
+   70:             accumulator += tl.dot(
+   71:                 a if A_ROW_MAJOR else a.T,
+   72:                 b if B_ROW_MAJOR else b.T,
+   73:                 allow_tf32=ALLOW_TF32,
+   74:                 two_ctas=True,
+   75:             )
+   76:             {%- else %}
+   77:             accumulator += tl.dot(
+   78:                 a if A_ROW_MAJOR else a.T,
+   79:                 b if B_ROW_MAJOR else b.T,
+   80:                 allow_tf32=ALLOW_TF32,
+   81:             )
+   82:             {%- endif %}
+   83: 
+   84:         tile_id_c += NUM_SMS
+   85:         pid_m, pid_n = _compute_pid(
+   86:             tile_id_c, num_pid_in_group, grid_m, GROUP_M
+   87:         )
+   88:         offs_cm = pid_m * BLOCK_M
+   89:         offs_cn = pid_n * BLOCK_N
+   90:         subtiles = _subtile_accumulator(accumulator, BLOCK_M, BLOCK_N, EPILOGUE_SUBTILE)
+   91:         for i in tl.static_range(EPILOGUE_SUBTILE):
+   92:             subtile = subtiles[i]
+   93:             offs_cn_i = offs_cn + i * (BLOCK_N // EPILOGUE_SUBTILE)
+   94:             {{store_output(
+   95:                 ("offs_cm", "offs_cn_i"),
+   96:                 "subtile",
+   97:                 indent_width=12,
+   98:                 val_shape=("BLOCK_M", "BLOCK_N // EPILOGUE_SUBTILE"),
+   99:                 block_indexing=True,
+  100:                 subtile_loop=("i", "EPILOGUE_SUBTILE"),
+  101:             )}}
+

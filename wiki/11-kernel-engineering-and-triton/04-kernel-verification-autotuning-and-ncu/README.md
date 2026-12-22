@@ -16,7 +16,7 @@ source_checked_at: "2026-12-02T17:23:52+08:00"
 <!-- textbook-nav -->
 > 章节位置：[全书目录](../../index.md) / [第 11 章：自定义 Kernel、Triton 与底层性能调优](../README.md) / 第 11.04 节
 > 上一节：[11.03 软件流水线、多级双缓冲、TMA 与 Warp 分工](../03-software-pipelining-tma-warp-specialization/README.md)
-> 下一节：本章终点（已完结）
+> 下一节：[11.05 Triton / CUTLASS Kernel 模板与自动调优深化](../05-inductor-templates-mix-order-and-autotuning/README.md)
 
 > 写出能跑通的自定义 Triton／CUDA Kernel 只是前半程，真正决定它能否安全上线且跑近硬件极限的，是一条严密的**“数值等价门禁 → 防污染与冷 L2 基准 Autotune → Nsight Compute（NCU）指标决策树”**闭环。数值验收不能靠“把 BF16 输出与 PyTorch 基线跑一次拍脑袋的 `allclose(1e-2)`”，而必须依据 Higham 归约误差界 $\gamma_K = \frac{Ku}{1-Ku}$ 建立**黄金三元组（FP64 参考 + PyTorch 基线 + 自定义 Kernel）**并叠加非 2 的幂尾部、非连续转置、动态范围离群值与 `NaN`/`Inf` 对抗用例；性能调参必须配合 `reset_to_zero`/`restore_value`、早剪枝与冷 L2 冲刷（如 Triton 的 `256 MB` `clear_cache`），避免把驻留 L2 的 `2×–4×` 虚高带宽误判为真实 HBM 吞吐；最后再通过 NCU 的 **SOL（Compute／DRAM %）→ Occupancy → Warp Stall 分布 → 合并访存（`sectors/request`）与 SMEM Bank Conflict** 逐层下钻，把“盲改参数”变成可验证的外科手术。读完本节后，你能从零搭建生产级自定义算子验收与调优闭环，读懂 `triton` 与 `PyTorch` 底层校验／自动调参源码，并看懂 NCU 报告精准定位六大常见 GPU 瓶颈。
 

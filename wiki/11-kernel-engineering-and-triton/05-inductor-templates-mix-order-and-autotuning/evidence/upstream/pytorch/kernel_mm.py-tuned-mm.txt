@@ -1,0 +1,136 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/kernel/mm.py#L632-L765
+  632:     # TODO(coconutruben): integrate into MMKernelInputs when all callsites use that
+  633:     m, n, k, layout, mat1, mat2 = mm_args(
+  634:         mat1, mat2, layout=layout, out_dtype=out_dtype
+  635:     )
+  636: 
+  637:     if (
+  638:         not use_bf16x9
+  639:         and out_dtype is None
+  640:         and _use_small_mm_pointwise(m, k, n, layout.device.type)
+  641:     ):
+  642:         counters["inductor"]["decompose_mm_pointwise"] += 1
+  643:         mat1 = L.unsqueeze(mat1, -1)
+  644:         mat2 = L.unsqueeze(mat2, 0)
+  645:         return L.sum_(L.mul(mat1, mat2), axis=1)
+  646: 
+  647:     static_shape, is_nonzero = _is_static_problem(layout)
+  648:     name = "mm"
+  649: 
+  650:     # Create MMKernelInputs for standard MM at the top
+  651:     kernel_inputs = MMKernelInputs([mat1, mat2], out_dtype=out_dtype)
+  652: 
+  653:     # below is for getting an overview logging info of inductor mms
+  654:     counters["aten_mm_info"][f"aten.mm_{m}_{n}_{k}"] += 1
+  655:     log.info(
+  656:         "Tuned aten.mm: m=%s, n=%s, k=%s, mat1_dtype=%s, mat2_dtype=%s, output_layout=%s",
+  657:         m,
+  658:         n,
+  659:         k,
+  660:         mat1.get_dtype(),
+  661:         mat2.get_dtype(),
+  662:         layout,
+  663:     )
+  664: 
+  665:     choices: list[ChoiceCaller] = []
+  666:     static_shape, is_nonzero = _is_static_problem(layout)
+  667: 
+  668:     aten_handler: ExternKernelChoice = aten_mm
+  669:     aten_extra_kwargs: dict[str, Any] = {}
+  670:     if out_dtype is not None:
+  671:         aten_handler = aten_mm_dtype
+  672:         aten_extra_kwargs = {"out_dtype": out_dtype}
+  673: 
+  674:     if use_bf16x9:
+  675:         # See Note [BF16x9 precision] in torch/_inductor/utils.py.
+  676:         choices.extend(
+  677:             V.choices.get_template_configs(
+  678:                 kernel_inputs,
+  679:                 [aten_handler],
+  680:                 name,
+  681:                 kwarg_overrides={aten_handler.uid: aten_extra_kwargs},
+  682:             )
+  683:         )
+  684:         node, _ = autotune_select_algorithm(
+  685:             name, choices, kernel_inputs.nodes(), layout
+  686:         )
+  687:         return node
+  688: 
+  689:     templates_to_use: list[ExternKernelChoice | KernelTemplate] = []
+  690:     kwarg_overrides: dict[str, dict[str, Any]] = {}
+  691:     if use_aten_gemm_kernels():
+  692:         templates_to_use.append(aten_handler)
+  693:         if aten_extra_kwargs:
+  694:             kwarg_overrides[aten_handler.uid] = aten_extra_kwargs
+  695: 
+  696:     if (
+  697:         out_dtype is None
+  698:         and is_nonzero
+  699:         and use_triton_template(layout, check_max_autotune=True)
+  700:     ):
+  701:         if use_decompose_k_choice(m, n, k):
+  702:             templates_to_use.append(decompose_k_subgraph_template)
+  703:         # CUDA drops Triton mm from the default search once decompose_k applies
+  704:         # at twice the usual threshold. The exhaustive search still includes it.
+  705:         # HIP keeps Triton mm.
+  706:         keep_triton_mm = (
+  707:             torch.version.hip is not None
+  708:             or inductor_config.max_autotune_gemm_search_space == "EXHAUSTIVE"
+  709:             or not use_decompose_k_choice(m, n, k, threshold_multiple=2)
+  710:         )
+  711:         if keep_triton_mm:
+  712:             templates_to_use.append(mm_template)
+  713: 
+  714:             if use_triton_xpu_template(mat1, mat2, layout=layout):
+  715:                 templates_to_use.append(xpu_persistent_mm_template)
+  716:                 templates_to_use.append(xpu_non_persistent_mm_template)
+  717: 
+  718:             if use_triton_blackwell_tma_template(
+  719:                 mat1, mat2, output_layout=layout, add_guards=True
+  720:             ):
+  721:                 templates_to_use.append(blackwell_ws_persistent_tma_mm_template)
+  722:             else:
+  723:                 # TDM is an additional ROCm candidate, not a replacement for the
+  724:                 # ordinary persistent template. Descriptor block filtering can
+  725:                 # empty the TDM config pool, and displacing the ordinary
+  726:                 # candidate would then leave autotuning worse off than with TDM
+  727:                 # switched off entirely.
+  728:                 if use_triton_tdm_template(mat1, mat2):
+  729:                     templates_to_use.append(persistent_tdm_mm_template)
+  730:                 if use_triton_tma_template(
+  731:                     mat1, mat2, output_layout=layout, add_guards=True
+  732:                 ):
+  733:                     if torch.version.hip is None:
+  734:                         templates_to_use.append(persistent_tma_mm_template)
+  735:                     else:
+  736:                         templates_to_use.append(persistent_mm_template)
+  737: 
+  738:         templates_to_use.append(mm_contiguous_subgraph_template)
+  739: 
+  740:     choices.extend(
+  741:         V.choices.get_template_configs(
+  742:             kernel_inputs,
+  743:             templates_to_use,
+  744:             "mm",
+  745:             kwarg_overrides=kwarg_overrides,
+  746:         )
+  747:     )
+  748: 
+  749:     if (
+  750:         out_dtype is None
+  751:         and is_nonzero
+  752:         and use_cutlass_template(layout, m, n, k)
+  753:         and _use_cutlass_for_op("mm")
+  754:     ):
+  755:         CUTLASS3xGemmTemplate.add_cutlass_gemm_choices(
+  756:             choices, layout, kernel_inputs.nodes()
+  757:         )
+  758: 
+  759:     if out_dtype is None and is_nonzero and use_ck_gemm_template(layout, m, n, k):
+  760:         CKGemmTemplate.add_ck_gemm_choices(choices, layout, kernel_inputs.nodes())
+  761:     if out_dtype is None and is_nonzero and use_ck_tile_gemm_template(layout, m, n, k):
+  762:         CKTileGemmTemplate.add_choices(choices, layout, kernel_inputs.nodes())
+  763: 
+  764:     if out_dtype is None:
+  765:         flydsl_configs = get_flydsl_mm_template_kwargs(
+

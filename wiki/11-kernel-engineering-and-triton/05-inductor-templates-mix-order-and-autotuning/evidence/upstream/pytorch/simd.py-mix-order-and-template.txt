@@ -1,0 +1,407 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/codegen/simd.py#L3251-L3430
+ 3251:     def can_fuse(self, node1, node2):
+ 3252:         """
+ 3253:         Hook called by Scheduler to determine if the Triton backend
+ 3254:         can fuse node1 and node2.  These nodes might already be
+ 3255:         FusedSchedulerNodes.
+ 3256:         """
+ 3257:         if isinstance(node1, scheduler.ForeachKernelSchedulerNode) or isinstance(
+ 3258:             node2, scheduler.ForeachKernelSchedulerNode
+ 3259:         ):
+ 3260:             return scheduler.ForeachKernelSchedulerNode.can_fuse(node1, node2)
+ 3261: 
+ 3262:         split = self._native_matmul_row_split(node1.get_nodes())
+ 3263:         if split is not None:
+ 3264:             row_epilogue = self._native_matmul_row_epilogue_can_fuse(node1, node2)
+ 3265:             # Once the row stage has started, only row nodes can follow it.
+ 3266:             if row_epilogue or split[2] < len(node1.get_nodes()):
+ 3267:                 return row_epilogue
+ 3268: 
+ 3269:         _, (numel1, rnumel1) = node1.group
+ 3270:         _, (numel2, rnumel2) = node2.group
+ 3271:         why = WhyNoFuse(node1, node2)
+ 3272: 
+ 3273:         grid_splits = (
+ 3274:             [scheduler.grid_split_factors(node.get_nodes()) for node in (node1, node2)]
+ 3275:             if config.triton.split_reductions_as_grid
+ 3276:             else []
+ 3277:         )
+ 3278:         if any(split is not None for splits in grid_splits for split in splits):
+ 3279:             if not (node1.is_reduction() and node2.is_reduction()):
+ 3280:                 why("grid split reduction cannot fuse with pointwise node")
+ 3281:                 return False
+ 3282:             if grid_splits[0] != grid_splits[1] or len(grid_splits[0]) != 1:
+ 3283:                 why("incompatible grid split factors")
+ 3284:                 return False
+ 3285:             if not (
+ 3286:                 V.graph.sizevars.statically_known_equals(numel1, numel2)
+ 3287:                 and V.graph.sizevars.statically_known_equals(rnumel1, rnumel2)
+ 3288:             ):
+ 3289:                 why("grid split reductions must share an iteration space")
+ 3290:                 return False
+ 3291: 
+ 3292:         if (
+ 3293:             config.triton.template_reduction_epilogue
+ 3294:             and node1.is_template()
+ 3295:             and node1.is_reduction()
+ 3296:             and not self.can_fuse_template_reduction_epilogue(node1, node2)
+ 3297:         ):
+ 3298:             why("template reduction epilogue not satisfied")
+ 3299:             return False
+ 3300: 
+ 3301:         if isinstance(node1, scheduler.FusedNestedReductions):
+ 3302:             # The scheduler already validated this vertical append. The normal
+ 3303:             # SIMD ladder cannot represent its two iteration spaces.
+ 3304:             return True
+ 3305:         if node1.is_split_scan() and not node2.is_split_scan():
+ 3306:             if node2.is_reduction():
+ 3307:                 why("Split scan cannot fuse with reductions")
+ 3308:                 return False
+ 3309:         elif node2.is_split_scan() and not node1.is_split_scan():
+ 3310:             if node1.is_reduction():
+ 3311:                 why("Split scan cannot fuse with reductions")
+ 3312:                 return False
+ 3313: 
+ 3314:         if node1.is_reduction() and node2.is_reduction():
+ 3315:             reduction_can_fuse = numel1 == numel2 and rnumel1 == rnumel2
+ 3316:             if not reduction_can_fuse:
+ 3317:                 from torch._inductor.scheduler import MixOrderReduction
+ 3318: 
+ 3319:                 reduction_can_fuse = MixOrderReduction.can_fuse(node1, node2)
+ 3320: 
+ 3321:             if not reduction_can_fuse:
+ 3322:                 # Scheduler legality creates the fused nested node, but SIMD
+ 3323:                 # still runs this backend fusion gate. The regular
+ 3324:                 # numel/rnumel checks reject nested reductions because the two
+ 3325:                 # reductions intentionally use different iteration spaces.
+ 3326:                 from torch._inductor.scheduler import NestedReduction
+ 3327: 
+ 3328:                 reduction_can_fuse = NestedReduction._is_dependent_reduction_pair(
+ 3329:                     node1, node2
+ 3330:                 ) and NestedReduction.can_fuse(node1, node2)
+ 3331: 
+ 3332:             if not reduction_can_fuse:
+ 3333:                 why(
+ 3334:                     "numel/rnumel mismatch (reduce) (%s, %s), (%s, %s)",
+ 3335:                     numel1,
+ 3336:                     numel2,
+ 3337:                     rnumel1,
+ 3338:                     rnumel2,
+ 3339:                 )
+ 3340: 
+ 3341:             if reduction_can_fuse and (
+ 3342:                 node1.is_native_matmul() or node2.is_native_matmul()
+ 3343:             ):
+ 3344:                 # Ensure node1 is always the native matmul side
+ 3345:                 if not node1.is_native_matmul():
+ 3346:                     node1, node2 = node2, node1
+ 3347: 
+ 3348:                 # 1. A native matmul node keeps its original loop order.
+ 3349:                 #    For example: C[z,y,x] = torch.bmm(A[z,y,r], B[z,r,x]) keeps (z,y,x) order.
+ 3350:                 #    (see simplify_and_reorder in ir.py)
+ 3351:                 #
+ 3352:                 # 2. Triton kernels with native matmul always tile loops as (z,y,x)
+ 3353:                 #    (see get_tiling_and_scores in this file)
+ 3354:                 #
+ 3355:                 # 3. If a candidate node (node2) uses a different loop order (e.g., (z,x,y,r)),
+ 3356:                 #    its tiling is incompatible with native matmul tiling (z,y,x,r).
+ 3357:                 #    This means _split_iteration_ranges will fail, so these nodes should not be fused.
+ 3358:                 tiling = node1.get_tiling(numel1, rnumel1)
+ 3359:                 if not all(
+ 3360:                     SIMDKernel.is_compatible(
+ 3361:                         tiling.values(), n2.get_ranges(), reduction_numel=rnumel1
+ 3362:                     )
+ 3363:                     for n2 in node2.get_nodes()
+ 3364:                 ):
+ 3365:                     why("invalid loop order and tiling for native matmul")
+ 3366:                     return False
+ 3367: 
+ 3368:                 # The dots of a kernel share its (z, y, x) tiles, so they need equal
+ 3369:                 # [B, M, N] ranges. An mm [40, 136] and a bmm [2, 20, 136] have
+ 3370:                 # compatible loops, but the bmm's mat2 index then depends on y // 20.
+ 3371:                 dot_ranges = OrderedSet(
+ 3372:                     tuple(map(tuple, n.get_ranges()))
+ 3373:                     for n in (*node1.get_nodes(), *node2.get_nodes())
+ 3374:                     if n.is_native_matmul()
+ 3375:                 )
+ 3376:                 if len(dot_ranges) > 1:
+ 3377:                     why("native matmuls with different ranges")
+ 3378:                     return False
+ 3379: 
+ 3380:             if reduction_can_fuse and any(
+ 3381:                 isinstance(node, scheduler.FusedStagedReduction)
+ 3382:                 and not isinstance(node, scheduler.FusedNestedReductions)
+ 3383:                 for node in (node1, node2)
+ 3384:             ):
+ 3385:                 nodes = [*node1.get_nodes(), *node2.get_nodes()]
+ 3386:                 if self._find_sub_parent_epilogue_plan(nodes) is None:
+ 3387:                     why("staged reduction plan would be lost")
+ 3388:                     return False
+ 3389: 
+ 3390:             return reduction_can_fuse
+ 3391: 
+ 3392:         if not node1.is_reduction() and not node2.is_reduction():
+ 3393:             if not (numel1 == numel2 and rnumel1 == rnumel2):
+ 3394:                 if not node2.is_template():
+ 3395:                     why(
+ 3396:                         "numel/rnumel mismatch (non-reduce) (%s, %s), (%s, %s)",
+ 3397:                         numel1,
+ 3398:                         numel2,
+ 3399:                         rnumel1,
+ 3400:                         rnumel2,
+ 3401:                     )
+ 3402:                     return False
+ 3403:                 else:
+ 3404:                     # prologue fusion input sizes differ from output group
+ 3405:                     # fuse so long as this node matches the group of existing prologue nodes
+ 3406:                     for node in node2.get_nodes():
+ 3407:                         # don't need to check epilogue nodes for prologue fusion, break after template
+ 3408:                         if node.is_template():
+ 3409:                             break
+ 3410:                         # we would have already restricted prologue from fusing if it had multiple
+ 3411:                         # uses, so it must be fusing into this node
+ 3412:                         if not node.used_buffer_names() & node1.get_buffer_names():
+ 3413:                             continue
+ 3414:                         _, (pro_numel, pro_rnumel) = node.group
+ 3415:                         if not (numel1 == pro_numel and rnumel1 == pro_rnumel):
+ 3416:                             why(
+ 3417:                                 "numel/rnumel mismatch prologue mismatch (%s, %s), (%s, %s)",
+ 3418:                                 numel1,
+ 3419:                                 pro_numel,
+ 3420:                                 rnumel1,
+ 3421:                                 pro_rnumel,
+ 3422:                             )
+ 3423:                             return False
+ 3424: 
+ 3425:             for n in (node1, node2):
+ 3426:                 if n.is_template():
+ 3427:                     return True
+ 3428: 
+ 3429:             # check for a bad combined tiling
+ 3430:             tiling1 = node1.get_tiling(numel1, rnumel1)
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/codegen/simd.py#L3843-L4065
+ 3843:     def _split_mix_order_reduction_epilogue(self, node):
+ 3844:         # TODO: do more validation here
+ 3845:         nodes = node.get_nodes()
+ 3846:         reductions = []
+ 3847:         epilogues = []
+ 3848:         for node in nodes:
+ 3849:             if node.is_reduction():
+ 3850:                 reductions.append(node)
+ 3851:             else:
+ 3852:                 epilogues.append(node)
+ 3853:         return reductions, epilogues
+ 3854: 
+ 3855:     def _create_kernel_for_mix_order_reduction(
+ 3856:         self, kernel_features, split_size, *, row_groups: int = 1
+ 3857:     ) -> TritonKernel:
+ 3858:         numel, rnumel = kernel_features.numel, kernel_features.reduction_numel
+ 3859:         kernel = cast(
+ 3860:             "TritonKernel",
+ 3861:             self.create_kernel_choices(
+ 3862:                 kernel_features,
+ 3863:                 [{"x": numel, "r0_": rnumel}],
+ 3864:                 {
+ 3865:                     "features": kernel_features,
+ 3866:                     "tiling_scores": None,
+ 3867:                     "mix_order_reduction": True,
+ 3868:                     "override_persistent_reduction": True,
+ 3869:                     "mix_order_row_groups": row_groups,
+ 3870:                 },
+ 3871:             )[0],
+ 3872:         )
+ 3873:         kernel.rsplit_size = split_size
+ 3874:         if not kernel.persistent_reduction:
+ 3875:             raise AssertionError("expected kernel.persistent_reduction")
+ 3876:         if not kernel.mix_order_reduction:
+ 3877:             raise AssertionError("expected kernel.mix_order_reduction")
+ 3878:         if kernel.fixed_config:
+ 3879:             if "RSPLIT_SIZE" not in kernel.fixed_config:
+ 3880:                 kernel.fixed_config = dataclasses.replace(
+ 3881:                     kernel.fixed_config,
+ 3882:                     config={**kernel.fixed_config.config, "RSPLIT_SIZE": split_size},
+ 3883:                 )
+ 3884:             elif kernel.fixed_config["RSPLIT_SIZE"] != split_size:
+ 3885:                 raise ValueError(
+ 3886:                     f"fixed RSPLIT_SIZE={kernel.fixed_config['RSPLIT_SIZE']} does not "
+ 3887:                     f"match scheduled RSPLIT_SIZE={split_size}"
+ 3888:                 )
+ 3889:             xblock = kernel.fixed_config["XBLOCK"]
+ 3890:             if type(xblock) is not int or xblock <= 0 or xblock & (xblock - 1):
+ 3891:                 raise ValueError(
+ 3892:                     f"fixed XBLOCK={xblock} must be a positive power of two"
+ 3893:                 )
+ 3894:             if split_size % xblock:
+ 3895:                 raise ValueError(
+ 3896:                     f"RSPLIT_SIZE={split_size} is incompatible with fixed "
+ 3897:                     f"XBLOCK={xblock}"
+ 3898:                 )
+ 3899:         return kernel
+ 3900: 
+ 3901:     def _generate_kernel_code_for_mix_order_reduction(self, kernel, for_benchmark):
+ 3902:         """
+ 3903:         for_benchmark:
+ 3904:             True if the generated code is for benchmarking. We need make
+ 3905:             sure benchmark harness code is generated.
+ 3906:         """
+ 3907:         node_schedule = kernel.features.node_schedule
+ 3908:         self.codegen_node_schedule_with_kernel(node_schedule, kernel)
+ 3909: 
+ 3910:         # allocate workspace for this kernel
+ 3911:         _, ws_name, ws_off = kernel.args.workspace(
+ 3912:             len(kernel.saved_partial_accumulate)
+ 3913:             * kernel.numels["r0_"]
+ 3914:             * kernel.mix_order_row_groups
+ 3915:             * kernel.mix_order_splits(),
+ 3916:             False,
+ 3917:             dtype=torch.float,
+ 3918:         )
+ 3919:         if ws_off != 0:
+ 3920:             raise AssertionError(f"{ws_off=}")
+ 3921:         with kernel:
+ 3922:             kernel.codegen_body()
+ 3923: 
+ 3924:         stack = contextlib.ExitStack()
+ 3925:         with V.set_kernel_handler(kernel), stack:
+ 3926:             if for_benchmark:
+ 3927:                 stack.enter_context(config.patch(benchmark_kernel=True))
+ 3928:             src_code = kernel.codegen_kernel()
+ 3929: 
+ 3930:         if for_benchmark:
+ 3931:             # only do this if we are doing benchmarking.
+ 3932:             # When we are generating final code, the kernel name
+ 3933:             # should be decided differently with node type, fx node name
+ 3934:             # etc.
+ 3935:             src_code = src_code.replace(str(Placeholder.KERNEL_NAME), "triton_")
+ 3936:         return ws_name, src_code
+ 3937: 
+ 3938:     # pyrefly: ignore [bad-override]
+ 3939:     def benchmark_codegened_module(
+ 3940:         self,
+ 3941:         mod,
+ 3942:         n_spills_threshold=8,
+ 3943:         node_names: OrderedSet[str] | None = None,
+ 3944:         skip_perf_cache: bool = False,
+ 3945:     ) -> tuple[float, str]:
+ 3946:         raise NotImplementedError
+ 3947: 
+ 3948:     @staticmethod
+ 3949:     def _mix_order_split_size(numel_hint: int, num_sm: int, row_groups: int) -> int:
+ 3950:         """Return the rows per split of numel_hint rows, for about 8 programs per SM,
+ 3951:         clamped to [16, 128]. With row groups, it grows so a group has at most 128
+ 3952:         splits, within the same cap."""
+ 3953:         programs_per_sm, min_split, max_split, max_group_splits = 8, 16, 128, 128
+ 3954:         split_size = max(
+ 3955:             last_power_of_2(numel_hint // (num_sm * programs_per_sm)), min_split
+ 3956:         )
+ 3957:         if row_groups > 1:
+ 3958:             # The host's sum over many splits per group is slow. The max_split cap still
+ 3959:             # wins, so B = 65536 over G = 16 groups gets 512 splits.
+ 3960:             rows_per_group = numel_hint // row_groups
+ 3961:             group_split = next_power_of_2(ceildiv(rows_per_group, max_group_splits))
+ 3962:             split_size = max(split_size, group_split)
+ 3963:         return min(split_size, max_split)
+ 3964: 
+ 3965:     def _codegen_mix_order_reduction(self, node1, node2, *, row_groups: int = 1):
+ 3966:         numel, rnumel = scheduler.MixOrderReduction.get_numel_rnumel(node1)
+ 3967: 
+ 3968:         def _pick_split_size():
+ 3969:             # the overridden has highest priority
+ 3970:             if config.triton.mix_order_reduction_split_size is not None:
+ 3971:                 return config.triton.mix_order_reduction_split_size
+ 3972: 
+ 3973:             # heuristics based on number of SMs
+ 3974:             device_prop = DeviceProperties.create(node1.get_device())
+ 3975:             # split_size is decided based on hint.
+ 3976:             # optimization_hint is fine here: the result is clamped to [16, 128],
+ 3977:             # so any fallback value still produces a valid split size.
+ 3978:             return self._mix_order_split_size(
+ 3979:                 V.graph.sizevars.optimization_hint(numel),
+ 3980:                 device_prop.multi_processor_count,
+ 3981:                 row_groups,
+ 3982:             )
+ 3983: 
+ 3984:         initial_split_size = _pick_split_size()
+ 3985: 
+ 3986:         # pyrefly: ignore [bad-assignment]
+ 3987:         metrics.codegen_mix_order_reduction += 1
+ 3988: 
+ 3989:         # split epilogue out of node2
+ 3990:         node2_reductions, node2_epilogue = self._split_mix_order_reduction_epilogue(
+ 3991:             node2
+ 3992:         )
+ 3993: 
+ 3994:         # rename intermediate reduction output to final reduction
+ 3995:         # output
+ 3996:         is_split_reduction = bool(node2_reductions[0].node._split_size)
+ 3997:         rename = {}
+ 3998:         if is_split_reduction:
+ 3999:             for subnode in node2_reductions:
+ 4000:                 bufname = subnode.get_outputs()[0].node.get_name()
+ 4001:                 rename[bufname] = subnode.split_second_stage_buffer().get_name()
+ 4002: 
+ 4003:         # Read before the loop below changes the groups of node2's reductions.
+ 4004:         fused_group = node2.group[1]
+ 4005:         converted_nodes = []
+ 4006:         partial_layouts = {}
+ 4007:         for subnode in node2_reductions:
+ 4008:             subnode.cancel_reduction_split()
+ 4009:             bufname = subnode.node.get_name()
+ 4010:             partial_layouts[rename.get(bufname, bufname)] = (
+ 4011:                 self._mix_order_partial_layout(subnode)
+ 4012:             )
+ 4013:             converted = subnode.extract_pw_from_reduction()
+ 4014:             converted.swap_pw_red_dimension()
+ 4015:             if row_groups > 1:
+ 4016:                 # The outer reduction visits the (B * G, F) rows of the row side.
+ 4017:                 converted.group = (converted.group[0], (numel, rnumel))
+ 4018:             converted_nodes.append(converted)
+ 4019:         node_schedule = self.generate_node_schedule(
+ 4020:             node1.get_nodes() + converted_nodes, numel, rnumel
+ 4021:         )
+ 4022:         kernel_features = SIMDKernelFeatures(node_schedule, numel, rnumel)
+ 4023:         kernel = self._create_kernel_for_mix_order_reduction(
+ 4024:             kernel_features, initial_split_size, row_groups=row_groups
+ 4025:         )
+ 4026: 
+ 4027:         # The autotuning is skipped in deterministic mode
+ 4028:         if (
+ 4029:             not torch._inductor.config.deterministic_mode_enabled()
+ 4030:             and config.triton.mix_order_reduction_split_size is None
+ 4031:             and not kernel.fixed_config
+ 4032:             and (
+ 4033:                 config.triton.mix_order_reduction_autotune_split_size
+ 4034:                 or config.max_autotune
+ 4035:                 or config.coordinate_descent_tuning
+ 4036:             )
+ 4037:         ):
+ 4038: 
+ 4039:             def _bench(candidate_split_size):
+ 4040:                 candidate_kernel = self._create_kernel_for_mix_order_reduction(
+ 4041:                     kernel_features, candidate_split_size, row_groups=row_groups
+ 4042:                 )
+ 4043:                 candidate_kernel.mix_order_benchmark_rename = rename
+ 4044:                 _, src_code = self._generate_kernel_code_for_mix_order_reduction(
+ 4045:                     candidate_kernel,
+ 4046:                     for_benchmark=True,
+ 4047:                 )
+ 4048:                 mod = PyCodeCache.load(src_code)
+ 4049:                 ms, _ = self.benchmark_codegened_module(mod)
+ 4050:                 return ms
+ 4051: 
+ 4052:             kernel.rsplit_size = CoordescTuner.autotune_single_field(
+ 4053:                 _bench,
+ 4054:                 kernel.rsplit_size,
+ 4055:                 8,
+ 4056:             )
+ 4057: 
+ 4058:         ws_name, src_code = self._generate_kernel_code_for_mix_order_reduction(
+ 4059:             kernel,
+ 4060:             for_benchmark=False,
+ 4061:         )
+ 4062: 
+ 4063:         if is_split_reduction:
+ 4064:             for subnode in node2_reductions:
+ 4065:                 if not self.scheduler:
+

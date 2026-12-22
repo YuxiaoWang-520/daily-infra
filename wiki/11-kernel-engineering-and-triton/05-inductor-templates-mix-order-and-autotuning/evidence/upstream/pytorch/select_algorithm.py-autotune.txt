@@ -1,0 +1,151 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/select_algorithm.py#L4808-L4855
+ 4808: class AlgorithmSelectorCache(PersistentCache):
+ 4809:     """
+ 4810:     A persistent cache for algorithm selection results used in autotuning of GEMMs
+ 4811:     and convolutions.
+ 4812: 
+ 4813:     This classes includes precompilation and benchmarking of the kernels.
+ 4814: 
+ 4815:     The cache is keyed by input characteristics (sizes, strides, dtypes, etc.) but
+ 4816:     doesn't depend on the output layout.
+ 4817:     """
+ 4818: 
+ 4819:     FLEX_ATTENTION_TUNABLE_KEYS = tuple(
+ 4820:         dict.fromkeys(
+ 4821:             [
+ 4822:                 "num_warps",
+ 4823:                 "num_stages",
+ 4824:                 "BLOCK_M",
+ 4825:                 "BLOCK_N",
+ 4826:                 "BLOCK_M1",
+ 4827:                 "BLOCK_N1",
+ 4828:                 "BLOCK_M2",
+ 4829:                 "BLOCK_N2",
+ 4830:                 "USE_TMA",
+ 4831:                 "kpack",
+ 4832:                 "matrix_instr_nonkdim",
+ 4833:                 "waves_per_eu",
+ 4834:                 "NUM_XCCS",
+ 4835:             ]
+ 4836:         )
+ 4837:     )
+ 4838: 
+ 4839:     def __init__(self, *args, **kwargs) -> None:
+ 4840:         super().__init__(*args, **kwargs)
+ 4841: 
+ 4842:         # the autotuning will get occur in the scheduler, so there is
+ 4843:         # no guarantee that the first lowering for a given key will also be the
+ 4844:         # first to benchmark it. share a single precompilation function for all lowerings
+ 4845:         # of a particular key
+ 4846:         self.precompile_cache: dict[str, PrecompileFunction] = {}
+ 4847:         # cache for prescreening results to ensure deterministic candidate selection
+ 4848:         self.prescreening_cache: dict[str, OrderedSet[str]] = {}
+ 4849:         # list of callbacks that are called after benchmarking
+ 4850:         self.feedback_saver_fns: list[FeedbackFunction] = []
+ 4851:         # list of callbacks that are called to preprocess choices
+ 4852:         self.preprocessing_fns: list[PreprocessingFunction] = []
+ 4853: 
+ 4854:         self._register_default_preprocessing_fns()
+ 4855: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/select_algorithm.py#L6031-L6060
+ 6031:     def benchmark_choice(
+ 6032:         cls, choice: ChoiceCaller, autotune_args: AutotuneArgs
+ 6033:     ) -> float:
+ 6034:         benchmark_tensors = autotune_args.get_benchmark_tensors(
+ 6035:             cls._uses_layout_preserving_inputs(choice)
+ 6036:         )
+ 6037:         inputs, output = benchmark_tensors.unpack()
+ 6038:         output.zero_()
+ 6039:         try:
+ 6040:             result = choice.benchmark(*inputs, out=output)
+ 6041:             device_type = next(
+ 6042:                 (tensor.device.type for tensor in inputs if is_gpu(tensor.device.type)),
+ 6043:                 "cuda",
+ 6044:             )
+ 6045:             device_interface = get_interface_for_device(device_type)
+ 6046:             if device_interface.is_available():
+ 6047:                 device_interface.synchronize()  # shake out any CUDA errors
+ 6048: 
+ 6049:             if VERIFY and autotune_args.expected is not None:
+ 6050:                 autotune_args.verify(**VERIFY)
+ 6051:             return result
+ 6052:         finally:
+ 6053:             bmreq = _benchmark_request_for_choice(choice)
+ 6054:             cleanup_run_fn = getattr(bmreq, "cleanup_run_fn", None)
+ 6055:             if cleanup_run_fn is not None:
+ 6056:                 # In-process autotuning owns the loaded benchmark module, so clean it
+ 6057:                 # immediately after each choice. The outer benchmark cleanup is a fallback.
+ 6058:                 cleanup_run_fn()
+ 6059: 
+ 6060:     @classmethod
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/select_algorithm.py#L6182-L6225
+ 6182:     def benchmark_choices(
+ 6183:         cls,
+ 6184:         choices: Sequence[ChoiceCaller],
+ 6185:         autotune_args: AutotuneArgs,
+ 6186:         is_collective: bool = False,
+ 6187:     ) -> dict[ChoiceCaller, float]:
+ 6188:         """
+ 6189:         Benchmark a list of choices and return timing dict.
+ 6190:         """
+ 6191:         from torch._inductor.codegen.cutlass.kernel import CUTLASSTemplateCaller
+ 6192: 
+ 6193:         # Reorder only when CUTLASS is present: benchmark ATen/cuBLAS before
+ 6194:         # CUTLASS to collect valid fallback timings before any CUTLASS kernel
+ 6195:         # can corrupt the CUDA context (#171094)
+ 6196:         if any(isinstance(c, CUTLASSTemplateCaller) for c in choices):
+ 6197: 
+ 6198:             def choice_priority(c: ChoiceCaller) -> int:
+ 6199:                 if isinstance(c, ExternKernelCaller):
+ 6200:                     return 0  # ATen/cuBLAS first
+ 6201:                 elif isinstance(c, CUTLASSTemplateCaller):
+ 6202:                     return 2  # CUTLASS last
+ 6203:                 else:
+ 6204:                     return 1  # Triton and others in the middle
+ 6205: 
+ 6206:             choices = sorted(choices, key=choice_priority)
+ 6207: 
+ 6208:         if is_collective:
+ 6209:             import torch.distributed as dist
+ 6210: 
+ 6211:             if not dist.is_initialized():
+ 6212:                 log.warning(
+ 6213:                     "Collective op detected but distributed not initialized. "
+ 6214:                     "Falling back to regular benchmarking."
+ 6215:                 )
+ 6216:                 is_collective = False
+ 6217:             else:
+ 6218:                 rank = dist.get_rank(None)  # Use default process group
+ 6219:                 log.debug(
+ 6220:                     "Using collective benchmarking for %d choices on rank %d",
+ 6221:                     len(choices),
+ 6222:                     rank,
+ 6223:                 )
+ 6224:         timings = {}
+ 6225:         for choice in choices:
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/select_algorithm.py#L7085-L7105
+ 7085: def autotune_select_algorithm(*args, **kwargs):
+ 7086:     cache = get_algorithm_selector_cache()
+ 7087: 
+ 7088:     if "return_multi_template" not in kwargs:
+ 7089:         kwargs["return_multi_template"] = (
+ 7090:             torch._inductor.config.benchmark_template_fusion
+ 7091:             or torch._inductor.config.pipeline_max_autotune_gemm
+ 7092:         )
+ 7093: 
+ 7094:     if "precompilation_timeout_seconds" not in kwargs:
+ 7095:         kwargs["precompilation_timeout_seconds"] = config.precompilation_timeout_seconds
+ 7096: 
+ 7097:     return cache(*args, **kwargs)
+ 7098: 
+ 7099: 
+ 7100: def add_feedback_saver(
+ 7101:     fn: FeedbackFunction,
+ 7102: ):
+ 7103:     cache = get_algorithm_selector_cache()
+ 7104:     cache.add_feedback_saver(fn)
+ 7105: 
+

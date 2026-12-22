@@ -1,0 +1,38 @@
+=== Probe 1: ExternKernelSchedulerNode fusion barrier (PyTorch 2.15.0 CPU, mode=max-autotune) ===
+/Users/wangyuxiao/miniforge3/envs/ai-infra/lib/python3.12/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:7061] [0/0] [__fusion] ===== attempting fusion (1/10): 2 nodes =====
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   ExternKernelSchedulerNode(name='op0')
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op1'), Pointwise(['[64, 64]', 'origins=OrderedSet([relu])'])
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 0 possible fusions
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] completed fusion round (1/10): fused 2 nodes into 2 nodes
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] 
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:7075] [0/0] [__fusion] ===== fusion complete (1 iterations) =====
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   ExternKernelSchedulerNode(name='op0')
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op1'), Pointwise(['[64, 64]', 'origins=OrderedSet([relu])'])
+V1222 11:07:07.307000 62375 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 0 possible fusions
+probe1_shape (64, 64)
+
+=== Probe 2: NoValidChoicesError when backend pool yields 0 valid choices ===
+InductorError LoweringException: NoValidChoicesError: No choices to select. Provided reason: No choices exist for backend. please consider adding ATEN into max_autotune_gemm_backends config (defined in torch/_inductor/config.py) to allow at least one choice.
+
+=== Probe 3: Orthogonal row+col reductions on CPU (separate Reduction nodes without GPU MixOrderReduction) ===
+/Users/wangyuxiao/miniforge3/envs/ai-infra/lib/python3.12/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+V1222 11:07:13.305000 62408 site-packages/torch/_inductor/scheduler.py:7061] [0/0] [__fusion] ===== attempting fusion (1/10): 2 nodes =====
+V1222 11:07:13.305000 62408 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1222 11:07:13.305000 62408 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op0'), Reduction(['[64]', 'sum', 'origins=OrderedSet([sum_1, mul])'])
+V1222 11:07:13.305000 62408 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op1'), Reduction(['[128]', 'sum', 'origins=OrderedSet([sum_2, mul_1])'])
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:3667] [0/0] [__fusion] cannot fuse op0 with op1: no shared data
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 0 possible fusions
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] completed fusion round (1/10): fused 2 nodes into 2 nodes
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:7068] [0/0] [__fusion] 
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:7075] [0/0] [__fusion] ===== fusion complete (1 iterations) =====
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:8291] [0/0] [__fusion] fuse_nodes_once, candidates:
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op0'), Reduction(['[64]', 'sum', 'origins=OrderedSet([sum_1, mul])'])
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:8293] [0/0] [__fusion]   SchedulerNode(name='op1'), Reduction(['[128]', 'sum', 'origins=OrderedSet([sum_2, mul_1])'])
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:3667] [0/0] [__fusion] cannot fuse op0 with op1: no shared data
+V1222 11:07:13.306000 62408 site-packages/torch/_inductor/scheduler.py:8976] [0/0] [__fusion] found 0 possible fusions
+probe3_shapes (128, 1) (64,)

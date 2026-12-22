@@ -1,0 +1,13 @@
+flowchart TB
+  MM["aten.mm / aten.addmm<br/>输入 A[M, K], B[K, N] + 可选 Bias / Epilogue"] --> DK{"K >= threshold * M 且 K >= threshold * N ?<br/>(use_decompose_k_choice, threshold=30)"}
+  DK -->|"是 (瘦长 K GEMM)"| BMM["DecomposeKSubgraphTemplate<br/>切分 K 为 k_splits 路 BMM + sum<br/>释放 SM 并发度"]
+  DK -->|"否 (常规 GEMM)"| SEL["autotune_select_algorithm<br/>AlgorithmSelectorCache"]
+  BMM --> SEL
+
+  SEL --> ATEN["ATEN (cuBLAS / cuBLASLt)<br/>ExternKernelSchedulerNode<br/>基准：先测 (#171094)"]
+  SEL --> TRI["TRITON 模板家族<br/>SM80: triton_mm<br/>SM90: persistent_tma_mm<br/>SM100: blackwell_ws_persistent_tma<br/>ROCm: persistent_tdm_mm"]
+  SEL --> CUT["CUTLASS 3.x 模板<br/>SM80-103 运算筛选<br/>CUTLASS 最后测"]
+
+  ATEN -->|"普通 ExternKernel<br/>阻断 Scheduler 垂直融合"| BAR["HBM 写回 C[M, N]<br/>再由独立 Pointwise Kernel 读回<br/>额外 2*M*N*sizeof(dtype) 流量"]
+  TRI -->|"TritonTemplateBuffer<br/>SIMDScheduling.can_fuse"| FUS_T["store_output 内联 Epilogue<br/>或 GemmReductionPlan<br/>寄存器内完成 + b / SiLU / 残差"]
+  CUT -->|"CUTLASSTemplateBuffer<br/>SM90+ 且无 Reduction"| FUS_C["CutlassEVTCodegen<br/>编译为 Sm90/Sm100 EVT Visitor Tree<br/>片上写回融合"]

@@ -1,0 +1,220 @@
+{
+  "exercise1_gemm_epilogue_and_backends": {
+    "large_gemm_4096_hopper": {
+      "use_decompose_k": false,
+      "candidates": [
+        {
+          "backend": "ATEN",
+          "template_name": "aten_mm + separate_epilogue",
+          "eligible": true,
+          "epilogue_fused": false,
+          "reason": "ExternKernel blocks Scheduler vertical fusion; extra C write+read",
+          "hbm_bytes": 201334784,
+          "saved_hbm_bytes": 0,
+          "estimated_time_us": 204.8456
+        },
+        {
+          "backend": "TRITON",
+          "template_name": "persistent_tma_mm_template",
+          "eligible": true,
+          "epilogue_fused": true,
+          "reason": "TritonTemplateBuffer fused epilogue via store_output",
+          "hbm_bytes": 134225920,
+          "saved_hbm_bytes": 67108864,
+          "estimated_time_us": 196.0106
+        },
+        {
+          "backend": "CUTLASS",
+          "template_name": "CUTLASS3xGemmTemplate + EVT",
+          "eligible": true,
+          "epilogue_fused": true,
+          "reason": "SM90+ TMA EVT epilogue fusion enabled",
+          "hbm_bytes": 134225920,
+          "saved_hbm_bytes": 67108864,
+          "estimated_time_us": 172.4727
+        }
+      ],
+      "winner_backend": "CUTLASS",
+      "winner_time_us": 172.4727
+    },
+    "medium_gemm_512_ampere_no_evt": {
+      "use_decompose_k": false,
+      "candidates": [
+        {
+          "backend": "ATEN",
+          "template_name": "aten_mm + separate_epilogue",
+          "eligible": true,
+          "epilogue_fused": false,
+          "reason": "ExternKernel blocks Scheduler vertical fusion; extra C write+read",
+          "hbm_bytes": 13635584,
+          "saved_hbm_bytes": 0,
+          "estimated_time_us": 17.73
+        },
+        {
+          "backend": "TRITON",
+          "template_name": "triton_mm_template",
+          "eligible": true,
+          "epilogue_fused": true,
+          "reason": "TritonTemplateBuffer fused epilogue via store_output",
+          "hbm_bytes": 9441280,
+          "saved_hbm_bytes": 4194304,
+          "estimated_time_us": 12.5597
+        },
+        {
+          "backend": "CUTLASS",
+          "template_name": "CUTLASS3xGemmTemplate + separate_epilogue",
+          "eligible": true,
+          "epilogue_fused": false,
+          "reason": "EVT requires SM90+ with TMA; separate epilogue kernel",
+          "hbm_bytes": 13635584,
+          "saved_hbm_bytes": 0,
+          "estimated_time_us": 18.0263
+        }
+      ],
+      "winner_backend": "TRITON",
+      "winner_time_us": 12.5597
+    },
+    "skinny_k_decompose_k": {
+      "use_decompose_k": true,
+      "candidates": [
+        {
+          "backend": "ATEN",
+          "template_name": "aten_mm + separate_epilogue",
+          "eligible": true,
+          "epilogue_fused": false,
+          "reason": "ExternKernel blocks Scheduler vertical fusion; extra C write+read",
+          "hbm_bytes": 3162240,
+          "saved_hbm_bytes": 0,
+          "estimated_time_us": 7.1105
+        },
+        {
+          "backend": "TRITON",
+          "template_name": "persistent_tma_mm_template",
+          "eligible": true,
+          "epilogue_fused": true,
+          "reason": "TritonTemplateBuffer fused epilogue via store_output",
+          "hbm_bytes": 3154048,
+          "saved_hbm_bytes": 8192,
+          "estimated_time_us": 4.1077
+        },
+        {
+          "backend": "CUTLASS",
+          "template_name": "CUTLASS3xGemmTemplate + EVT",
+          "eligible": true,
+          "epilogue_fused": true,
+          "reason": "SM90+ TMA EVT epilogue fusion enabled",
+          "hbm_bytes": 3154048,
+          "saved_hbm_bytes": 8192,
+          "estimated_time_us": 4.1077
+        }
+      ],
+      "winner_backend": "TRITON",
+      "winner_time_us": 4.1077
+    },
+    "reduction_epilogue_cutlass_fallback": {
+      "use_decompose_k": false,
+      "candidates": [
+        {
+          "backend": "ATEN",
+          "template_name": "aten_mm + separate_epilogue",
+          "eligible": true,
+          "epilogue_fused": false,
+          "reason": "ExternKernel blocks Scheduler vertical fusion; extra C write+read",
+          "hbm_bytes": 20973568,
+          "saved_hbm_bytes": 0,
+          "estimated_time_us": 17.6919
+        },
+        {
+          "backend": "TRITON",
+          "template_name": "persistent_tma_mm_template",
+          "eligible": true,
+          "epilogue_fused": true,
+          "reason": "TritonTemplateBuffer fused epilogue via store_output",
+          "hbm_bytes": 12584960,
+          "saved_hbm_bytes": 8388608,
+          "estimated_time_us": 15.0632
+        },
+        {
+          "backend": "CUTLASS",
+          "template_name": "CUTLASS3xGemmTemplate + separate_epilogue",
+          "eligible": true,
+          "epilogue_fused": false,
+          "reason": "EVT rejects reduction epilogue; separate reduction kernel",
+          "hbm_bytes": 20973568,
+          "saved_hbm_bytes": 0,
+          "estimated_time_us": 18.0657
+        }
+      ],
+      "winner_backend": "TRITON",
+      "winner_time_us": 15.0632
+    }
+  },
+  "exercise2_mix_order_and_pruning": {
+    "mix_order_admitted_8192x4096": {
+      "admitted": true,
+      "reason": "admitted: orthogonal reductions fused with FP32 partial workspace",
+      "split_size": 16,
+      "num_splits": 512,
+      "workspace_bytes": 16777216,
+      "unfused_hbm_bytes": 268468224,
+      "fused_hbm_bytes": 167804928,
+      "saved_hbm_bytes": 100663296
+    },
+    "mix_order_rejected_l2_1024x4096": {
+      "admitted": false,
+      "reason": "rejected: nrow*ncol < 5*2^20 (likely fits in L2 cache)",
+      "split_size": null,
+      "num_splits": null,
+      "workspace_bytes": 0,
+      "unfused_hbm_bytes": 33572864,
+      "fused_hbm_bytes": 33572864,
+      "saved_hbm_bytes": 0
+    },
+    "mix_order_row_groups_b200": {
+      "admitted": true,
+      "reason": "admitted: orthogonal reductions fused with FP32 partial workspace",
+      "split_size": 32,
+      "num_splits": 128,
+      "workspace_bytes": 4194304,
+      "unfused_hbm_bytes": 134365184,
+      "fused_hbm_bytes": 75644928,
+      "saved_hbm_bytes": 58720256
+    },
+    "exhaustive_pool_pruning_hopper": {
+      "total_candidates": 1875,
+      "kept_count": 988,
+      "rejected_by_reason": {
+        "tma_num_warps_2": 625,
+        "exceeds_optin_smem": 327,
+        "acc_register_spill_gt_255": 250
+      }
+    },
+    "hopper_smem_addmm_vs_mm": {
+      "mm_kept": 1,
+      "mm_smem_bytes": [
+        215168,
+        264320
+      ],
+      "addmm_kept": 0,
+      "addmm_smem_bytes": [
+        280704,
+        329856
+      ]
+    },
+    "rocm_kpack_pruning": {
+      "kept_count": 0,
+      "rejected_by_reason": {
+        "rocm_kpack_underfills_mfma": 1,
+        "exceeds_optin_smem": 1
+      }
+    }
+  },
+  "pytorch_live_probe": {
+    "torch_version": "2.15.0",
+    "default_max_autotune_backends": "ATEN,TRITON,CPP",
+    "epilogue_fusion_enabled": true,
+    "mix_order_reduction_enabled": true,
+    "probe1_extern_barrier_detected": true,
+    "probe2_no_valid_choices_error": "InductorError: LoweringException: NoValidChoicesError: No choices to select. Provided reason: No choices exist for backend. please consider adding ATEN into max_autotune_gemm_backends config (defined in torch/_inductor/config.py) to allow at least one choice. "
+  }
+}

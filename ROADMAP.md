@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-21` 共 76 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-22` 共 77 篇已发布）
 
-截至 `2026-12-21`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11` 与第 3 章扩展 `03.04`（`76` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
+截至 `2026-12-22`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、第 3 章扩展 `03.04` 与第 11 章扩展 `11.05`（`77` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@
 | 第 8 章 | [模型量化原理、算法与工程落地](wiki/08-quantization/README.md) | 7／7 | 量化基础与粒度 → 离群值与 SmoothQuant／旋转 → W4A16（GPTQ／AWQ）→ FP8 与缩放 → 量化 GEMM 布局 → KV Cache 量化 → Blackwell FP4 微缩放 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](wiki/09-networking-and-rdma/README.md) | 4／4 | 机内 PCIe／NVLink／NVSwitch → RDMA Verbs 与 GPUDirect → RoCEv2 无损拥塞控制 → NCCL 算法选型与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](wiki/10-post-training-and-rl-infra/README.md) | 4／4 | SFT／DPO／PPO／GRPO 多角色架构 → Colocate／分离与 VMM 卸载 → 跨引擎权重同步 → 长尾 Rollout 与异步流水线 |
-| 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 4／4 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU |
+| 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 5／5 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU → Inductor 模板、Mix-Order Reduction 与多架构调优 |
 | 第 12 章 | [大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) | 4／4 | 集群筛卡与静默计算错误 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 路由、自动扩缩容与成本建模 |
 | 第 13 章 | [AI 存储系统与分级 KV Offload](wiki/13-storage-and-kv-offload/README.md) | 4／4 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）→ 分布式 KV 池（Mooncake Store／LMCache P2P）→ 训练数据分布式缓存（MDS／JuiceFS／CoorDL／Quiver）→ 并行存储 Checkpoint I/O（Lustre／3FS／S3） |
 | 第 14 章 | [多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md) | 4／4 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式压缩／KV 管理、异构分布式训练／Packing 与服务化媒体 I/O 排障 |
@@ -33,13 +33,13 @@
 
 ## 当前活跃连载章与下一篇候选
 
-- **当前章进度**：[第 4 章：大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) 已完成 `04.11` 进阶扩展（全书已发布 `76` 篇）；第 1—14 章全书主干已全部闭环。
-- **下一工作日候选**：`11.05` — Triton / CUTLASS Kernel 模板与自动调优深化（Inductor `max_autotune` GEMM Epilogue 模板、Mix-Order Reduction 与多架构调优边界）。
+- **当前章进度**：[第 11 章：自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) 已完成 `11.05` 进阶扩展（全书已发布 `77` 篇）；第 1—14 章全书主干已全部闭环。
+- **下一工作日候选**：`13.05` — 分布式 KV 池与 Agentic 沙箱全局编排（跨机 RDMA 缓存池与多租户盐值命名空间协同调度、热点配额与长上下文回源隔离）。
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| Triton / CUTLASS Kernel 模板与自动调优深化 | 第 11 章 `11.05`（优先候选） | Inductor `max_autotune` GEMM Epilogue 模板、Mix-Order Reduction 与多架构调优边界 | `03.04`、`11.01`、`11.03`、`11.04` |
-| 分布式 KV 池与 Agentic 沙箱全局编排 | 第 13 章 `13.05` | 跨机 RDMA 缓存池与多租户盐值命名空间协同调度、热点配额与长上下文回源隔离 | `04.11`、`12.04`、`13.02` |
+| 分布式 KV 池与 Agentic 沙箱全局编排 | 第 13 章 `13.05`（优先候选） | 跨机 RDMA 缓存池与多租户盐值命名空间协同调度、热点配额与长上下文回源隔离 | `04.11`、`12.04`、`13.02` |
+| 推理 Engine 量化与投机采样协同调度 | 第 4 章 `04.12` | FP8／FP4 量化 KV 与树状投机解码在大 batch 下的内存与计算双边界协同调优 | `04.10`、`08.06`、`08.07` |
 
 ---
 

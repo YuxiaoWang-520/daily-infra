@@ -1,0 +1,21 @@
+flowchart LR
+  subgraph MOR["1. Mix-Order Reduction 正交归约融合 (scheduler.py / simd.py)"]
+    direction TB
+    IN["共享输入 X[nrow, ncol]<br/>例如 [8192, 4096] BF16 (67.11 MB)"] --> GATE{"准入门槛<br/>nrow*ncol >= 5*2^20<br/>nrow >= 4096 且 ncol <= 16384"}
+    GATE -->|"未达标 (可驻留 L2)"| UN["保持 2 个独立 Reduction<br/>避免 workspace 额外读写"]
+    GATE -->|"达标"| SPL["计算 RSPLIT_SIZE<br/>clamp(last_pow2(nrow // (SM*8)), 16, 128)"]
+    SPL --> K1["阶段 1：Persistent 融合核<br/>行内完成 Row-Reduction<br/>同时按 split_size 写出列部分和<br/>FP32 Workspace [num_splits, ncol]"]
+    K1 --> K2["阶段 2：轻量归约收口<br/>对 Workspace 沿 split 维求和"]
+  end
+
+  subgraph PRUNE["2. 多架构 GEMM 配置搜索与剪枝漏斗 (heuristics/template/triton.py)"]
+    direction TB
+    POOL["候选池<br/>DEFAULT (8–36) vs EXHAUSTIVE (1,875)"] --> ARCH{"架构过滤 _filter_configs"}
+    ARCH -->|"NVIDIA TMA / Blackwell"| TMAF["剔除 num_warps == 2<br/>校验 TMA 16B 对齐与 MMA 布局"]
+    ARCH -->|"AMD ROCm CDNA"| ROCF["强制 default_num_stages<br/>校验 kpack * kdim 与 warps <= M*N/256"]
+    TMAF --> RES["资源硬边界剪枝"]
+    ROCF --> RES
+    RES -->|"acc_regs = ceil(BM*BN/(warps*warp_sz)) > 255"| DROP1["剔除：必然寄存器溢出"]
+    RES -->|"SMEM(loads*stages + epilogue_conv + 128) > opt-in"| DROP2["剔除：超 Shared Memory 上限"]
+    RES -->|"通过"| BENCH["交由 autotune_select_algorithm 实测选优"]
+  end

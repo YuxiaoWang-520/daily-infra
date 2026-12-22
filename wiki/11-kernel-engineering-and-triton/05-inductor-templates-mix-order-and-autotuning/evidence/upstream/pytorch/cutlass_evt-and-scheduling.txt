@@ -1,0 +1,229 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/codegen/cutlass/scheduling.py#L65-L100
+   65:     @staticmethod
+   66:     def is_cutlass_template(node: BaseSchedulerNode) -> TypeGuard[SchedulerNode]:
+   67:         return isinstance(node, SchedulerNode) and isinstance(
+   68:             node.node, CUTLASSTemplateBuffer
+   69:         )
+   70: 
+   71:     def is_cutlass_fused_template(self, node: BaseSchedulerNode) -> bool:
+   72:         return isinstance(node, FusedSchedulerNode) and self.is_cutlass_template(node)
+   73: 
+   74:     def can_fuse_vertical(
+   75:         self, node1: BaseSchedulerNode, node2: BaseSchedulerNode
+   76:     ) -> bool:
+   77:         if self.is_cutlass_template(node1) and isinstance(node2, BaseSchedulerNode):
+   78:             if not node1.node:
+   79:                 raise AssertionError("node1.node should not be None")
+   80:             return self._can_fuse_epilogue_impl(
+   81:                 cast(CUTLASSTemplateBuffer, node1.node),
+   82:                 [],
+   83:                 node2,  # type: ignore[arg-type]
+   84:             )
+   85:         elif self.is_cutlass_fused_template(node1) and isinstance(
+   86:             node2, BaseSchedulerNode
+   87:         ):
+   88:             if not node1.node:
+   89:                 raise AssertionError("node1.node should not be None")
+   90:             if not node2.node:
+   91:                 raise AssertionError("node2.node should not be None")
+   92:             fnode1 = cast(FusedSchedulerNode, node1)
+   93:             return self._can_fuse_epilogue_impl(
+   94:                 fnode1.get_template_node(),  # type: ignore[arg-type]
+   95:                 self._unwrap_epilogue_nodes(fnode1),
+   96:                 node2,  # type: ignore[arg-type]
+   97:             )
+   98: 
+   99:         return False
+  100: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/codegen/cutlass/scheduling.py#L231-L365
+  231:     @staticmethod
+  232:     def _is_compatible_reshape(
+  233:         template_size: Sequence[sympy.Expr], node_size: Sequence[sympy.Expr]
+  234:     ) -> bool:
+  235:         """
+  236:         Check if node_size is a compatible reshape of template_size.
+  237:         This allows cases like template [8192, 3072] with node [16, 512, 3072]
+  238:         where [16*512, 3072] == [8192, 3072] (prefix dims multiply to match).
+  239:         """
+  240:         if len(node_size) <= len(template_size):
+  241:             return False
+  242:         # Try to merge consecutive node dims to reconstruct template dims
+  243:         t_idx = 0
+  244:         n_idx = 0
+  245: 
+  246:         def _matches_template_dim(lhs: sympy.Expr, rhs: sympy.Expr) -> bool:
+  247:             # Fast path for concrete/static equality before invoking simplify.
+  248:             if lhs == rhs:
+  249:                 return True
+  250:             if V.graph.sizevars.statically_known_equals(lhs, rhs):
+  251:                 return True
+  252:             return sympy.simplify(lhs - rhs) == 0
+  253: 
+  254:         while t_idx < len(template_size) and n_idx < len(node_size):
+  255:             product = node_size[n_idx]
+  256:             n_idx += 1
+  257:             # Try multiplying consecutive node dims until we match template dim
+  258:             while not _matches_template_dim(product, template_size[t_idx]):
+  259:                 if n_idx >= len(node_size):
+  260:                     return False
+  261:                 product = product * node_size[n_idx]
+  262:                 n_idx += 1
+  263:             t_idx += 1
+  264:         return t_idx == len(template_size) and n_idx == len(node_size)
+  265: 
+  266:     def _can_fuse_epilogue_impl(
+  267:         self,
+  268:         cutlass_template_buffer: CUTLASSTemplateBuffer,
+  269:         existing_epilogue_nodes: list[BaseSchedulerNode],
+  270:         node_to_fuse: BaseSchedulerNode,
+  271:     ) -> bool:
+  272:         """
+  273:         Check if the given node can be fused with the epilogue. At the moment, Kernels
+  274:         support fusion with Pointwise operations, wrapped in (named) ComputedBuffer nodes.
+  275: 
+  276:         Args:
+  277:             cutlass_template_buffer : A CUTLASSTemplateBuffer object representing the CUTLASS template and it's result buffer
+  278:             existing_epilogue_nodes : List[SchedulerNode]: The list of already fused epilogue nodes.
+  279:             node_to_fuse: The SchedulerNode node to be checked if it can be fused with the epilogue.
+  280:         Returns:
+  281:         - bool: True if the given node can be fused with the epilogue, False otherwise.
+  282: 
+  283:         """
+  284:         why = WhyNoFuseNames(
+  285:             cutlass_template_buffer.get_name(), node_to_fuse.get_name()
+  286:         )
+  287: 
+  288:         scheduler_nodes_to_fuse = node_to_fuse.get_nodes()
+  289: 
+  290:         if not isinstance(cutlass_template_buffer, CUTLASSTemplateBuffer):
+  291:             raise AssertionError(
+  292:                 f"expected CUTLASSTemplateBuffer, got {type(cutlass_template_buffer)}"
+  293:             )
+  294: 
+  295:         # Checks on constituent nodes
+  296:         for s_node in scheduler_nodes_to_fuse:
+  297:             node = s_node.node
+  298: 
+  299:             if not isinstance(node, ComputedBuffer):
+  300:                 why(f"{node} is not a ComputedBuffer")
+  301:                 return False
+  302:             elif not isinstance(node.data, Pointwise):
+  303:                 why(f"{node} is not a Pointwise op")
+  304:                 return False
+  305:             elif not node.get_computed_buffer_name():  # type: ignore[attr-defined]
+  306:                 why(f"{node} does not have a computed buffer name")
+  307:                 return False
+  308: 
+  309:             name = node.get_computed_buffer_name()  # type: ignore[attr-defined]
+  310:             # dtype can differ, and strides can differ as long as they are broadcastable
+  311:             # Allow compatible reshapes (e.g., [8192, 3072] vs [16, 512, 3072])
+  312:             # where the node's shape is a split of the template's shape
+  313:             if node.get_size() != cutlass_template_buffer.get_size():
+  314:                 if not self._is_compatible_reshape(
+  315:                     cutlass_template_buffer.get_size(), node.get_size()
+  316:                 ):
+  317:                     why(
+  318:                         f"{name}'s size: {node.get_size()} differs from {cutlass_template_buffer.get_name()}'s \
+  319: size: {cutlass_template_buffer.get_size()}"
+  320:                     )
+  321:                     return False
+  322: 
+  323:         if not (
+  324:             len(existing_epilogue_nodes)
+  325:             or cutlass_template_buffer.get_name()
+  326:             in OrderedSet([rd.name for rd in node_to_fuse.read_writes.reads])
+  327:         ):
+  328:             raise AssertionError(
+  329:                 "First epilogue node must read from cutlass template buffer"
+  330:             )
+  331: 
+  332:         if node_to_fuse.has_aliasing_or_mutation():
+  333:             why(f"{node_to_fuse.get_name()} has aliasing or mutation")
+  334:             return False
+  335:         elif node_to_fuse.is_reduction():
+  336:             why(
+  337:                 f"{node_to_fuse.get_name()} is a reduction which is not yet supported by EVT"
+  338:             )
+  339:             return False
+  340:         elif (
+  341:             not config.cutlass.cutlass_epilogue_fusion_enabled
+  342:             or not config.epilogue_fusion
+  343:         ):
+  344:             why("cutlass epilogue fusion is not enabled")
+  345:             return False
+  346:         elif not cutlass_template_buffer.supports_epilogue_fusion:
+  347:             why("epilogue fusion is only supported for TMA-enabled gemm ops")
+  348:             return False
+  349: 
+  350:         try:
+  351:             from torch._inductor.codegen.cutlass.python_evt import CutlassEVTCodegen
+  352: 
+  353:             epilogue = CutlassEVTCodegen.ir_to_evt_python_code(
+  354:                 cutlass_template_buffer.get_name(),
+  355:                 existing_epilogue_nodes + list(node_to_fuse.get_nodes()),
+  356:                 OrderedSet(),
+  357:             )
+  358:             read_names = epilogue.reads
+  359: 
+  360:         except NotImplementedError as e:
+  361:             not_implemented_op = str(e)
+  362:             if not_implemented_op.startswith("_op_"):
+  363:                 not_implemented_op = not_implemented_op[4:]
+  364:                 why(
+  365:                     f"Cannot fuse epilogue node {node_to_fuse} into {cutlass_template_buffer.name}, \
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/codegen/cutlass/lib_extensions/evt_extensions.py#L115-L145
+  115:     def trace(
+  116:         fn_src: str,
+  117:         example_tensors: dict[str, CutlassTensor],
+  118:         accum_type: DataType,
+  119:         output_type: DataType,
+  120:         tile_description: TileDescription,
+  121:         epilogue_schedule: EpilogueScheduleType,
+  122:         name_to_buffer: dict[str, Buffer],
+  123:         size_hint_fn: Callable[[Expr | int], int],
+  124:         kernel_schedule: Any | None = None,
+  125:         device_type: str = "cuda",
+  126:         **kwargs: dict[str, Any],
+  127:     ) -> tuple[str, str, str, EVTArgRenames]:
+  128:         arch = int(cutlass_arch(device_type))
+  129:         if device_type == "cuda" and arch < 90:
+  130:             raise AssertionError("For CUDA, only SM90+ is supported for EVT")
+  131:         epilogue_functor = _trace(fn_src, example_tensors, arch, **kwargs)
+  132:         visitor = EpilogueFunctorVisitor(arch, epilogue_functor)
+  133:         fusion_callbacks = FusionCallbacks(visitor.graph, arch, emit_CD=False)
+  134:         arch_prefix = "xe" if device_type == "xpu" else "sm"
+  135: 
+  136:         if device_type == "xpu" or arch < 100:
+  137:             try:
+  138:                 evt_emitter = getattr(evt_backend, f"{arch_prefix}{arch}_emitter")
+  139:                 CollectiveEpilogue = evt_emitter.CollectiveEpilogue
+  140:             except AttributeError as e:
+  141:                 raise NotImplementedError(
+  142:                     f"EVT backend is not supported on Arch {arch_prefix}{arch}."
+  143:                 ) from e
+  144: 
+  145:             collective_epilogue = CollectiveEpilogue(
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/codegen/cutlass/utils.py#L184-L202
+  184: def is_cutlass_arch_supported(device_type: str) -> bool:
+  185:     if device_type == "xpu":
+  186:         return get_xpu_arch_for_sycl_tla() is not None
+  187:     if device_type != "cuda":
+  188:         return False
+  189: 
+  190:     from ..cuda.compile_utils import _cuda_arch_number
+  191: 
+  192:     arch = get_cuda_arch()
+  193:     if arch is None:
+  194:         return False
+  195:     try:
+  196:         capability = _cuda_arch_number(arch)
+  197:     except ValueError:
+  198:         return False
+  199:     # Keys of cc_map; cutlass_cppgen is deprecated, so this set is frozen:
+  200:     # https://github.com/NVIDIA/cutlass/blob/098de2a652cf8f00fd70b2df54051c7eccbb855a/python/cutlass_cppgen/backend/evt/passes/util.py
+  201:     return capability in (80, 86, 89, 90, 100, 101, 103)
+  202: 
+

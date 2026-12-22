@@ -1,0 +1,187 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/kernel/mm_common.py#L174-L218
+  174: def use_native_matmul(mat1, mat2):
+  175:     device_type = mat1.get_device().type
+  176:     if is_bf16x9_matmul(device_type, mat1.get_dtype()):
+  177:         return False
+  178: 
+  179:     # (..., M, K) @ (..., K, N)
+  180:     m, k, n = mat1.get_size()[-2], mat1.get_size()[-1], mat2.get_size()[-1]
+  181: 
+  182:     # If the shape has unbacked symbols, don't do native matmul.
+  183:     # This is related to the behavior of statically_known_multiple_of on unbacked symints.
+  184:     # Since statically_known_multiple_of just returns False for unbacked symbols
+  185:     # due to the expensive cost, codegen fails when there is an unbacked symbol.
+  186:     # In particular, it fails at _split_iteration_ranges in codegen/simd.py.
+  187:     # See this : https://github.com/pytorch/pytorch/pull/131649
+  188:     if any(map(has_free_unbacked_symbols, [m, k, n])):
+  189:         return False
+  190: 
+  191:     return V.choices.use_native_matmul(mat1, mat2)
+  192: 
+  193: 
+  194: def _use_small_mm_pointwise(
+  195:     m, k, n, device_type: str, statically_known_true=None
+  196: ) -> bool:
+  197:     """Check if mm should be lowered to pointwise ops for small K and N.
+  198: 
+  199:     For very small inner dimensions (K < 5 and N < 5) with M >= 64,
+  200:     cuBLAS launch overhead dominates and a fused pointwise kernel is
+  201:     faster (1.2-4.8x on H200).  M >= 64 excludes tiny matrices where
+  202:     pointwise kernel launch overhead negates the benefit.  K,N < 5
+  203:     avoids shapes where Triton codegen quality is unstable (K=5 regresses
+  204:     at large M due to reduction-dimension alignment).  Disabled under
+  205:     max_autotune to preserve template selection.
+  206:     See https://github.com/pytorch/pytorch/issues/186348
+  207: 
+  208:     ``statically_known_true`` lets callers that run before the inductor
+  209:     ``GraphLowering`` is active (e.g. the pad_mm joint-graph pass, where
+  210:     ``V.graph`` is unavailable) supply their own predicate.
+  211:     """
+  212:     if config.max_autotune or config.max_autotune_gemm:
+  213:         return False
+  214:     if device_type in ("cpu", "mps"):
+  215:         return False
+  216:     skt = statically_known_true or V.graph.sizevars.statically_known_true
+  217:     return skt(m >= 64) and skt(k < 5) and skt(n < 5)
+  218: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/utils.py#L2513-L2545
+ 2513: def use_triton_template(
+ 2514:     layout: Layout,
+ 2515:     *,
+ 2516:     enable_int32: bool = False,
+ 2517:     enable_float8: bool = False,
+ 2518:     check_max_autotune: bool = True,
+ 2519: ) -> bool:
+ 2520:     from .codegen.common import BackendFeature, has_backend_feature
+ 2521: 
+ 2522:     layout_dtypes = [torch.float16, torch.bfloat16, torch.float32]
+ 2523:     if enable_int32:
+ 2524:         layout_dtypes = [torch.float16, torch.bfloat16, torch.float32, torch.int32]
+ 2525:     if enable_float8:
+ 2526:         layout_dtypes.extend([torch.float8_e4m3fn, torch.float8_e5m2])
+ 2527:     # _use_template_for_gpu logs an SM-count warning.
+ 2528:     # Keep it last so the warning only fires when a Triton template is
+ 2529:     # actually in play, not on default-mode compiles or on devices without
+ 2530:     # Triton template support (e.g. mps).
+ 2531:     return (
+ 2532:         # some callers handle max-autotune checking externally
+ 2533:         (config.max_autotune or config.max_autotune_gemm or not check_max_autotune)
+ 2534:         and _use_autotune_backend("TRITON")
+ 2535:         and has_backend_feature(layout.device, BackendFeature.TRITON_TEMPLATES)
+ 2536:         and (
+ 2537:             (
+ 2538:                 is_gpu(layout.device.type)
+ 2539:                 and _use_template_for_gpu(layout, layout_dtypes)
+ 2540:             )
+ 2541:             or (layout.device.type == "cpu" and layout.dtype in layout_dtypes)
+ 2542:         )
+ 2543:     )
+ 2544: 
+ 2545: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/utils.py#L3243-L3282
+ 3243: def use_triton_tma_template(
+ 3244:     *matrices: IRNode, output_layout: Layout, add_guards: bool = False
+ 3245: ) -> bool:
+ 3246:     if not config.triton.enable_persistent_tma_matmul:
+ 3247:         return False
+ 3248:     if not all(len(m.get_size()) == 2 for m in matrices):
+ 3249:         return False
+ 3250:     if not all(
+ 3251:         _descriptor_shape_fits_in_int32(m.get_size(), add_guards=add_guards)
+ 3252:         for m in matrices
+ 3253:     ):
+ 3254:         return False
+ 3255:     if config.triton.enable_template_tma_store and not _descriptor_shape_fits_in_int32(
+ 3256:         output_layout.size, add_guards=add_guards
+ 3257:     ):
+ 3258:         return False
+ 3259:     # On AMD (HIP), TMA is not available but we still use non-TMA persistent
+ 3260:     # kernels, so skip the TMA compatibility checks.
+ 3261:     if torch.version.hip is not None:
+ 3262:         return True
+ 3263:     layout = output_layout if config.triton.enable_template_tma_store else None
+ 3264:     return can_use_tma(*matrices, output_layout=layout, add_guards=add_guards)
+ 3265: 
+ 3266: 
+ 3267: def use_triton_blackwell_tma_template(
+ 3268:     *matrices: IRNode, output_layout: Layout, add_guards: bool = False
+ 3269: ) -> bool:
+ 3270:     if not use_triton_tma_template(
+ 3271:         *matrices, output_layout=output_layout, add_guards=add_guards
+ 3272:     ):
+ 3273:         return False
+ 3274: 
+ 3275:     from torch.utils._triton import has_triton_tensor_descriptor_host_tma
+ 3276: 
+ 3277:     from .codegen.cuda.cuda_env import is_datacenter_blackwell_arch
+ 3278: 
+ 3279:     # Blackwell template require the tensor descriptor API, not the experimental API.
+ 3280:     return has_triton_tensor_descriptor_host_tma() and is_datacenter_blackwell_arch()
+ 3281: 
+ 3282: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/utils.py#L3465-L3500
+ 3465: def use_cutlass_template(layout: Layout, m: int, n: int, k: int) -> bool:
+ 3466:     from .virtualized import V
+ 3467: 
+ 3468:     gemm_size = V.graph.sizevars.optimization_hint(m * n * k, fallback=-1)
+ 3469:     if gemm_size <= 0 or gemm_size < config.cutlass.cutlass_backend_min_gemm_size:
+ 3470:         return False
+ 3471:     from .codegen.cutlass.utils import is_cutlass_arch_supported, try_import_cutlass
+ 3472: 
+ 3473:     # Do not use cutlass template on ROCm
+ 3474:     if torch.version.hip:
+ 3475:         return False
+ 3476: 
+ 3477:     # output dtype
+ 3478:     # FP32 not supported: https://github.com/pytorch/pytorch/issues/145952
+ 3479:     layout_dtypes = [torch.float16, torch.bfloat16, torch.int32]
+ 3480:     # Keep _use_template_for_gpu last: it calls is_big_gpu, whose SM-count
+ 3481:     # warning should only fire when the CUTLASS backend is actually enabled.
+ 3482:     res = (
+ 3483:         (config.max_autotune or config.max_autotune_gemm)
+ 3484:         and _use_autotune_backend("CUTLASS")
+ 3485:         and is_cutlass_arch_supported(layout.device.type)
+ 3486:         and _use_template_for_gpu(layout, layout_dtypes)
+ 3487:     )
+ 3488: 
+ 3489:     if res:
+ 3490:         if not try_import_cutlass():
+ 3491:             log.warning(
+ 3492:                 "Failed to import CUTLASS lib. Please check whether "
+ 3493:                 "_inductor.config.cutlass.cutlass_dir %s is set correctly. "
+ 3494:                 "Skipping CUTLASS backend for now.",
+ 3495:                 config.cutlass.cutlass_dir,
+ 3496:             )
+ 3497:             return False
+ 3498:     return res
+ 3499: 
+ 3500: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/utils.py#L3573-L3595
+ 3573: @functools.cache
+ 3574: def use_decompose_k_choice(
+ 3575:     m: _IntLike, n: _IntLike, k: _IntLike, threshold_multiple: int = 1
+ 3576: ) -> bool:
+ 3577:     from torch._inductor.virtualized import V
+ 3578: 
+ 3579:     decompose_k_threshold = config.triton.decompose_k_threshold * threshold_multiple
+ 3580: 
+ 3581:     return (
+ 3582:         V.graph.sizevars.statically_known_true(
+ 3583:             sympy.And(
+ 3584:                 sympy.Ge(k, decompose_k_threshold * m),
+ 3585:                 sympy.Ge(k, decompose_k_threshold * n),
+ 3586:             )
+ 3587:         )
+ 3588:         and not V.graph.aot_mode  # TODO: Support AOTI for decomposeK
+ 3589:         and not V.graph.cpp_wrapper
+ 3590:         and config.triton.num_decompose_k_splits > 0
+ 3591:         # Callers rely on False to retain the regular MM fallback.
+ 3592:         and bool(get_k_splits(m, n, k))
+ 3593:     )
+ 3594: 
+ 3595: 
+

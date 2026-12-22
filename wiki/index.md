@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**76 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**77 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：第 1—14 章核心主干已全部成形闭环，后续将按需求扩展高阶专题与勘误演进（详见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -28,7 +28,7 @@ flowchart TB
   C4 -. "Rollout 推理引擎" .-> C10["第 10 章：后训练与强化学习系统<br/>10.01—10.04（4 节）"]
   C7 -. "训练状态与优化器" .-> C10
   C9 -. "跨引擎权重同步" .-> C10
-  C2 -. "算子融合与硬件流水" .-> C11["第 11 章：自定义 Kernel、Triton 与底层性能调优<br/>11.01—11.04（4 节）"]
+  C2 -. "算子融合与硬件流水" .-> C11["第 11 章：自定义 Kernel、Triton 与底层性能调优<br/>11.01—11.05（5 节）"]
   C3 -. "编译后端与图捕获" .-> C11
   C6 -. "容错与时间轴观测" .-> C12["第 12 章：大规模集群调度、故障自愈与可靠性<br/>12.01—12.04（4 节）"]
   C9 -. "网络与 NCCL 排障" .-> C12
@@ -63,14 +63,14 @@ flowchart TB
 | 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | 已成形 | 7／7 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化、Blackwell FP4 微缩放 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](09-networking-and-rdma/README.md) | 已成形 | 4／4 | 机内 PCIe／NVLink／NVSwitch、RDMA Verbs 与 GPUDirect、RoCEv2 无损拥塞控制、NCCL 算法与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](10-post-training-and-rl-infra/README.md) | 已成形 | 4／4 | SFT／DPO／PPO／GRPO 多角色架构、Colocate／分离与 VMM 卸载、跨引擎权重同步、长尾 Rollout 与异步流水线 |
-| 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](11-kernel-engineering-and-triton/README.md) | 已成形 | 4／4 | Triton Block 编程与 IR、RMSNorm／RoPE／Fused CrossEntropy、软件流水线／TMA／Warp 分工、数值验收与 NCU 剖析 |
+| 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](11-kernel-engineering-and-triton/README.md) | 已成形 | 5／5 | Triton Block 编程与 IR、RMSNorm／RoPE／Fused CrossEntropy、软件流水线／TMA／Warp 分工、数值验收与 NCU 剖析、Inductor 模板／Mix-Order／多架构调优 |
 | 第 12 章 | [大规模集群调度、故障自愈与可靠性](12-cluster-reliability-and-scheduling/README.md) | 已成形 | 4／4 | 集群筛卡与静默计算错误 SDC、慢卡与 NCCL Hang（Flight Recorder）、弹性容错与 ETTR／Goodput、KV 路由／扩缩容与成本建模 |
 | 第 13 章 | [AI 存储系统与分级 KV Offload](13-storage-and-kv-offload/README.md) | 已成形 | 4／4 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）、分布式 KV 池、训练数据分布式缓存与并行文件系统 Checkpoint I/O |
 | 第 14 章 | [多模态与长视频 VLM 推理与训练系统](14-multimodal-and-vlm-systems/README.md) | 已成形 | 4／4 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式 KV、异构分布式训练／Packing 与服务化媒体 I/O 排障 |
 
 ---
 
-## 全书已发布小节清单（共 76 篇）
+## 全书已发布小节清单（共 77 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -190,6 +190,7 @@ flowchart TB
 | `11.02` | 2026-12-02 | [非 GEMM 访存密集算子（RMSNorm、RoPE、Fused Linear CrossEntropy）怎样用 Triton 融合消除中间 HBM 读写与巨型 Logits 显存墙？](11-kernel-engineering-and-triton/02-fused-rmsnorm-rope-crossentropy-kernels/README.md) | Residual+RMSNorm 单遍融合、NeoX／Interleaved RoPE、两级分块在线 LSE 与 152K 词表显存墙 | `01.03`、`02.06`、`11.01` |
 | `11.03` | 2026-12-02 | [软件流水线、多级双缓冲（num_stages）、TMA 异步拷贝与 Warp 分工（Warp Specialization）怎样隐藏访存延迟？](11-kernel-engineering-and-triton/03-software-pipelining-tma-warp-specialization/README.md) | Little 定律、`mbarrier` 1-bit 相位、SMEM 墙、TMA + `setmaxnreg` 与 Persistent Kernel | `02.04`—`02.05`、`02.07`、`11.01`—`11.02` |
 | `11.04` | 2026-12-02 | [自定义 Kernel 怎样做数值等价验收、Autotune 调参，以及看懂 Nsight Compute（Roofline／SOL／Warp Stall）精准定位瓶颈？](11-kernel-engineering-and-triton/04-kernel-verification-autotuning-and-ncu/README.md) | Higham 误差界、黄金三元组验收、冷 L2 基准、`prune_configs_by` 与 NCU SOL／Warp Stall | `01.03`、`02.01`、`02.03`、`11.03` |
+| `11.05` | 2026-12-22 | [Triton / CUTLASS Kernel 模板与自动调优深化：Inductor max_autotune GEMM Epilogue 模板、Mix-Order Reduction 与多架构调优边界](11-kernel-engineering-and-triton/05-inductor-templates-mix-order-and-autotuning/README.md) | `autotune_select_algorithm`、Triton／CUTLASS EVT、`decompose_k`、`MixOrderReduction` 与 Hopper／Blackwell／ROCm 剪枝 | `03.04`、`11.01`、`11.03`、`11.04` |
 
 ### [第 12 章：大规模集群调度、故障自愈与可靠性](12-cluster-reliability-and-scheduling/README.md)
 

@@ -1,0 +1,151 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/kernel/gemm_epilogue.py#L17-L165
+   17: GEMM_ACCUMULATOR_ARG_NAME = "accum"
+   18: GEMM_LOCAL_REDUCTION_RESULT_NAME = "_local_reduce"
+   19: GEMM_REDUCTION_FRAGMENT_WIDTH = 32
+   20: GEMM_REDUCTION_IDENTITY_SOURCE = "def _local_reduce_source(value):\n    return value"
+   21: 
+   22: GemmReductionType = Literal["sum", "mean", "prod", "max", "min"]
+   23: 
+   24: 
+   25: @dataclasses.dataclass(frozen=True, kw_only=True)
+   26: class GemmEpiloguePlan:
+   27:     source: str | None = None
+   28:     is_evt_fallback: bool = False
+   29:     reads: tuple[str, ...] = ()
+   30:     writes: tuple[str, ...] = ()
+   31:     renames: dict[str, Any] = dataclasses.field(default_factory=dict)
+   32:     # A pure ``GEMM_output * scalar`` epilogue can be routed through a
+   33:     # backend's dedicated output-scale argument instead of compiling a generic
+   34:     # elementwise epilogue. The value is the graph buffer name of that scalar.
+   35:     output_scale: str | None = None
+   36: 
+   37: 
+   38: @dataclasses.dataclass(frozen=True)
+   39: class GemmReductionGeometry:
+   40:     """Grouped M/N reduction geometry shared by frontend and backend plans.
+   41: 
+   42:     Attributes:
+   43:         group: Number of adjacent GEMM output elements in each reduction group.
+   44:         axis: GEMM output axis grouped by the reduction, either M (0) or N (1).
+   45:     """
+   46: 
+   47:     group: int
+   48:     axis: int
+   49: 
+   50:     def __post_init__(self) -> None:
+   51:         if self.group <= 0:
+   52:             raise RuntimeError("local_reduce_group must be positive")
+   53:         if self.axis not in (0, 1):
+   54:             raise RuntimeError("local_reduce_axis must be 0 or 1")
+   55: 
+   56:     @property
+   57:     def needs_physical_callbacks(self) -> bool:
+   58:         return self.axis == 0 or self.group >= GEMM_REDUCTION_FRAGMENT_WIDTH
+   59: 
+   60:     @property
+   61:     def group_size(self) -> int:
+   62:         return self.group
+   63: 
+   64:     def transposed(self) -> "GemmReductionGeometry":
+   65:         return GemmReductionGeometry(self.group, 1 - self.axis)
+   66: 
+   67:     @classmethod
+   68:     def from_output_shape(
+   69:         cls, output_shape: Sequence[Any], gemm_shape: Sequence[Any]
+   70:     ) -> "GemmReductionGeometry | None":
+   71:         if len(output_shape) != 3 or len(gemm_shape) != 2:
+   72:             return None
+   73:         for axis, group_dim in ((0, 1), (1, 2)):
+   74:             # The group size is compiled into the kernel, so it must be static.
+   75:             if has_free_symbols(output_shape[group_dim]):
+   76:                 continue
+   77:             geometry = cls(group=int(output_shape[group_dim]), axis=axis)
+   78:             if geometry.matches_output_shape(output_shape, gemm_shape):
+   79:                 return geometry
+   80:         return None
+   81: 
+   82:     @property
+   83:     def reduce_dims(self) -> tuple[int, ...]:
+   84:         return (-1, 2) if self.axis == 1 else (-2, 1)
+   85: 
+   86:     def matches_reduction_dim(self, dim: Any) -> bool:
+   87:         dims = tuple(dim) if isinstance(dim, (list, tuple)) else (dim,)
+   88:         return len(dims) == 1 and dims[0] in self.reduce_dims
+   89: 
+   90:     def matches_output_shape(
+   91:         self, output_shape: Sequence[Any], gemm_shape: Sequence[Any]
+   92:     ) -> bool:
+   93:         if len(gemm_shape) != 2:
+   94:             return False
+   95:         m, n = gemm_shape
+   96:         grouped = (
+   97:             (m, n // self.group, self.group)
+   98:             if self.axis == 1
+   99:             else (m // self.group, self.group, n)
+  100:         )
+  101:         return statically_known_shape_equal(
+  102:             output_shape, (m, n)
+  103:         ) or statically_known_shape_equal(output_shape, grouped)
+  104: 
+  105: 
+  106: @dataclasses.dataclass(frozen=True, kw_only=True)
+  107: class GemmReductionConfig:
+  108:     """Reduction recognized from frontend graph or scheduler loop IR.
+  109: 
+  110:     This is an analysis result, before output ownership and feed-main behavior
+  111:     are finalized into a :class:`GemmReductionPlan`.
+  112: 
+  113:     Attributes:
+  114:         output_name: Buffer produced by the recognized reduction.
+  115:         group: Number of adjacent GEMM output elements in each reduction group.
+  116:         axis: GEMM output axis grouped by the reduction, either M (0) or N (1).
+  117:         reduction_type: Associative primitive computed by the kernel.
+  118:         source_fn: Generated source transformation applied before reduction.
+  119:         finalizer_fn: Optional source for post-reduction scalar finalization.
+  120:     """
+  121: 
+  122:     output_name: str
+  123:     group: int
+  124:     axis: int
+  125:     reduction_type: GemmReductionType
+  126:     source_fn: str
+  127:     finalizer_fn: str | None = None
+  128:     secondary_consumer_fn: str | None = None
+  129: 
+  130:     def __post_init__(self) -> None:
+  131:         _ = self.geometry
+  132: 
+  133:     @property
+  134:     def geometry(self) -> GemmReductionGeometry:
+  135:         return GemmReductionGeometry(self.group, self.axis)
+  136: 
+  137: 
+  138: @dataclasses.dataclass(frozen=True, kw_only=True)
+  139: class GemmReductionPlan:
+  140:     """Backend-neutral reduction outputs passed from analysis to codegen.
+  141: 
+  142:     Attributes:
+  143:         reduction_output: Optional compressed reduction output buffer.
+  144:         group: Number of adjacent GEMM output elements in each reduction group.
+  145:         axis: GEMM output axis grouped by the reduction, either M (0) or N (1).
+  146:         reduction_type: Associative primitive used by a kernel-driven reduction.
+  147:         source_fn: Generated source transformation applied before reduction.
+  148:         combine_fn: Generated callback that combines cross-fragment partial results.
+  149:         primary_output: Buffer receiving the primary GEMM result.
+  150:         feeds_main: Whether the reduction participates in the primary output.
+  151:         feed_output: Optional full-shape output consuming the reduction.
+  152:         secondary_feed_output: Optional second full-shape reduction consumer.
+  153:         finalizer_fn: Optional source for post-reduction scalar finalization.
+  154:         consumer_fn: Optional source for the primary full-shape consumer.
+  155:         consumer_finalizer_fn: Optional source that converts the raw reduction
+  156:             to the value consumed by full-shape outputs.
+  157:         secondary_consumer_fn: Optional source for the secondary consumer.
+  158:     """
+  159: 
+  160:     group: int
+  161:     axis: int
+  162:     reduction_type: GemmReductionType | None = "sum"
+  163:     source_fn: str | None = None
+  164:     combine_fn: str | None = None
+  165:     reduction_output: str | None
+

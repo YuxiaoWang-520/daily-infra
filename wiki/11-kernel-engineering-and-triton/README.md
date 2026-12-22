@@ -2,7 +2,7 @@
 chapter: "11-kernel-engineering-and-triton"
 title: "第 11 章：自定义 Kernel、Triton 与底层性能调优"
 status: active
-published_sections: 4
+published_sections: 5
 planned_sections: 0
 ---
 
@@ -29,6 +29,7 @@ flowchart LR
   S1 --> S3["11.03 软件流水线、多级双缓冲、TMA 与 Warp 分工"]
   S2 --> S4["11.04 Kernel 数值等价验收、Autotune 与 Nsight Compute 瓶颈定位"]
   S3 --> S4
+  S4 --> S5["11.05 Triton / CUTLASS 模板、Mix-Order Reduction 与多架构自动调优"]
 ```
 
 ## 本章小节
@@ -39,6 +40,7 @@ flowchart LR
 | `11.02` | 已发布 | [非 GEMM 访存密集算子（RMSNorm、RoPE、Fused Linear CrossEntropy）怎样用 Triton 融合消除中间 HBM 读写与巨型 Logits 显存墙？](02-fused-rmsnorm-rope-crossentropy-kernels/README.md) | Residual+RMSNorm 单遍融合、NeoX／Interleaved RoPE、两级分块在线 LogSumExp 与 152K 词表显存墙 | `01.03`、`02.06`、`11.01` |
 | `11.03` | 已发布 | [软件流水线、多级双缓冲（num_stages）、TMA 异步拷贝与 Warp 分工（Warp Specialization）怎样隐藏访存延迟？](03-software-pipelining-tma-warp-specialization/README.md) | Little 定律与 `num_stages`、`mbarrier` 1-bit 相位、SMEM 墙、TMA + `setmaxnreg` 与 Persistent Kernel | `02.04`、`02.05`、`02.07`、`11.01`—`11.02` |
 | `11.04` | 已发布 | [自定义 Kernel 怎样做数值等价验收、Autotune 调参，以及看懂 Nsight Compute（Roofline／SOL／Warp Stall）精准定位瓶颈？](04-kernel-verification-autotuning-and-ncu/README.md) | Higham 归约误差界、黄金三元组验收、冷 L2 基准、`prune_configs_by` 与 NCU SOL／Warp Stall 决策树 | `01.03`、`02.01`、`02.03`、`11.03` |
+| `11.05` | 已发布 | [Triton / CUTLASS Kernel 模板与自动调优深化：Inductor max_autotune GEMM Epilogue 模板、Mix-Order Reduction 与多架构调优边界](05-inductor-templates-mix-order-and-autotuning/README.md) | `autotune_select_algorithm`、Triton／CUTLASS EVT、`decompose_k`、`MixOrderReduction` 与 Hopper／Blackwell／ROCm 剪枝 | `03.04`、`11.01`、`11.03`、`11.04` |
 
 ## 本章自定义 Kernel 工程优化对照总表
 
@@ -48,6 +50,7 @@ flowchart LR
 | 非 GEMM 访存融合 | 逐元素／归约多遍读写 HBM、大词表 `[N, V]` FP32 Logits OOM | 单遍 SRAM 驻留（FP32 内部累加）、Token/Vocab 两级分块在线 LSE + 反向重算 | 反向未包 `torch.no_grad()` 留存巨型计算图；小 chunk 切分过多反增权重 `W` 重复读 | `11.02` |
 | 延迟隐藏与异步流水线 | HBM `400–600 cycle` 访存等待、寄存器溢出与尾块流水排空 | 按 $\lceil T_{\text{load}}/T_{\text{mma}}\rceil + 1$ 选 `num_stages`、TMA + `mbarrier`、Producer/Consumer `setmaxnreg` 与 Persistent Kernel | `num_stages` 过大撞穿 H100 `227 KB` CTA SMEM 上限；4-warp Warpgroup 对齐导致寄存器超配 | `11.03` |
 | 验收、调优与剖析闭环 | 盲目设固定 `1e-5` 误报或漏报、热 L2 虚假提速、盲目调参 | FP64 参考 + 基线 + 候选黄金三元组、6 类对抗测试集、`256 MB` 清 L2 计时、NCU SOL→Occupancy→Warp Stall 分诊 | 不做 `reset_to_zero` 污染原地累加 Autotune；仅看总时长忽略波量化（Wave Quantization）与 Stall 占比 | `11.04` |
+| 编译器模板与跨架构调优 | `ExternKernel` Epilogue 隔断、正交双归约重读、千级候选编译爆炸 | `TritonTemplateBuffer` / SM90+ CUTLASS EVT、`decompose_k`、Mix-Order `RSPLIT_SIZE`、TMA／ROCm 过滤与寄存器／SMEM 剪枝 | A100 无 EVT 且拒融 reduction；小形状误开 Mix-Order 反增 workspace 流量；去掉 `ATEN` 兜底触发 `NoValidChoicesError` | `11.05` |
 
 ## 跨章衔接
 

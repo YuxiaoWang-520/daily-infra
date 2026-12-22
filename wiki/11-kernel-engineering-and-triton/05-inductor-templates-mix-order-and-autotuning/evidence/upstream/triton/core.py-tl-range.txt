@@ -1,0 +1,60 @@
+# Source: https://github.com/triton-lang/triton/blob/9e605764874a32c2a8ebc52ed4cc69808d5c9947/python/triton/language/core.py#L3673-L3730
+ 3673: class range(base_value):
+ 3674:     """
+ 3675:     Iterator that counts upward forever.
+ 3676: 
+ 3677:     .. highlight:: python
+ 3678:     .. code-block:: python
+ 3679: 
+ 3680:         @triton.jit
+ 3681:         def kernel(...):
+ 3682:             for i in tl.range(10, num_stages=3):
+ 3683:                 ...
+ 3684:     :note: This is a special iterator used to implement similar semantics to Python's :code:`range` in the context of
+ 3685:         :code:`triton.jit` functions. In addition, it allows user to pass extra attributes to the compiler.
+ 3686:     :param arg1: the start value.
+ 3687:     :param arg2: the end value.
+ 3688:     :param step: the step value. A negative step is supported only when it is a
+ 3689:         :code:`constexpr`; a runtime (non-:code:`constexpr`) step must be positive.
+ 3690:     :param num_stages: pipeline the loop into this many stages (so there are
+ 3691:         :code:`num_stages` iterations of the loop in flight at once).
+ 3692: 
+ 3693:         Note this is subtly different than passing :code:`num_stages` as a
+ 3694:         kernel argument.  The kernel argument only pipelines loads that feed
+ 3695:         into :code:`dot` operations, while this attribute tries to pipeline most
+ 3696:         (though not all) loads in this loop.
+ 3697:     :param loop_unroll_factor: Tells the Triton IR level loop unroller how many
+ 3698:         times to unroll a for loop that this range is used with. Less than 2 for
+ 3699:         this value implies no unrolling.
+ 3700:     :param disallow_acc_multi_buffer: If true, prevent the accumulator of the dot
+ 3701:         operation in the loop to be multi-buffered, if applicable.
+ 3702:     :param flatten: automatically flatten the loop nest starting at this loop to
+ 3703:         create a single flattened loop. The compiler will try to pipeline the
+ 3704:         flattened loop which can avoid stage stalling.
+ 3705:     :param warp_specialize: Enable automatic warp specialization on the loop.
+ 3706:         The compiler will attempt to partition memory, MMA, and vector
+ 3707:         operations in the loop into separate async partitions. This will
+ 3708:         increase the total number of warps required by the kernel.
+ 3709:     :param disable_licm: Tells the compiler it shouldn't hoist loop invariant
+ 3710:         code outside the loop. This is often useful to avoid creating long liveranges
+ 3711:         within a loop.
+ 3712: 
+ 3713:         Note that warp specialization is only supported on Blackwell GPUs and
+ 3714:         only works on simple matmul loops. Support for arbitrary loops will be
+ 3715:         expanded over time.
+ 3716:     """
+ 3717: 
+ 3718:     def __init__(self, arg1, arg2=None, step=None, num_stages=None, loop_unroll_factor=None,
+ 3719:                  disallow_acc_multi_buffer=False, flatten=False, warp_specialize=False, disable_licm=False):
+ 3720:         if step is None:
+ 3721:             self.step = constexpr(1)
+ 3722:         else:
+ 3723:             self.step = step
+ 3724:         if arg2 is None:
+ 3725:             self.start = constexpr(0)
+ 3726:             self.end = arg1
+ 3727:         else:
+ 3728:             self.start = arg1
+ 3729:             self.end = arg2
+ 3730:         self.num_stages = num_stages
+

@@ -1,0 +1,723 @@
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/heuristics/template/triton.py#L507-L573
+  507: @dataclasses.dataclass
+  508: class BaseConfig:
+  509:     """
+  510:     Base Gemm configuration used for most backends (CPU, CUDA)
+  511:     """
+  512: 
+  513:     block_m: int
+  514:     block_n: int
+  515:     block_k: int
+  516:     num_stages: int
+  517:     num_warps: int
+  518:     hint_override: int | None = dataclasses.field(kw_only=True, default=None)
+  519: 
+  520: 
+  521: @dataclasses.dataclass
+  522: class GemmConfig(BaseConfig):
+  523:     """
+  524:     Gemm configuration used for most backends (CPU, CUDA)
+  525:     """
+  526: 
+  527:     group_m: int = dataclasses.field(kw_only=True, default=8)
+  528: 
+  529: 
+  530: ConvConfig = BaseConfig
+  531: 
+  532: 
+  533: @dataclasses.dataclass
+  534: class XPUGemmConfig(GemmConfig):
+  535:     """Gemm configuration for the XPU descriptor templates."""
+  536: 
+  537:     # K-slices per output tile, reduced in-kernel through a workspace; 1 = off.
+  538:     split_k: int = dataclasses.field(kw_only=True, default=1)
+  539: 
+  540: 
+  541: @dataclasses.dataclass
+  542: class DepthwiseConvConfig:
+  543:     """
+  544:     Configuration for depthwise conv1d Triton template.
+  545:     Uses BLOCK_N x BLOCK_L x BLOCK_C tiling (channels-last NLC layout).
+  546:     Matches the hand-written NLC kernel from depthwise_conv1d_benchmark.py.
+  547:     """
+  548: 
+  549:     block_n: int
+  550:     block_l: int
+  551:     block_c: int
+  552:     num_stages: int
+  553:     num_warps: int
+  554: 
+  555: 
+  556: @dataclasses.dataclass
+  557: class BlackwellGPUGemmConfig(GemmConfig):
+  558:     """
+  559:     Gemm configuration used for templates with features explicitly
+  560:     targeting Nvidia Blackwell GPUs
+  561:     """
+  562: 
+  563:     # epilogue_subtile must be a power of 2 (1 means no subtiling)
+  564:     epilogue_subtile: int = dataclasses.field(kw_only=True, default=1)
+  565:     warp_specialize: bool = dataclasses.field(kw_only=True, default=True)
+  566:     flatten: bool = dataclasses.field(kw_only=True, default=True)
+  567:     # Meta Triton autoWS knobs (meta-WS builds only)
+  568:     use_meta_ws: bool = dataclasses.field(kw_only=True, default=False)
+  569:     data_partition_factor: int = dataclasses.field(kw_only=True, default=1)
+  570:     separate_epilogue_store: bool = dataclasses.field(kw_only=True, default=False)
+  571:     two_ctas: bool = dataclasses.field(kw_only=True, default=False)
+  572: 
+  573: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/heuristics/template/triton.py#L756-L910
+  756:         self.mm_configs: list[BaseConfig] = [
+  757:             GemmConfig(32, 32, 16, 1, 2),
+  758:             GemmConfig(32, 32, 128, 2, 4),
+  759:             GemmConfig(32, 64, 32, 5, 8),
+  760:             GemmConfig(64, 32, 32, 5, 8),
+  761:             GemmConfig(64, 32, 128, 5, 4),
+  762:             GemmConfig(64, 64, 16, 2, 4),
+  763:             GemmConfig(64, 64, 32, 2, 4),
+  764:             GemmConfig(64, 64, 64, 3, 8),
+  765:             GemmConfig(64, 64, 128, 5, 4),
+  766:             GemmConfig(64, 128, 32, 3, 4),
+  767:             GemmConfig(64, 128, 32, 4, 8),
+  768:             GemmConfig(64, 128, 64, 3, 4),
+  769:             GemmConfig(64, 128, 128, 4, 4),
+  770:             GemmConfig(128, 64, 32, 3, 4),
+  771:             GemmConfig(128, 64, 32, 4, 8),
+  772:             GemmConfig(128, 128, 32, 2, 8),
+  773:             GemmConfig(128, 128, 32, 3, 4),
+  774:             GemmConfig(128, 128, 64, 3, 4),
+  775:             GemmConfig(128, 128, 64, 5, 8),
+  776:             GemmConfig(128, 128, 128, 4, 8),
+  777:             # 128x256x64 NS=4: larger N-tile that wins on Hopper-class matmul
+  778:             GemmConfig(128, 256, 64, 4, 8),
+  779:         ]
+  780: 
+  781:         # Exhaustive search for mm configs
+  782:         self.exhaustive_configs: list[BaseConfig] = [
+  783:             GemmConfig(
+  784:                 BLOCK_M, BLOCK_N, BLOCK_K, num_stages, num_warps, group_m=group_m
+  785:             )
+  786:             for BLOCK_M, BLOCK_N, BLOCK_K in itertools.product(
+  787:                 [16, 32, 64, 128, 256], repeat=3
+  788:             )
+  789:             for num_stages in [1, 2, 3, 4, 5]
+  790:             for num_warps in [2, 4, 8]
+  791:             for group_m in [8]
+  792:         ]
+  793: 
+  794:         # these are only used in tuned_mm when AutoHeuristic is enabled
+  795:         # the idea is that when AutoHeuristic collects data to learn a heuristic, more configs are autotuned
+  796:         # when the learned heuristic is used, the learned heuristic reduces the number of configs down to 10
+  797:         # which saves compilation time (since less configs are autotuned) and potentially increase performance
+  798:         # because the learned heuristic might predict a config that is not part mm_configs
+  799:         self.extra_mm_configs: list[BaseConfig] = [
+  800:             GemmConfig(16, 32, 16, 3, 2),
+  801:             GemmConfig(16, 32, 32, 4, 2),
+  802:             GemmConfig(16, 32, 32, 5, 2),
+  803:             GemmConfig(64, 64, 128, 3, 4),
+  804:             GemmConfig(128, 64, 32, 2, 2),
+  805:             GemmConfig(128, 64, 64, 3, 8),
+  806:             GemmConfig(128, 64, 128, 4, 8),
+  807:             GemmConfig(128, 128, 32, 4, 4),
+  808:             GemmConfig(128, 128, 64, 3, 8),
+  809:             GemmConfig(128, 128, 64, 5, 4),
+  810:         ]
+  811: 
+  812:         self.int8_mm_configs: list[BaseConfig] = [
+  813:             GemmConfig(64, 64, 32, 2, 4),
+  814:             GemmConfig(64, 128, 32, 3, 4),
+  815:             GemmConfig(128, 64, 32, 3, 4),
+  816:             GemmConfig(64, 128, 32, 4, 8),
+  817:             GemmConfig(128, 64, 32, 4, 8),
+  818:             GemmConfig(64, 32, 32, 5, 8),
+  819:             GemmConfig(32, 64, 32, 5, 8),
+  820:             GemmConfig(128, 128, 32, 2, 8),
+  821:             GemmConfig(64, 64, 64, 3, 8),
+  822:             GemmConfig(128, 256, 128, 3, 8),
+  823:             GemmConfig(256, 128, 128, 3, 8),
+  824:         ]
+  825: 
+  826:         self.persistent_mm_configs: list[BaseConfig] = [
+  827:             GemmConfig(128, 256, 64, 3, 8),
+  828:             GemmConfig(128, 128, 64, 3, 8),
+  829:             GemmConfig(128, 128, 128, 3, 8),
+  830:             GemmConfig(128, 128, 128, 3, 4),
+  831:             GemmConfig(128, 128, 64, 4, 8),
+  832:             GemmConfig(128, 128, 64, 5, 8),
+  833:             GemmConfig(256, 128, 64, 4, 8),
+  834:             GemmConfig(128, 128, 64, 5, 4),
+  835:         ]
+  836: 
+  837:         self.blackwell_persistent_mm_configs: list[BaseConfig] = [
+  838:             BlackwellGPUGemmConfig(
+  839:                 128,
+  840:                 256,
+  841:                 64,
+  842:                 4,
+  843:                 8,
+  844:                 epilogue_subtile=2,
+  845:                 warp_specialize=True,
+  846:                 flatten=True,
+  847:             ),
+  848:             BlackwellGPUGemmConfig(
+  849:                 256,
+  850:                 128,
+  851:                 64,
+  852:                 3,
+  853:                 8,
+  854:                 epilogue_subtile=2,
+  855:                 warp_specialize=True,
+  856:                 flatten=True,
+  857:             ),
+  858:             BlackwellGPUGemmConfig(
+  859:                 128,
+  860:                 256,
+  861:                 128,
+  862:                 2,
+  863:                 8,
+  864:                 epilogue_subtile=2,
+  865:                 warp_specialize=True,
+  866:                 flatten=True,
+  867:             ),
+  868:             BlackwellGPUGemmConfig(
+  869:                 128,
+  870:                 256,
+  871:                 64,
+  872:                 3,
+  873:                 8,
+  874:                 epilogue_subtile=2,
+  875:                 warp_specialize=True,
+  876:                 flatten=True,
+  877:             ),
+  878:             BlackwellGPUGemmConfig(
+  879:                 128,
+  880:                 128,
+  881:                 128,
+  882:                 3,
+  883:                 4,
+  884:                 epilogue_subtile=2,
+  885:                 warp_specialize=True,
+  886:                 flatten=True,
+  887:             ),
+  888:             BlackwellGPUGemmConfig(
+  889:                 256,
+  890:                 128,
+  891:                 64,
+  892:                 3,
+  893:                 8,
+  894:                 epilogue_subtile=2,
+  895:                 warp_specialize=True,
+  896:                 flatten=True,
+  897:             ),
+  898:             BlackwellGPUGemmConfig(
+  899:                 128,
+  900:                 128,
+  901:                 128,
+  902:                 3,
+  903:                 8,
+  904:                 epilogue_subtile=2,
+  905:                 warp_specialize=True,
+  906:                 flatten=True,
+  907:             ),
+  908:             # Include no-subtiling. Always required for testing.
+  909:             BlackwellGPUGemmConfig(
+  910:                 256,
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/heuristics/template/triton.py#L1526-L1596
+ 1526:     def _prune_reg_spill_configs(
+ 1527:         self,
+ 1528:         configs: list[BaseConfig],
+ 1529:     ) -> list[BaseConfig]:
+ 1530:         try:
+ 1531:             device = torch.cuda.current_device()
+ 1532:             props = torch.cuda.get_device_properties(device)
+ 1533:             warp_size = props.warp_size
+ 1534:         except (RuntimeError, AttributeError, AssertionError):
+ 1535:             return configs
+ 1536: 
+ 1537:         pruned_configs = []
+ 1538:         # NVIDIA-oriented approximation for the per-thread register limit.
+ 1539:         # TODO: generalize this threshold for ROCm devices.
+ 1540:         NUM_REG = 255
+ 1541:         for gemm_config in configs:
+ 1542:             acc_regs = math.ceil(
+ 1543:                 gemm_config.block_m
+ 1544:                 * gemm_config.block_n
+ 1545:                 / (gemm_config.num_warps * warp_size)
+ 1546:             )
+ 1547:             # Lower bound for register spillage, if exceeds the kernel will certainly spill
+ 1548:             if acc_regs > NUM_REG:
+ 1549:                 continue
+ 1550: 
+ 1551:             pruned_configs.append(gemm_config)
+ 1552: 
+ 1553:         return pruned_configs
+ 1554: 
+ 1555:     def _filter_configs(self, configs: list[BaseConfig]) -> list[BaseConfig]:
+ 1556:         """
+ 1557:         Filter configs based on specific requirements.
+ 1558:         Subclasses can override this to implement custom filtering logic.
+ 1559:         """
+ 1560:         return configs
+ 1561: 
+ 1562:     def preprocess_mm_configs(
+ 1563:         self,
+ 1564:         m: int,
+ 1565:         n: int,
+ 1566:         k: int,
+ 1567:         configs: list[BaseConfig],
+ 1568:         has_int8_tensor: bool = False,
+ 1569:         scale: float = 1.0,
+ 1570:         exclude: Callable[
+ 1571:             [sympy.Integer, sympy.Integer, sympy.Integer], bool
+ 1572:         ] = lambda m, n, k: False,
+ 1573:         dtype_size: int = 0,
+ 1574:         op_name: str = "mm",  # For preprocessing overrides e.g. on CPU
+ 1575:         **kwargs,
+ 1576:     ) -> Generator[TritonConfig, None, None]:
+ 1577:         configs = self._filter_configs(configs)
+ 1578:         scaled_configs = self._scale_mm_configs(
+ 1579:             m, n, k, configs, scale, has_int8_tensor, exclude
+ 1580:         )
+ 1581: 
+ 1582:         # Filter out configs that require more shared memory than is available.
+ 1583:         # Theoretical upper bound, will over-prune configs. Off by default for maximum
+ 1584:         # performance
+ 1585:         if config.max_autotune_prune_choices_based_on_shared_mem:
+ 1586:             scaled_configs = self._prune_exceeding_max_shared_mem_configs(
+ 1587:                 scaled_configs,
+ 1588:                 dtype_size,
+ 1589:                 kwargs.get("has_sm_layout_conversion", False),
+ 1590:                 kwargs.get("layout_conversion_byte_size", 0),
+ 1591:             )
+ 1592: 
+ 1593:         if config.max_autotune_gemm_search_space == "EXHAUSTIVE":
+ 1594:             scaled_configs = self._prune_reg_spill_configs(scaled_configs)
+ 1595:         return self._finalize_mm_configs(scaled_configs, dtype_size=dtype_size)
+ 1596: 
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/heuristics/template/triton.py#L2047-L2125
+ 2047: class ROCmConfigHeuristic(BaseConfigHeuristic):
+ 2048:     """
+ 2049:     Child class for ROCm specific gemm/flex attention/conv/ configs.
+ 2050:     """
+ 2051: 
+ 2052:     def __init__(self) -> None:
+ 2053:         super().__init__()
+ 2054: 
+ 2055:         self.default_num_stages = get_backend_num_stages()
+ 2056: 
+ 2057:         kpack_choices = [1, 2] if kpack_supported() else [1]
+ 2058:         nonkdim_choices = [0, 16] if mfma_supported() else [0]
+ 2059: 
+ 2060:         self.mm_configs: list[BaseConfig] = [
+ 2061:             ROCmGemmConfig(
+ 2062:                 16, 16, 256, self.default_num_stages, 4, group_m=4, waves_per_eu=2
+ 2063:             ),
+ 2064:             ROCmGemmConfig(32, 16, 256, self.default_num_stages, 4, group_m=4),
+ 2065:             ROCmGemmConfig(
+ 2066:                 32, 32, 16, self.default_num_stages, 4, group_m=8, waves_per_eu=2
+ 2067:             ),
+ 2068:             ROCmGemmConfig(32, 32, 128, self.default_num_stages, 4, group_m=8),
+ 2069:             ROCmGemmConfig(32, 64, 64, self.default_num_stages, 4, group_m=8),
+ 2070:             ROCmGemmConfig(
+ 2071:                 64, 16, 128, self.default_num_stages, 4, group_m=8, waves_per_eu=2
+ 2072:             ),
+ 2073:             ROCmGemmConfig(64, 32, 32, self.default_num_stages, 4, group_m=8),
+ 2074:             ROCmGemmConfig(64, 32, 64, self.default_num_stages, 4, group_m=8),
+ 2075:             ROCmGemmConfig(64, 32, 64, self.default_num_stages, 8, group_m=8),
+ 2076:             ROCmGemmConfig(64, 32, 128, self.default_num_stages, 4, group_m=8),
+ 2077:             ROCmGemmConfig(64, 64, 16, self.default_num_stages, 4, group_m=8),
+ 2078:             ROCmGemmConfig(64, 64, 64, self.default_num_stages, 4, group_m=4),
+ 2079:             ROCmGemmConfig(64, 64, 128, self.default_num_stages, 8, group_m=16),
+ 2080:             ROCmGemmConfig(64, 64, 256, self.default_num_stages, 8, group_m=4),
+ 2081:             ROCmGemmConfig(
+ 2082:                 64, 128, 32, self.default_num_stages, 4, group_m=4, waves_per_eu=2
+ 2083:             ),
+ 2084:             ROCmGemmConfig(64, 128, 32, self.default_num_stages, 8, group_m=8),
+ 2085:             ROCmGemmConfig(64, 128, 64, self.default_num_stages, 8, group_m=4),
+ 2086:             ROCmGemmConfig(64, 128, 128, self.default_num_stages, 8, group_m=4),
+ 2087:             ROCmGemmConfig(128, 32, 32, self.default_num_stages, 4, group_m=8),
+ 2088:             ROCmGemmConfig(128, 32, 64, self.default_num_stages, 4, group_m=8),
+ 2089:             ROCmGemmConfig(
+ 2090:                 128, 64, 32, self.default_num_stages, 4, group_m=8, waves_per_eu=2
+ 2091:             ),
+ 2092:             ROCmGemmConfig(128, 64, 64, self.default_num_stages, 4, group_m=16),
+ 2093:             ROCmGemmConfig(128, 64, 128, self.default_num_stages, 8, group_m=4),
+ 2094:             ROCmGemmConfig(
+ 2095:                 128, 128, 32, self.default_num_stages, 4, group_m=16, waves_per_eu=2
+ 2096:             ),
+ 2097:             ROCmGemmConfig(128, 128, 32, self.default_num_stages, 8, group_m=16),
+ 2098:             ROCmGemmConfig(
+ 2099:                 128, 128, 32, self.default_num_stages, 8, group_m=16, waves_per_eu=2
+ 2100:             ),
+ 2101:             ROCmGemmConfig(128, 128, 64, self.default_num_stages, 4, group_m=16),
+ 2102:             ROCmGemmConfig(128, 128, 64, self.default_num_stages, 8, group_m=8),
+ 2103:             ROCmGemmConfig(128, 128, 128, self.default_num_stages, 8, group_m=16),
+ 2104:             ROCmGemmConfig(
+ 2105:                 128, 256, 32, self.default_num_stages, 4, group_m=16, waves_per_eu=2
+ 2106:             ),
+ 2107:             ROCmGemmConfig(128, 256, 64, self.default_num_stages, 8, group_m=4),
+ 2108:             ROCmGemmConfig(256, 64, 64, self.default_num_stages, 8, group_m=4),
+ 2109:             ROCmGemmConfig(
+ 2110:                 256, 128, 32, self.default_num_stages, 4, group_m=4, waves_per_eu=2
+ 2111:             ),
+ 2112:             ROCmGemmConfig(256, 128, 32, self.default_num_stages, 8, group_m=16),
+ 2113:             ROCmGemmConfig(256, 128, 64, self.default_num_stages, 8, group_m=4),
+ 2114:             ROCmGemmConfig(256, 256, 64, self.default_num_stages, 8, group_m=4),
+ 2115:         ]
+ 2116: 
+ 2117:         # Exhaustive search for mm configs. num_stages is deliberately not an axis
+ 2118:         # here: _filter_configs forces every config to self.default_num_stages, so
+ 2119:         # enumerating it would only produce duplicates that get deduped later.
+ 2120:         self.exhaustive_configs: list[BaseConfig] = [
+ 2121:             ROCmGemmConfig(
+ 2122:                 BLOCK_M,
+ 2123:                 BLOCK_N,
+ 2124:                 BLOCK_K,
+ 2125:                 self.default_num_stages,
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/heuristics/template/triton.py#L2400-L2460
+ 2400:     def _filter_configs(self, configs: list[BaseConfig]) -> list[BaseConfig]:
+ 2401:         """
+ 2402:         ROCm specific filtering
+ 2403:         """
+ 2404:         for c in configs:
+ 2405:             c.num_stages = self.default_num_stages
+ 2406:         return super()._filter_configs(configs)
+ 2407: 
+ 2408:     def _finalize_mm_configs(
+ 2409:         self,
+ 2410:         configs: list[BaseConfig],
+ 2411:         dtype_size: int = 0,
+ 2412:     ) -> Generator[TritonConfig, None, None]:
+ 2413:         """
+ 2414:         Finalizes configs after scaling, applying additional constraints.
+ 2415:         """
+ 2416:         used: OrderedSet[tuple[int | None, ...]] = OrderedSet()
+ 2417: 
+ 2418:         max_mm_configs = config.test_configs.max_mm_configs
+ 2419: 
+ 2420:         for conf in configs:
+ 2421:             # Each warp computes a 16x16 tile = 256 elements
+ 2422:             conf.num_warps = min(conf.num_warps, conf.block_m * conf.block_n // 256)
+ 2423: 
+ 2424:             # Defaults for AMD triton backend kern args if not set
+ 2425:             matrix_instr_nonkdim: int = getattr(conf, "matrix_instr_nonkdim", 16)
+ 2426:             waves_per_eu: int = getattr(conf, "waves_per_eu", 0)
+ 2427:             # Use explicit kpack if set, otherwise determine optimal value based on
+ 2428:             # architecture and BLOCK_K
+ 2429:             explicit_kpack = getattr(conf, "kpack", None)
+ 2430:             kpack: int = explicit_kpack or get_default_kpack(conf.block_k)
+ 2431:             kdim = mfma_kdim(dtype_size, matrix_instr_nonkdim)
+ 2432: 
+ 2433:             # Policy: mfma_kdim returns None for a dtype not in the CDNA MFMA
+ 2434:             # table (e.g. fp64, or an unspecified dtype_size=0). Without the true
+ 2435:             # MFMA K-extent we cannot decide whether a kpack pack underfills the
+ 2436:             # operand, so we skip the kpack underfill check rather than guessing
+ 2437:             # from matrix_instr_nonkdim (which over-prunes small-kdim dtypes).
+ 2438:             if kdim is None:
+ 2439:                 underfills_mfma = False
+ 2440:             else:
+ 2441:                 underfills_mfma = kpack > 1 and conf.block_k < kpack * kdim
+ 2442: 
+ 2443:             # A default kpack that would underfill is dropped to 1
+ 2444:             # so a valid config is emitted instead of being pruned. An explicitly
+ 2445:             # requested kpack that underfills is left to be pruned below.
+ 2446:             if explicit_kpack is None and underfills_mfma:
+ 2447:                 kpack = 1
+ 2448:                 underfills_mfma = False
+ 2449: 
+ 2450:             if matrix_instr_nonkdim != 0 and (
+ 2451:                 conf.block_m % matrix_instr_nonkdim != 0
+ 2452:                 or conf.block_n % matrix_instr_nonkdim != 0
+ 2453:                 or underfills_mfma
+ 2454:             ):
+ 2455:                 #  block_m and block_n must be a multiple of matrix_instr_nonkdim
+ 2456:                 #  an explicitly requested kpack > 1 must supply kpack whole MFMA
+ 2457:                 #  K-steps (kpack * kdim) or packing miscompiles
+ 2458:                 continue
+ 2459: 
+ 2460:             # Construct key for finding duplicate configs
+
+# Source: https://github.com/pytorch/pytorch/blob/1d160556f9829d4c2ea9d5163015ebaf26bc622b/torch/_inductor/heuristics/template/triton.py#L3493-L3770
+ 3493:         self,
+ 3494:         triton_config: TritonConfig,
+ 3495:         m: sympy.Integer | sympy.Symbol,
+ 3496:         n: sympy.Integer | sympy.Symbol,
+ 3497:         k: sympy.Integer | sympy.Symbol,
+ 3498:         out_dtype: torch.dtype,
+ 3499:     ) -> dict[str, Any]:
+ 3500:         """
+ 3501:         Convert triton config to template kwargs.
+ 3502:         Moved from mm_common.mm_options.
+ 3503:         """
+ 3504:         # Calculate EVEN_K symbolic. (It isn't worth guarding on this)
+ 3505:         even_k_symbolic = sympy.Eq(Mod(k, triton_config.kwargs["BLOCK_K"]), 0)
+ 3506:         even_k_symbolic = V.graph.sizevars.statically_known_true(even_k_symbolic)
+ 3507: 
+ 3508:         # Build options dict
+ 3509: 
+ 3510:         options_dict = dict(
+ 3511:             EVEN_K=even_k_symbolic,
+ 3512:             USE_FAST_ACCUM=False,  # Option for _scaled_mm
+ 3513:             ACC_TYPE=self._get_acc_type(out_dtype),
+ 3514:             num_stages=triton_config.num_stages,
+ 3515:             num_warps=triton_config.num_warps,
+ 3516:             **triton_config.kwargs,
+ 3517:         )
+ 3518: 
+ 3519:         # If GROUP_M not specified then default to 8
+ 3520:         if "GROUP_M" not in triton_config.kwargs:
+ 3521:             group_m = triton_config.kwargs.get("GROUP_M", 8)
+ 3522:             options_dict["GROUP_M"] = group_m
+ 3523: 
+ 3524:         return options_dict
+ 3525: 
+ 3526:     @staticmethod
+ 3527:     def _dtype_to_triton(dtype: torch.dtype) -> str:
+ 3528:         """Convert a torch dtype to a triton type string."""
+ 3529:         return triton_type(dtype)
+ 3530: 
+ 3531:     def _get_acc_type(self, dtype: torch.dtype) -> str:
+ 3532:         """
+ 3533:         Get accumulator type for the given dtype.
+ 3534:         Moved from mm_common.acc_type.
+ 3535:         """
+ 3536:         if dtype in (
+ 3537:             torch.float16,
+ 3538:             torch.bfloat16,
+ 3539:             torch.float8_e4m3fnuz,
+ 3540:             torch.float8_e4m3fn,
+ 3541:         ):
+ 3542:             return "tl.float32"
+ 3543:         return self._dtype_to_triton(dtype)
+ 3544: 
+ 3545: 
+ 3546: # INT8 specific mixin to filter correctly
+ 3547: class INT8MMTemplateConfigMixin(MMTemplateConfigMixin):
+ 3548:     """
+ 3549:     Ensure that we feed in has_int8_tensor=True
+ 3550:     """
+ 3551: 
+ 3552:     def __init__(self) -> None:
+ 3553:         super().__init__()
+ 3554:         self.has_int8_tensor = True
+ 3555: 
+ 3556: 
+ 3557: # MMPlusMM specific mixin to avoid running _scale_mm_configs
+ 3558: class MMPlusMMTemplateConfigMixin(MMTemplateConfigMixin):
+ 3559:     """
+ 3560:     Ensure that _should_scale_configs is False
+ 3561:     """
+ 3562: 
+ 3563:     # TODO(coconutruben): remove this once all tests work
+ 3564:     # with proper scaling on mm_plus_mm
+ 3565:     def __init__(self) -> None:
+ 3566:         super().__init__()
+ 3567:         self.should_scale_configs = False
+ 3568: 
+ 3569:     def preprocess_mm_configs(
+ 3570:         self,
+ 3571:         m: int,
+ 3572:         n: int,
+ 3573:         k: int,
+ 3574:         configs: list[BaseConfig],
+ 3575:         has_int8_tensor: bool = False,
+ 3576:         scale: float = 1.0,
+ 3577:         exclude: Callable[
+ 3578:             [sympy.Integer, sympy.Integer, sympy.Integer], bool
+ 3579:         ] = lambda m, n, k: False,
+ 3580:         dtype_size: int = 0,
+ 3581:         op_name: str = "mm",
+ 3582:         **kwargs,
+ 3583:     ) -> Generator[TritonConfig, None, None]:
+ 3584:         configs = [
+ 3585:             c for c in configs if V.graph.sizevars.statically_known_lt(c.block_k, k)
+ 3586:         ]
+ 3587:         return super().preprocess_mm_configs(
+ 3588:             m,
+ 3589:             n,
+ 3590:             k,
+ 3591:             configs=configs,
+ 3592:             has_int8_tensor=has_int8_tensor,
+ 3593:             scale=scale,
+ 3594:             exclude=exclude,
+ 3595:             dtype_size=dtype_size,
+ 3596:             op_name=op_name,
+ 3597:             **kwargs,
+ 3598:         )
+ 3599: 
+ 3600:     def _get_template_configs_impl(
+ 3601:         self,
+ 3602:         kernel_inputs: KernelInputs,
+ 3603:         op_name: str,
+ 3604:         **kwargs,
+ 3605:     ) -> Generator[dict[str, Any], None, None]:
+ 3606:         if not isinstance(kernel_inputs, MMKernelInputs):
+ 3607:             raise AssertionError("Expect MMKernelInputs")
+ 3608:         m, n, k = kernel_inputs.mnk_symbolic()
+ 3609:         for template_kwargs in super()._get_template_configs_impl(
+ 3610:             kernel_inputs, op_name, **kwargs
+ 3611:         ):
+ 3612:             # Apply BLOCK_K constraint specific to mm_plus_mm
+ 3613:             # see https://github.com/triton-lang/triton/issues/1298
+ 3614:             # BLOCK_K = K causes llvm error
+ 3615:             if V.graph.sizevars.statically_known_lt(
+ 3616:                 template_kwargs.get("BLOCK_K", k), k
+ 3617:             ):
+ 3618:                 yield template_kwargs
+ 3619: 
+ 3620: 
+ 3621: class TMAWorkspaceMixin(MMTemplateConfigMixin):
+ 3622:     """
+ 3623:     Small mixin to ensure that the workspace arg is correct for TMA
+ 3624:     and TMA specific filtering can happen.
+ 3625:     """
+ 3626: 
+ 3627:     def get_extra_kwargs(
+ 3628:         self,
+ 3629:         kernel_inputs: KernelInputs,
+ 3630:         op_name: str,
+ 3631:     ) -> dict[str, Any]:
+ 3632:         kwargs = super().get_extra_kwargs(kernel_inputs, op_name)
+ 3633:         kwargs["workspace_arg"] = get_tma_workspace_arg(
+ 3634:             num_tma_descriptors=2,
+ 3635:             device=kernel_inputs.device(),
+ 3636:         )
+ 3637:         return kwargs
+ 3638: 
+ 3639:     # pyrefly: ignore [bad-override]
+ 3640:     def _filter_configs(self, configs: list[BaseConfig]) -> list[BaseConfig]:
+ 3641:         """
+ 3642:         TMA specific filtering, as num_warps=2 not safe for TMA
+ 3643:         """
+ 3644:         configs = [c for c in configs if c.num_warps != 2]
+ 3645:         return super()._filter_configs(configs)
+ 3646: 
+ 3647: 
+ 3648: def get_shared_memory_checker_opts(op_name: str, dtype_size: int):
+ 3649:     return {
+ 3650:         "has_sm_layout_conversion": True,
+ 3651:         # addmm requires the acc dtype for layout conversion due to adding bias
+ 3652:         # mm just input dtype
+ 3653:         "layout_conversion_byte_size": 4 if op_name == "addmm" else dtype_size,
+ 3654:     }
+ 3655: 
+ 3656: 
+ 3657: # TMA-specific mixin for TMA templates
+ 3658: class TMATemplateConfigMixin(TMAWorkspaceMixin, MMTemplateConfigMixin):
+ 3659:     """
+ 3660:     TMA-specific mixin that uses persistent configs and adds TMA options.
+ 3661:     This inherits from MMTemplateConfigMixin and overrides config generation.
+ 3662: 
+ 3663:     ``ROCmPersistentTDMTemplateConfigHeuristic`` feeds the same Jinja template
+ 3664:     with deliberately different probes (unit-stride row-majorness, stable
+ 3665:     descriptor API, no workspace). Keep both in sync when adding a variable.
+ 3666:     """
+ 3667: 
+ 3668:     def _get_template_configs_impl(
+ 3669:         self,
+ 3670:         kernel_inputs: KernelInputs,
+ 3671:         op_name: str,
+ 3672:         **kwargs,
+ 3673:     ) -> Generator[dict[str, Any], None, None]:
+ 3674:         """
+ 3675:         Generate TMA template configs by calling super and adding TMA-specific options.
+ 3676:         """
+ 3677:         if not isinstance(kernel_inputs, MMKernelInputs):
+ 3678:             raise AssertionError("TMATemplateConfigMixin requires MMKernelInputs")
+ 3679:         mat1, mat2 = kernel_inputs.mat1mat2()
+ 3680: 
+ 3681:         def _row_major(node) -> bool:
+ 3682:             # TMA needs the contiguous dim last. Use tma_inner_dim, as
+ 3683:             # can_use_tma does -- deriving it separately here is how a [1, K]
+ 3684:             # operand ended up transposed. Unlike can_use_tma, resolve backed
+ 3685:             # symbols to hints first: its XPU path only checks the last
+ 3686:             # stride's hint, so raw strides could fail the assert below. On
+ 3687:             # CUDA the two can't disagree, since can_use_tma rejects a symbolic
+ 3688:             # outer stride whose hint is 1 as unaligned.
+ 3689:             stride = [
+ 3690:                 V.graph.sizevars.replace_backed_symbols_with_hints(st)
+ 3691:                 for st in node.layout.stride
+ 3692:             ]
+ 3693:             inner = tma_inner_dim(stride)
+ 3694:             if inner is None:
+ 3695:                 raise AssertionError(
+ 3696:                     f"host-side TMA: expected exactly one stride-1 dim, got {stride}"
+ 3697:                 )
+ 3698:             return inner == len(stride) - 1
+ 3699: 
+ 3700:         tma_opts = {
+ 3701:             "A_ROW_MAJOR": _row_major(mat1),
+ 3702:             "B_ROW_MAJOR": _row_major(mat2),
+ 3703:             "NUM_SMS": get_num_sms(),
+ 3704:             "TMA_SIZE": TMA_DESCRIPTOR_SIZE,
+ 3705:             "TMA_EXPERIMENTAL_API": not has_triton_stable_tma_api(),
+ 3706:             "tma_store": config.triton.enable_template_tma_store,
+ 3707:             "tma_load_for_template_epilogue": config.triton.enable_tma_load_for_template_epilogue,
+ 3708:             "transpose_discontiguous_tensor_descriptors_override": True,
+ 3709:         }
+ 3710: 
+ 3711:         # Get base template configs from superclass
+ 3712:         for template_kwargs in super()._get_template_configs_impl(
+ 3713:             kernel_inputs,
+ 3714:             op_name,
+ 3715:             **get_shared_memory_checker_opts(
+ 3716:                 op_name, dtype_size=kernel_inputs.dtype().itemsize
+ 3717:             ),
+ 3718:         ):
+ 3719:             yield {**template_kwargs, **tma_opts}
+ 3720: 
+ 3721: 
+ 3722: # TMA mixins for Blackwell templates
+ 3723: class BlackwellTMATemplateConfigMixin(TMATemplateConfigMixin):
+ 3724:     """Config mixin for the Blackwell persistent-TMA GEMM template.
+ 3725: 
+ 3726:     Generates the fb-triton autoWS (meta-WS) config sweep and prunes the
+ 3727:     combinations the lowering cannot support before they reach codegen.
+ 3728:     """
+ 3729: 
+ 3730:     @staticmethod
+ 3731:     def _supports_mma_layout(
+ 3732:         dtype: torch.dtype,
+ 3733:         allow_tf32: bool,
+ 3734:         template_kwargs: dict[str, Any],
+ 3735:     ) -> bool:
+ 3736:         return blackwell_tma_mma_layout_supported(
+ 3737:             dtype,
+ 3738:             allow_tf32,
+ 3739:             template_kwargs["A_ROW_MAJOR"],
+ 3740:             template_kwargs["BLOCK_M"],
+ 3741:         )
+ 3742: 
+ 3743:     def _get_template_configs_impl(
+ 3744:         self,
+ 3745:         kernel_inputs: KernelInputs,
+ 3746:         op_name: str,
+ 3747:         **kwargs,
+ 3748:     ) -> Generator[dict[str, Any], None, None]:
+ 3749:         """
+ 3750:         Generate TMA template configs by calling super and adding TMA-specific options.
+ 3751:         """
+ 3752:         if not isinstance(kernel_inputs, MMKernelInputs):
+ 3753:             raise AssertionError("Blackwell GEMM requires MMKernelInputs")
+ 3754:         _, mat2 = kernel_inputs.mat1mat2()
+ 3755:         element_size = mat2.get_dtype().itemsize
+ 3756:         allow_tf32 = self._allow_tf32(kernel_inputs)
+ 3757: 
+ 3758:         # Get base template configs from superclass
+ 3759:         for template_kwargs in super()._get_template_configs_impl(
+ 3760:             kernel_inputs,
+ 3761:             op_name,
+ 3762:             **kwargs,
+ 3763:         ):
+ 3764:             if not self._supports_mma_layout(
+ 3765:                 kernel_inputs.dtype(), allow_tf32, template_kwargs
+ 3766:             ):
+ 3767:                 continue
+ 3768:             use_meta_ws = template_kwargs.get("USE_META_WS", False)
+ 3769:             # autoWS configs come from a full sweep; drop combos the lowering
+ 3770:             # does not support so no invalid config reaches codegen.
+

@@ -7,6 +7,7 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | `11.05` | — | [第 11 章](11-kernel-engineering-and-triton/README.md) | [Triton / CUTLASS Kernel 模板与自动调优深化：Inductor max_autotune GEMM Epilogue 模板、Mix-Order Reduction 与多架构调优边界](11-kernel-engineering-and-triton/05-inductor-templates-mix-order-and-autotuning/README.md) |
 | 2026-12-21 | `04.11` | — | [第 4 章](04-inference-serving/README.md) | [面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享：如何同时解决跨沙箱侧信道隔离、工具等待期 TTL 保留与上下文局部失效后的 KV 复用？](04-inference-serving/11-agent-sandbox-tool-use-kv-isolation/README.md) |
 | 2026-12-18 | `03.04` | — | [第 3 章](03-compiler-runtime-and-memory/README.md) | [torch.compile（Inductor 后端）怎样通过 Symbolic Shapes 符号推导、Scheduler 融合与 Triton 索引下降处理动态形状，又如何用 CUDAGraphTrees 划出捕获与显存边界？](03-compiler-runtime-and-memory/04-inductor-symbolic-shapes-and-cudagraph-trees/README.md) |
 | 2026-12-17 | `04.10` | — | [第 4 章](04-inference-serving/README.md) | [多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](04-inference-serving/10-tree-speculative-and-agentic-scheduling/README.md) |
