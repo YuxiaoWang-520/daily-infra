@@ -1,0 +1,16 @@
+test_can_admit_prefetch_physical_and_idle_bypass (test_answers.TestBackfillIsolation) ... ok
+test_can_admit_prefetch_watermark_and_admitted (test_answers.TestBackfillIsolation) ... ok
+test_gated_backfill_protects_hot_l1_and_high_priority_latency (test_answers.TestBackfillIsolation) ... ok
+test_mooncake_promotion_gates_and_cap_boundary (test_answers.TestBackfillIsolation) ... ok
+test_cross_engine_salt_orthogonality_and_boundaries (test_answers.TestNamespaceAndSaltedHashing) ... ok
+test_scoped_keys_prevent_delimiter_collision (test_answers.TestNamespaceAndSaltedHashing) ... ok
+test_validate_tenant_id_rules (test_answers.TestNamespaceAndSaltedHashing) ... ok
+test_hamilton_largest_remainder_exact_sum_and_tie_break (test_answers.TestQuotaScalingAndPoolIsolation) ... ok
+test_isolated_lru_and_mooncake_protect_steady_tenant (test_answers.TestQuotaScalingAndPoolIsolation) ... ok
+test_pool_edge_cases_get_dup_oversized_and_account_guards (test_answers.TestQuotaScalingAndPoolIsolation) ... ok
+test_quota_scaling_edge_cases (test_answers.TestQuotaScalingAndPoolIsolation) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.001s
+
+OK
