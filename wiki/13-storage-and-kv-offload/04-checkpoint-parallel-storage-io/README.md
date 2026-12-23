@@ -15,7 +15,7 @@ source_checked_at: "2026-12-10T11:03:00+08:00，固定 pytorch/pytorch (4892050d
 
 <!-- textbook-nav -->
 > 所属章节：[第 13 章：AI 存储系统与分级 KV Offload](../README.md) ｜ 本节编号：`13.04` ｜ 发布日期：`2026-12-10`
-> 上一节：[13.03 训练数据集分布式缓存](../03-training-dataset-distributed-cache/README.md) ｜ 下一节：无（第 13 章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[13.03 训练数据集分布式缓存](../03-training-dataset-distributed-cache/README.md) ｜ 下一节：[13.05 分布式 KV 池与 Agentic 沙箱全局编排](../05-distributed-kv-agent-sandbox-orchestration/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：在千卡至万卡同步训练中，单次保存数十 TiB Checkpoint 的成败取决于存储底层与并行布局的四个协同点：**① 消解元数据风暴与未对齐锁冲突**——PyTorch DCP／ByteCheckpoint 通过 `single_file_per_rank=True` 按 LPT 贪心分桶把每个 Rank 的零散张量聚合成少数顺序大文件，并在 Lustre／CPFS 下对单进程私有文件采用 `stripe_count=1`（或在共享大文件下严格对齐 `stripe_size` 倍数）消除 **LDLM 范围锁乒乓**；**② 消除张量视图写放大与 DP 写入倾斜**——复制子切片前必须校验 `tensor.nbytes != tensor.untyped_storage().nbytes()` 并克隆，否则视图会把整块底层 Storage 写入磁盘；跨数据并行副本需采用 **Worst-Fit 贪心去重**而非全丢给 Rank 0；**③ 针对存储后端匹配异步协议栈**——对象存储（S3／OSS）必须满足单 Part `5 MiB`—`5 GiB`、总计 $\le 10{,}000$ 片的硬上限并靠哈希前缀打散避开单分区 `3,500 PUT/s` 限流；DeepSeek 3FS 则通过共享内存环 **USRBIO** 绕开内核 FUSE 自旋锁与同文件并发写限制，以 `PioV::chunkIo` + CRAQ 链式并发达到单节点 `> 10 GiB/s`；**④ 用极值统计约束异步背压与 ETTR**——因为全局提交点（`.metadata.tmp` 经 `os.fsync()` + `rename()` 原子生效）必须等待最慢 Rank（$T_{\text{save}} = \max_{r} T_r$），集群规模一放大，哪怕 `1%` 的慢盘／拥塞抖动也会把中位保存时间拉到单 Rank 长尾区，一旦超过保存周期就会引发异步背压阻塞并直接压垮集群有效训练时间（ETTR）。
 

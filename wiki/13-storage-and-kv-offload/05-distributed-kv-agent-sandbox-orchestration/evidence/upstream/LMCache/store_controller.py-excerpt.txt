@@ -1,0 +1,39 @@
+    def _submit_queued(self) -> None:
+        """Submit queued groups, oldest first, while under the budget. Keys
+        deleted since the last round are skipped by ``reserve_read``."""
+        self._release_lapsed_budget()
+        while self._queued and not self._over_budget():
+            group = self._queued.popleft()
+            self._queued_keys.difference_update(group)
+            self._submit_store_for_single_shape(group)
+
+    def _release_lapsed_budget(self) -> None:
+        """Stop counting stores whose read locks have lapsed."""
+        now = time.monotonic()
+        while self._budget_deadlines:
+            task_key, deadline = next(iter(self._budget_deadlines.items()))
+            if deadline > now:
+                break
+            del self._budget_deadlines[task_key]
+            self._release_budget(self._in_flight_tasks[task_key])
+
+    def _release_budget(self, task: InFlightStoreTask) -> None:
+        """Stop counting ``task``'s read-locked objects against the budget."""
+        for key in task.read_locked_keys:
+            holders, size = self._locked_objects.pop(key)
+            if holders > 1:
+                self._locked_objects[key] = (holders - 1, size)
+            else:
+                self._in_flight_bytes -= size
+
+    def _over_budget(self) -> bool:
+        """Whether in-flight stores already read-lock the whole budget."""
+        cfg = self._eviction_config
+        if cfg is None or cfg.eviction_policy == "noop" or self._in_flight_bytes == 0:
+            # Nothing in flight: let one group go even if it alone is larger.
+            return False
+        _, total_bytes = self._l1_manager.get_memory_usage()
+        budget = total_bytes * cfg.trigger_watermark * (1 - cfg.eviction_ratio)
+        return self._in_flight_bytes >= budget
+
+    def _submit_store_for_single_shape(self, keys: list[ObjectKey]) -> None:

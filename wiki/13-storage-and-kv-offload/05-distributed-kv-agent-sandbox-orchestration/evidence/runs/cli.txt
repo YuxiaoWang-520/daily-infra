@@ -1,0 +1,151 @@
+{
+  "salt_isolation": {
+    "vllm_shared_blocks": 0,
+    "sglang_shared_blocks": 0,
+    "vllm_block0_a": "b3919b80dafa8358",
+    "vllm_block0_b": "837d9386b5f462fe"
+  },
+  "hamilton_scaling": {
+    "capacity_bytes": 104857600,
+    "requested": {
+      "tenant_a": 73400320,
+      "tenant_b": 41943040,
+      "tenant_c": 31457280
+    },
+    "effective": {
+      "tenant_c": 22469486,
+      "tenant_b": 29959314,
+      "tenant_a": 52428800
+    },
+    "sum_effective": 104857600
+  },
+  "exercise_1_pool_isolation": {
+    "global_lru": {
+      "resident_keys": {
+        "tenant_agent": 4,
+        "tenant_burst": 24,
+        "tenant_unknown": 4
+      },
+      "resident_bytes": {
+        "tenant_agent": 16777216,
+        "tenant_burst": 100663296,
+        "tenant_unknown": 16777216
+      },
+      "evictions": {
+        "tenant_agent": 8
+      }
+    },
+    "lmcache_boot_exempt": {
+      "resident_keys": {
+        "tenant_agent": 12,
+        "tenant_burst": 8,
+        "tenant_unknown": 4
+      },
+      "resident_bytes": {
+        "tenant_agent": 50331648,
+        "tenant_burst": 33554432,
+        "tenant_unknown": 16777216
+      },
+      "evictions": {
+        "tenant_burst": 16
+      }
+    },
+    "lmcache_armed": {
+      "resident_keys": {
+        "tenant_agent": 12,
+        "tenant_burst": 8
+      },
+      "resident_bytes": {
+        "tenant_agent": 50331648,
+        "tenant_burst": 33554432
+      },
+      "evictions": {
+        "tenant_burst": 16,
+        "tenant_unknown": 4
+      }
+    },
+    "mooncake_quota_policy": {
+      "effective_quotas": {
+        "tenant_agent": 67108864,
+        "tenant_burst": 33554432
+      },
+      "resident_keys": {
+        "tenant_agent": 12,
+        "tenant_burst": 4
+      },
+      "charged_bytes": {
+        "tenant_agent": 50331648,
+        "tenant_burst": 16777216
+      },
+      "rejected": {
+        "tenant_burst": 16,
+        "tenant_unknown": 4
+      },
+      "evicted": {
+        "tenant_burst": 4
+      }
+    }
+  },
+  "exercise_2_backfill_isolation": {
+    "unbounded_fifo": {
+      "mode": "unbounded_fifo",
+      "hot_l1_retained_bytes": 0,
+      "hot_l1_evicted_bytes": 167772160,
+      "write_rejections": 6,
+      "high_priority_latencies": [
+        7,
+        7
+      ],
+      "high_priority_max_latency": 7,
+      "normal_priority_latencies": [
+        7,
+        7,
+        14
+      ]
+    },
+    "lmcache_gated": {
+      "mode": "lmcache_gated",
+      "hot_l1_retained_bytes": 167772160,
+      "hot_l1_evicted_bytes": 0,
+      "write_rejections": 0,
+      "high_priority_latencies": [
+        1,
+        1
+      ],
+      "high_priority_max_latency": 1,
+      "normal_priority_latencies": [
+        7,
+        14,
+        21
+      ]
+    },
+    "mooncake_promotion_normal_dram": {
+      "admitted": [
+        "hot_sys_0",
+        "hot_sys_1"
+      ],
+      "rejected_frequency": [
+        "cold_scan_0"
+      ],
+      "rejected_watermark": [],
+      "rejected_cap": [],
+      "heartbeat_batches": [
+        [
+          "hot_sys_0"
+        ],
+        [
+          "hot_sys_1"
+        ]
+      ]
+    },
+    "mooncake_promotion_high_dram": {
+      "admitted": [],
+      "rejected_frequency": [],
+      "rejected_watermark": [
+        "hot_sys_0"
+      ],
+      "rejected_cap": [],
+      "heartbeat_batches": []
+    }
+  }
+}

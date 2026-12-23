@@ -1,0 +1,408 @@
+// Memory eviction's ties to this service: memory replicas are what it takes,
+// and the reclaimer that takes them follows the HA and offload settings.
+struct MasterService::MemoryEviction {
+    enum class ReplicaKind { kMemory, kKvcsDfs };
+
+    // A completed memory replica nobody holds may go, except a managed
+    // weight's. A soft-pinned object gives its memory only to make up a
+    // round's minimum, and only when soft pins may be evicted at all.
+    class Policy final : public eviction::EvictionPolicy {
+       public:
+        Policy(const MasterService& service, bool allow_soft_pinned,
+               ReplicaKind kind = ReplicaKind::kMemory)
+            : service_(service),
+              allow_soft_pinned_(allow_soft_pinned),
+              kind_(kind) {}
+
+        bool SupportsParallel() const override { return true; }
+
+        tl::expected<eviction::Plan, eviction::SkipReason> Decide(
+            const eviction::Candidate& candidate) const override {
+            // A managed weight leaves memory only through its manager.
+            const ObjectMetadata& metadata = candidate.metadata();
+            if (metadata.IsGrouped() &&
+                service_.weight_manager_.IsManagedGroup(metadata.group_id)) {
+                return tl::make_unexpected(
+                    eviction::SkipReason::kExternalEvict);
+            }
+            const auto kind_control = service_.KindEvictControl(metadata);
+            if (kind_control == KVCacheEvictControl::PROTECT) {
+                return tl::make_unexpected(
+                    eviction::SkipReason::kKindProtected);
+            }
+            if (kind_control == KVCacheEvictControl::DEFER &&
+                !candidate.fallback) {
+                return tl::make_unexpected(eviction::SkipReason::kDeferred);
+            }
+            if (service_.IsSoftPinActive(candidate.object, candidate.now)) {
+                if (!allow_soft_pinned_) {
+                    return tl::make_unexpected(
+                        eviction::SkipReason::kSoftPinned);
+                }
+                if (!candidate.fallback) {
+                    return tl::make_unexpected(eviction::SkipReason::kDeferred);
+                }
+            }
+            eviction::Plan plan;
+            for (const Replica& replica : metadata.GetAllReplicas()) {
+                const bool evictable =
+                    kind_ == ReplicaKind::kMemory
+                        ? service_.IsEvictableMemoryReplica(replica)
+                        : replica.is_dfs_replica() && replica.is_completed();
+                if (evictable) {
+                    plan.release.push_back(replica.id());
+                }
+            }
+            if (plan.release.empty()) {
+                return tl::make_unexpected(
+                    eviction::SkipReason::kNothingToRelease);
+            }
+            return plan;
+        }
+
+       private:
+        const MasterService& service_;
+        const bool allow_soft_pinned_;
+        const ReplicaKind kind_;
+PromotionQueueResult MasterService::TryPushPromotionQueue(
+    const ObjectIdentity& object_id, bool record_candidate, bool force) {
+    if (!force && (!promotion_on_hit_ || !promotion_sketch_)) {
+        return PromotionQueueResult::kDisabled;
+    }
+    const auto& key = object_id.user_key;
+    const auto admission_key = object_id.tenant_id.MakeScopedKey(key);
+
+    // Frequency gate: bump and compare against the threshold. The sketch
+    // returns uint8_t (saturating at 255); promotion_admission_threshold_
+    // is clamped into [1, 255] at config parse time (see master.cpp), so
+    // direct comparison is well-defined and threshold=0 (which would
+    // bypass the gate entirely since freq is uint8_t) cannot reach here.
+    const uint8_t freq = force ? std::numeric_limits<uint8_t>::max()
+                               : promotion_sketch_->increment(admission_key);
+    if (!force && freq < promotion_admission_threshold_) {
+        MasterMetricManager::instance().inc_promotion_rejected_frequency();
+        return PromotionQueueResult::kFrequencyRejected;
+    }
+
+    // Watermark gate: don't promote if DRAM is already under eviction
+    // pressure. The check is best-effort (state can change between this
+    // sample and the actual allocation in PromotionAllocStart).
+    const double used_ratio = segment_pool_.GetMemoryUsage().used_ratio();
+    if (used_ratio >= eviction_high_watermark_ratio_) {
+        MasterMetricManager::instance().inc_promotion_rejected_watermark();
+        if (record_candidate && !force) {
+            MetadataAccessorRW accessor(this, object_id);
+            if (accessor.Exists()) {
+                promotion_candidates_.RecordLocked(
+                    object_id.tenant_id, key, accessor.GetState(), freq,
+                    PromotionCandidateReason::kWatermark, ErrorCode::OK);
+            }
+        }
+        return PromotionQueueResult::kWatermarkRejected;
+    }
+
+    // Acquire a fresh RW accessor for dedup, refcnt-pin, and task
+    // record. Safe to call here because GetReplicaList has already released
+    // its RO accessor.
+    MetadataAccessorRW accessor(this, object_id);
+    if (!accessor.Exists()) {
+        VLOG(1) << "promotion_rejected key=" << key
+                << " reason=not_found force=" << force;
+        return PromotionQueueResult::kNotFound;
+    }
+    auto& metadata = accessor.Get();
+    auto& state = accessor.GetState();
+
+    // A primary Put/Upsert owns all PROCESSING replicas while the object is
+    // processing. Promotion must not establish a second owner.
+    if (accessor.InProcessing()) {
+        promotion_candidates_.EraseLocked(object_id.tenant_id, key, state);
+        VLOG(1) << "promotion_rejected key=" << key
+                << " reason=primary_write_in_flight force=" << force;
+        return PromotionQueueResult::kAlreadyInFlight;
+    }
+
+    // Dedup: don't queue twice if a promotion is already in flight or if a
+    // MEMORY replica has appeared since GetReplicaList observed only-disk.
+    if (auto* promotion_task = state.promotion_task()) {
+        // A read hit an already in-flight promotion: re-mark the queued
+        // entry's recency so the next heartbeat delivers it ahead of stale
+        // admissions. No-op if the heartbeat already took the entry (the
+        // promotion is executing) or the holder's mailbox is gone.
+        local_ssd_task_dispatcher_.TouchPromotion(promotion_task->holder_id,
+                                                  object_id.tenant_id, key);
+        promotion_candidates_.EraseLocked(object_id.tenant_id, key, state);
+        VLOG(1) << "promotion_rejected key=" << key
+                << " reason=promotion_in_flight force=" << force;
+        return PromotionQueueResult::kAlreadyInFlight;
+    }
+    if (metadata.HasReplica(&Replica::fn_is_memory_replica)) {
+        promotion_candidates_.EraseLocked(object_id.tenant_id, key, state);
+        return PromotionQueueResult::kMemoryReplicaPresent;
+    }
+
+    // Find the LOCAL_DISK source replica.
+    Replica* source = nullptr;
+    metadata.VisitReplicas(&Replica::fn_is_local_disk_replica,
+                           [&source](Replica& r) {
+                               if (source == nullptr) source = &r;
+                           });
+    if (source == nullptr) {
+        promotion_candidates_.EraseLocked(object_id.tenant_id, key, state);
+        return PromotionQueueResult::kNoLocalDiskSource;
+    }
+
+    // Cap gate: read the cluster-wide in-flight count. Soft cap — a
+    // benign TOCTOU race between this load and the emplace below can let
+    // a few extra tasks slip in, but the key's lock already
+    // serializes inserts on one key and the dedup gate above prevents
+    // duplicate work, so the worst case is N concurrent inserters across
+    // distinct keys each admitting one extra task. Atomic load is
+    // relaxed because the value is purely advisory.
+    if (promotion_in_flight_.load(std::memory_order_relaxed) >=
+        promotion_queue_limit_) {
+        MasterMetricManager::instance().inc_promotion_rejected_cap();
+        if (record_candidate && !force) {
+            promotion_candidates_.RecordLocked(
+                object_id.tenant_id, key, state, freq,
+                PromotionCandidateReason::kQueueCap, ErrorCode::OK);
+        }
+        return PromotionQueueResult::kQueueCapRejected;
+    }
+
+    // Pin the source replica; auto-unpins on early return if enqueue fails.
+    ReplicaPin source_pin = source->Pin();
+    const uint64_t object_size =
+        source->get_descriptor().get_local_disk_descriptor().object_size;
+
+    // Try to enqueue on the holder client. On failure, source_pin releases on
+    // scope exit.
+    auto push_result = PushPromotionQueue(object_id, *source);
+    if (!push_result) {
+        VLOG(1) << "promotion_push_failed key=" << key
+                << " error=" << push_result.error();
+        if (push_result.error() == ErrorCode::OBJECT_ALREADY_EXISTS) {
+            promotion_candidates_.EraseLocked(object_id.tenant_id, key, state);
+            return PromotionQueueResult::kAlreadyInFlight;
+        }
+        if (push_result.error() == ErrorCode::SEGMENT_NOT_FOUND ||
+            push_result.error() == ErrorCode::INVALID_PARAMS) {
+            promotion_candidates_.EraseLocked(object_id.tenant_id, key, state);
+            return PromotionQueueResult::kNoLocalDiskSource;
+        }
+        if (record_candidate && !force) {
+            promotion_candidates_.RecordLocked(
+                object_id.tenant_id, key, state, freq,
+                PromotionCandidateReason::kPushFailed, push_result.error());
+        }
+        return PromotionQueueResult::kPushFailed;
+    }
+
+    // Capture the holder client_id so NotifyPromotionSuccess can reject
+    // calls from other clients. PushPromotionQueue already validated
+    // get_local_disk_client_id() returns a value, so .value() is safe.
+    const UUID holder_id = source->get_local_disk_client_id().value();
+
+    // Record the in-flight task. alloc_id is filled in by
+    // PromotionAllocStart once the new MEMORY replica is staged.
+    // Propagate the execution-failure count across the candidate's
+    // consumption so NotifyPromotionFailure can bound self-sustaining
+    // execution-failure cycles; an absent candidate means a fresh chain (0).
+    const uint32_t execution_failures =
+        promotion_candidates_.ConsumeLocked(object_id.tenant_id, key, state);
+    state.EmplacePromotionTask({
+        .source_id = source->id(),
+        .alloc_id = 0,
+        .object_size = object_size,
+        .start_time = std::chrono::system_clock::now(),
+        .holder_id = holder_id,
+        .execution_failures = execution_failures,
+        .source_pin = std::move(source_pin),
+    });
+    promotion_in_flight_.fetch_add(1, std::memory_order_relaxed);
+    MasterMetricManager::instance().inc_promotion_in_flight();
+    MasterMetricManager::instance().inc_promotion_admitted();
+    VLOG(1) << "promotion_queued key=" << key << " size=" << object_size;
+    return PromotionQueueResult::kQueued;
+}
+
+auto MasterService::RegisterPrefetchTask(const UUID& client_id,
+                                         const std::string& key,
+                                         const TenantId& tenant_id)
+    -> tl::expected<void, ErrorCode> {
+    auto serving_guard = client_sessions_.TryAcquireServingSession(client_id);
+    if (!serving_guard) {
+        return tl::make_unexpected(ErrorCode::UNAVAILABLE_IN_CURRENT_STATUS);
+    }
+    std::shared_lock<std::shared_mutex> shared_lock(master_state_mutex_);
+    const auto object_id = MakeObjectIdentityForRequest(key, tenant_id);
+    MetadataAccessorRW accessor(this, object_id);
+    if (!accessor.Exists()) {
+        return tl::make_unexpected(ErrorCode::OBJECT_NOT_FOUND);
+    }
+    auto& metadata = accessor.Get();
+
+    // A primary Put/Upsert owns all PROCESSING replicas while the object is
+    // processing. Prefetch promotion must not establish a second owner.
+    if (accessor.InProcessing()) {
+        return tl::make_unexpected(ErrorCode::REPLICA_IS_NOT_READY);
+    }
+
+    // Already resident or already in flight (either a prefetch task or a
+    // promotion-on-hit task): a normal outcome for best-effort prefetch,
+    // reported distinctly so the caller can skip silently instead of
+    // running the promotion chain into a guaranteed failure.
+    if (metadata.HasReplica(&Replica::fn_is_memory_replica) ||
+        accessor.GetState().promotion_task()) {
+        return tl::make_unexpected(ErrorCode::PROMOTION_ALREADY_EXISTS);
+    }
+
+    // Find a COMPLETE LOCAL_DISK source replica. A still-PROCESSING disk
+    // replica (offload in flight) is not readable yet.
+    Replica* source = nullptr;
+    metadata.VisitReplicas(&Replica::fn_is_local_disk_replica,
+                           [&source](Replica& r) {
+                               if (source == nullptr && r.is_completed()) {
+                                   source = &r;
+                               }
+                           });
+    if (source == nullptr) {
+        return tl::make_unexpected(ErrorCode::REPLICA_IS_NOT_READY);
+    }
+
+    // Holder-only gate, mirroring PromotionAllocStart: the client executing
+    // the promotion must own the source LOCAL_DISK replica.
+    auto holder_id = source->get_local_disk_client_id();
+    if (!holder_id.has_value() || holder_id.value() != client_id) {
+        return tl::make_unexpected(ErrorCode::INVALID_PARAMS);
+    }
+
+    // Shared cap with promotion-on-hit (advisory TOCTOU, same as the
+    // admission path's soft cap).
+    if (promotion_in_flight_.load(std::memory_order_relaxed) >=
+        promotion_queue_limit_) {
+        return tl::make_unexpected(ErrorCode::KEYS_ULTRA_LIMIT);
+    }
+
+    // Pin the source replica, then record the in-flight task. alloc_id is
+    // filled in by PromotionAllocStart once the new MEMORY replica is
+    // staged. No promotion mailbox push: the prefetch caller drives the
+    // execution chain directly.
+    //
+    // Propagate the execution-failure count across the candidate's
+    // consumption, same contract as TryPushPromotionQueue: without it a
+    // persistently failing hot key would cycle prefetch -> fail -> on-hit
+    // retry -> re-record -> prefetch with the breaker reset to zero every
+    // time a probe re-triggers.
+    const uint64_t object_size =
+        source->get_descriptor().get_local_disk_descriptor().object_size;
+    const uint32_t execution_failures = promotion_candidates_.ConsumeLocked(
+        object_id.tenant_id, object_id.user_key, accessor.GetState());
+    accessor.GetState().EmplacePromotionTask({
+        .source_id = source->id(),
+        .alloc_id = 0,
+        .object_size = object_size,
+        .start_time = std::chrono::system_clock::now(),
+        .holder_id = holder_id.value(),
+        .execution_failures = execution_failures,
+        .from_prefetch = true,
+        .source_pin = source->Pin(),
+    });
+    promotion_in_flight_.fetch_add(1, std::memory_order_relaxed);
+    MasterMetricManager::instance().inc_promotion_in_flight();
+    VLOG(1) << "prefetch_task_registered key=" << object_id.user_key
+            << " size=" << object_size;
+    return {};
+}
+
+auto MasterService::PromotionObjectHeartbeat(const UUID& client_id)
+    -> tl::expected<std::vector<PromotionTaskItem>, ErrorCode> {
+    auto serving_guard = client_sessions_.TryAcquireServingSession(client_id);
+    if (!serving_guard) {
+        return tl::make_unexpected(ErrorCode::UNAVAILABLE_IN_CURRENT_STATUS);
+    }
+    std::shared_lock<std::shared_mutex> shared_lock(master_state_mutex_);
+    // Return at most promotion_max_per_heartbeat_ tasks. Each task does
+
+        // The namespace policy's own round, such as a tenant over its OWN
+        // watermark while the pool is still under the pool-wide one, so it is
+        // not gated on the pool-level condition having fired.
+        if (policy_ != nullptr) {
+            policy_->OnMaintenance();
+        }
+
+#ifdef USE_NOF
+        if (std::chrono::steady_clock::now() >= next_nof_eviction_time) {
+            double nof_used_ratio = segment_pool_.GetNoFUsage().used_ratio();
+            if (nof_used_ratio > nof_eviction_high_watermark_ratio_ ||
+                (need_nof_eviction_ && nof_eviction_ratio_ > 0.0)) {
+                double nof_evict_ratio_target = std::max(
+                    nof_eviction_ratio_,
+                    nof_used_ratio - nof_eviction_high_watermark_ratio_ +
+                        nof_eviction_ratio_);
+                double nof_evict_ratio_lowerbound = std::max(
+                    nof_evict_ratio_target * 0.5,
+                    nof_used_ratio - nof_eviction_high_watermark_ratio_);
+                NoFBatchEvict(nof_evict_ratio_target,
+                              nof_evict_ratio_lowerbound);
+            }
+            next_nof_eviction_time =
+                std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(kEvictionThreadSleepMs);
+        }
+#endif
+
+        if (!promotion_candidates_.Empty()) {
+            RunPromotionCandidateRetry();
+        }
+
+        const bool keep_draining =
+            mem_freed && segment_pool_.GetMemoryUsage().used_ratio() >
+                             eviction_high_watermark_ratio_;
+        coordinator.WaitForNextCycle(keep_draining);
+    }
+
+    VLOG(1) << "action=eviction_thread_stopped";
+}
+
+uint64_t MasterService::DiscardExpiredProcessingReplicas(
+    const metadata::Namespace& ns,
+    const std::chrono::system_clock::time_point& now) {
+    std::list<DiscardedReplicas> discarded_replicas;
+    uint64_t freed_memory_bytes = 0;
+    const TenantId& tenant_id = ns.id();
+
+    // Every task of the tenant lives on its own object, and the namespace
+    // lists the keys whose object carries one, so each pass below walks that
+    // list and holds one key at a time. Each key is resolved again as it is
+    // held: its work may have finished, or its object been torn down or
+    // replaced, since the list was taken, and a pass acts on the object it
+    // holds now.
+    const auto keys = ns.InFlightKeys();
+
+    for (const auto& key : keys) {
+        MetadataAccessorRW accessor(this, ObjectIdentity{tenant_id, key},
+                                    MetadataAccessorRW::AsIs{});
+        if (!accessor.InProcessing()) {
+            continue;
+        }
+
+        auto& metadata = accessor.Get();
+        const auto* piece_write = accessor.GetPieceWrite();
+MasterService::NamespaceEvictionResult MasterService::EvictNamespaceMemory(
+    const TenantId& tenant_id, uint64_t target_bytes) {
+    if (target_bytes == 0) {
+        return {};
+    }
+    eviction::ByteGoal goal{.target_bytes = target_bytes};
+    if (offload_async_) {
+        // What the tenant has in flight to owners that are not stalled goes
+        // once it lands, and what this run queues counts; with no pressure
+        // set it never drops.
+        const uint64_t in_flight =
+            memory_eviction_->Survey(&tenant_id).live_bytes;
+        if (in_flight >= target_bytes) {
+            return {};
+        }
+        goal.target_bytes = target_bytes - in_flight;
+        goal.count_queued = true;

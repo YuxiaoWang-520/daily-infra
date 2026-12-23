@@ -2,7 +2,7 @@
 chapter: "13-storage-and-kv-offload"
 title: "第 13 章：AI 存储系统与分级 KV Offload"
 status: completed
-published_sections: 4
+published_sections: 5
 planned_sections: 0
 ---
 
@@ -27,6 +27,7 @@ flowchart LR
   S1["13.01 分级 KV Cache 卸载<br/>HBM/DRAM/NVMe/GDS 与拐点"] --> S2["13.02 分布式 KV Cache 池<br/>Mooncake Store / LMCache P2P"]
   S2 --> S3["13.03 训练数据集分布式缓存<br/>元数据、预热与共享读"]
   S3 --> S4["13.04 Checkpoint 并行存储 I/O<br/>条带对齐与写放大建模"]
+  S4 --> S5["13.05 分布式 KV 池与 Agentic 沙箱编排<br/>盐值命名空间、配额隔离与回源门控"]
 ```
 
 ## 本章小节
@@ -37,6 +38,7 @@ flowchart LR
 | `13.02` | 已发布 | [分布式 KV Cache 池（Mooncake Store／LMCache P2P）：跨节点 RDMA 拉取、热点复制与前缀路由怎样协同？](02-distributed-kv-cache-pool/README.md) | 分布式 KV 池、RDMA `TransferEngine`、读租约隔离、热点动态复制与 `Algorithm 1` 前缀路由 | `13.01`、`04.08`、`09.02`、`12.04` |
 | `13.03` | 已发布 | [大规模训练数据集分布式缓存：千万级小文件元数据、本地 NVMe 缓存与多机共享读怎样消除 I/O 抖动？](03-training-dataset-distributed-cache/README.md) | `.mds` 打包与 `Spanner`、OS Page Cache 颠簸、`py1s` 规范节点亲和、`singleflight`、JuiceFS `BCAST` 元数据失效、CoorDL／Quiver | `07.01`、`07.02`、`13.01` |
 | `13.04` | 已发布 | [大规模 Checkpoint 与并行文件系统（Lustre／CPFS／3FS／对象存储）：条带对齐、异步刷盘与尾延迟怎样建模？](04-checkpoint-parallel-storage-io/README.md) | Lustre/CPFS 条带与 LDLM 锁对齐、`untyped_storage` 切片克隆、DeepSeek 3FS USRBIO + CRAQ、S3 Multipart 与哈希前缀、Worst-Fit 去重与极值尾延迟 | `06.03`、`06.04`、`12.03`、`13.01` |
+| `13.05` | 已发布 | [分布式 KV 池与 Agentic 沙箱全局编排：跨机 RDMA 缓存池如何实现多租户盐值命名空间隔离、热点配额防挤占与长上下文回源干扰隔离？](05-distributed-kv-agent-sandbox-orchestration/README.md) | Mooncake `TenantId`／Conductor `cache_salt`、`TenantQuotaPolicy` 原子扣费与 Hamilton 缩容、LMCache `EventGate`／双轴账本／`IsolatedLRU`、`PrefetchController` 水位门控与 `skip_l1` | `04.11`、`12.04`、`13.02` |
 
 ## 本章核心机制与工程取舍对照
 
@@ -52,10 +54,12 @@ flowchart LR
 | **CoorDL `Partitioned MinIO` / Quiver 可替代双缓冲** | 在单机缓存装不下全集时池化跨节点容量或靠 `10×` 预查避免极小缓存颠簸 | 集群机间网络显著快于远端冷盘（CoorDL），或作业允许 epoch 内样本顺序动态调整（Quiver） | Quiver 可替代命中不适合要求严格确定性样本序的断点续训流水线 | `13.03` |
 | **Lustre／CPFS 私有分桶 + 条带对齐 + 原子提交** | 消除多 Rank 写共享文件 LDLM 范围锁乒乓与上千小文件 MDS 元数据风暴 | `single_file_per_rank=True` + 私有文件 `stripe_count=1`，`fsync` 后 `rename(.metadata.tmp, .metadata)` | 关闭 `sync_files` 易丢脏页；`thread_count > 1` 需配独立 `DefaultStager` 防止 D2H 退化为串行 | `13.04` |
 | **DeepSeek 3FS USRBIO + CRAQ + S3 Multipart 哈希前缀** | 绕过 FUSE 自旋锁达到单节点 `>10 GiB/s` 刷盘，或利用多前缀分片上传安全落入低成本对象存储 | 3FS 需 RDMA Fat-Tree + `hf3fs_iov/ior` 零拷贝环；S3 须满足 `5 MiB`—`5 GiB`、$\le 10{,}000$ 片与前缀哈希 | S3 突发未预热前缀易触发 `503 Slow Down`；万卡全局屏障需 Worst-Fit 去重与树形收集控制极值尾延迟 | `13.04` |
+| **Mooncake 多租户命名空间 + `TenantQuotaPolicy`** | 在跨机共享 RDMA 池与 Conductor 路由器中阻断盐值碰撞并做到写前零超分 | 开启 `enable_multi_tenants` 并按 `ContextKey` 同步 vLLM／SGLang 盐值链；配额超卖用 Hamilton 缩放 | `OnGrow` 写前硬拒在高突发时直接拦截写入；未达频次阈值（`>=2`）的冷扫盘不晋升 DRAM | `13.05` |
+| **LMCache Coordinator `EventGate` + `PrefetchController` 隔离** | 避免共享 L2 重复计费与重启误杀，同时防止长上下文回源锁死 L1 与饿死在线请求 | L2 adapter 共享池正确设置 `shared=True`（`owner=""`）；严格禁止混用本地与 Coordinator `/quota` | 写后异步周期按盐淘汰存在短窗突发余量；回源开启 `skip_l1` 不留存 L1 复用副本 | `13.05` |
 
 ## 本章闭环总结
 
-第 13 章从**推理侧本地存储金字塔**（`13.01`）与**跨机 RDMA KV 池化**（`13.02`）出发，进一步覆盖了**训练输入侧千万级小文件打包与防颠簸缓存**（`13.03`），最终在 **Checkpoint 持久化与集群尾延迟治理**（`13.04`）收官：一条贯穿推理与训练全栈的铁律是——存储系统性能崩塌很少源于盘面带宽本身不够，而几乎总是源于**小粒度 RPC 风暴、缓存淘汰颠簸、未对齐并发锁冲突、张量切片隐式写放大以及千卡同步栅栏下的长尾放大**。把 I/O 粒度聚合成百 MB/Chunk 级别、将并发写域隔离到独立条带或前缀、并以异步暂存流水线掩盖刷盘尾延迟，才能把存储底座真正转化为可预期的算力吞吐。
+第 13 章从**推理侧本地存储金字塔**（`13.01`）与**跨机 RDMA KV 池化**（`13.02`）出发，进一步覆盖了**训练输入侧千万级小文件打包与防颠簸缓存**（`13.03`）、**Checkpoint 持久化与集群尾延迟治理**（`13.04`），最终在**跨机多租户分布式 KV 池与 Agentic 沙箱全局编排**（`13.05`）形成完整闭环：一条贯穿推理与训练全栈的铁律是——存储系统性能崩塌很少源于盘面带宽本身不够，而几乎总是源于**小粒度 RPC 风暴、缓存淘汰颠簸、未对齐并发锁冲突、多租户共享池挤占与无界回源争抢**。把 I/O 粒度聚合成百 MB/Chunk 级别、用盐值命名空间与配额账本隔离写域与容限、并以在途水位门控与异步暂存流水线约束回源和刷盘尾延迟，才能把存储底座真正转化为可预期的算力吞吐。
 
 ## 跨章衔接
 

@@ -1,0 +1,9 @@
+{
+  "repo": "https://github.com/kvcache-ai/Mooncake.git",
+  "branch": "main",
+  "commit": "801c6971faaa0cdb98be73011d5d08ea97d07d97",
+  "commit_date": "2026-12-23T02:40:00+00:00",
+  "retrieved_at": "2026-12-23T11:10:00+08:00",
+  "license": "Apache-2.0",
+  "notes": "Verified at main@801c6971 (Mooncake Store + Mooncake Conductor). Key components: TenantId (\\0-scoped keys), NamespaceTable/Namespace, TenantQuotaAccount (64-bit atomic state + seqlock + writes_in_flight), TenantQuotaTable (Hamilton largest-remainder proportional scaling), TenantQuotaPolicy (OnGrow admission, Carried upsert accounting, OnMaintenance per-tenant shedding), MasterService::TryPushPromotionQueue & RegisterPrefetchTask, and Conductor VllmV1HashChain/SglangHashChain cache_salt isolation."
+}

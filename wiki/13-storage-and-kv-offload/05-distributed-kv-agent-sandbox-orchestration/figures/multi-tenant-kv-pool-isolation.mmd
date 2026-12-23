@@ -1,0 +1,26 @@
+flowchart TB
+  subgraph Router["1. 全局前缀路由与盐值命名空间隔离"]
+    Req["多租户请求<br/>(tenant_id, model, cache_salt, tokens)"] --> Cond["Mooncake Conductor<br/>ContextKey=(tenant, model, lora, block_size)"]
+    Cond --> VllmH["VllmV1HashChain<br/>Block 0 注入 cache_salt (tagged/untagged)"]
+    Cond --> SglH["SglangHashChain<br/>sglang-cache-namespace-v1 / event-namespace-v1"]
+    Req --> LmcDir["LMCache KeyDirectory<br/>ObjectKeyIdentity.cache_salt + BlendNamespace"]
+  end
+
+  subgraph MooncakePath["2A. Mooncake Store：准入前硬配额 + NamespaceTable"]
+    MT["TenantId::MakeScopedKey<br/>tenant_id + '\\0' + user_key"] --> NT["NamespaceTable<br/>per-tenant ObjectRoute + LeaseEvictionIndex"]
+    NT --> TQP["TenantQuotaPolicy::OnGrow<br/>64-bit 原子 Account::TryCharge"]
+    TQP -- "charged + bytes > Q_eff" --> Reject["TENANT_QUOTA_EXCEEDED<br/>(写前拦截，零分配)"]
+    TQP -- "OnCapacityChanged" --> Ham["Hamilton 最大余数法<br/>按 C_alloc 比例重算 Q_eff"]
+    TQP -- "OnMaintenance 独立巡检" --> Shed["EvictNamespaceMemory<br/>仅裁剪超水位租户并尊重 SoftPin"]
+  end
+
+  subgraph LMCachePath["2B. LMCache Coordinator：事件双轴账本 + IsolatedLRU"]
+    EG["EventGate<br/>incarnation 围栏 + seq 去重"] --> CUM["CacheUsageManager<br/>轴1:(tier,salt) / 轴2:(tier,inst,backend)"]
+    CUM -- "shared=True -> owner=''" --> NoDup["共享池只记 1 份，节点重启不归零"]
+    CUM --> FEC["FleetEvictionController<br/>IsolatedLRU + /cache/pins 保护"]
+    QM["QuotaManager<br/>启动 default=None 豁免 -> 同步后 PUT 0 武装"] --> FEC
+    FEC -- "usage >= watermark * limit" --> Del["DELETE /cache/objects<br/>仅淘汰超限 salt 的 LRU"]
+  end
+
+  Router --> MooncakePath
+  Router --> LMCachePath

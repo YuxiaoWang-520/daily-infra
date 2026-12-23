@@ -1,0 +1,9 @@
+{
+  "repo": "https://github.com/LMCache/LMCache.git",
+  "branch": "dev",
+  "commit": "ef784ecd9898b6a894d1a6b3b53c8c35143532dd",
+  "commit_date": "2026-12-23T03:07:36+00:00",
+  "retrieved_at": "2026-12-23T11:10:00+08:00",
+  "license": "Apache-2.0",
+  "notes": "Verified at dev@ef784ecd. Key components: QuotaManager (get_limit_bytes vs effective_limit_bytes boot-exempt semantics), IsolatedLRUEvictionPolicy, L2EvictionController, FleetEvictionController (per-cache_salt fleet LRU + pin table + shared pool owner='' rollup), CacheUsageManager, PrefetchController (HIGH/NORMAL queues + inflight_watermark=0.5 + staging/locked accounting), BufferOnlyPrefetchPolicy (skip_l1), StoreController._over_budget."
+}

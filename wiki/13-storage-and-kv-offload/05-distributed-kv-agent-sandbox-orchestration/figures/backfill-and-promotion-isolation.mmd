@@ -1,0 +1,27 @@
+flowchart LR
+  subgraph Problem["无隔离长上下文回源（Unbounded FIFO）"]
+    direction TB
+    Burst0["64K 冷长文回源突发<br/>占据全部 L1 Staging + 挤压热前缀"] --> Starve["在线新写 reserve_write 被拒<br/>短高优请求排长队阻塞"]
+  end
+
+  subgraph LMCacheGate["LMCache PrefetchController 隔离闭环"]
+    direction TB
+    QHigh["_high_priority_queue (优先排空)"] --> Adm{"_can_admit_new_prefetch"}
+    QNorm["_pending_queue (NORMAL 长文)"] --> Adm
+    Adm -- "idle 且 locked==0" --> Bypass["空载旁路防饿死"]
+    Adm -- "staging+lookup+locked+req <= w * C_L1<br/>且 free - lookup >= req" --> Load["执行 L2 -> L1 异步加载"]
+    Adm -- "超限" --> Wait["保留在队列等待 L1 释放唤醒"]
+    Load --> Ret{"PrefetchPolicy.plan_l1_retention"}
+    Ret -- "skip_l1 (BufferOnly)" --> DelAfter["L1->L0 拷贝完即删<br/>零污染热 L1 LRU"]
+    Ret -- "default (retain)" --> Keep["保留在 L1 供后续复用"]
+  end
+
+  subgraph MooncakeGate["Mooncake Promotion 三道门控 + 心跳限流"]
+    direction TB
+    Miss["Get 仅命中 LOCAL_DISK"] --> G1{"Gate 1: Count-Min Sketch<br/>freq >= threshold (默认 2)?"}
+    G1 -- "一次扫盘 freq=1" --> Drop1["拒绝晋升，零 DRAM 污染"]
+    G1 -- "达标" --> G2{"Gate 2: DRAM used_ratio<br/>< eviction_high_watermark?"}
+    G2 -- "高压" --> Cand["记入 promotion_candidates<br/>降压后重试"]
+    G2 -- "低压" --> G3{"Gate 3: promotion_in_flight<br/>< queue_limit (默认 50000)?"}
+    G3 -- "入队" --> HB["PromotionObjectHeartbeat<br/>每次至多取 max_per_heartbeat (默认 1)"]
+  end

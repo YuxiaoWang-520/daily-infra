@@ -1,0 +1,76 @@
+            # Per-cache_salt quota registry. Shared across the L2 eviction
+            # controller (reads quotas each cycle) and the HTTP quota
+            # endpoints (CRUD). Present even when no adapter uses
+            # IsolatedLRU so the HTTP layer has a stable ``quota_manager``
+            # reference. No explicit cleanup on close — the registry is
+            # just a dict protected by a lock and has no OS resources.
+            self._quota_manager = QuotaManager()
+
+            # Unified L2 eviction controller for all adapters with eviction
+            # config. Aggregate-usage policies (``LRU``, ``noop``) need
+            # ``max_capacity_bytes > 0`` to compute a usage fraction;
+            # adapters without capacity are skipped for those. Isolated
+            # policies (``IsolatedLRU``) operate on per cache_salt byte
+            # counts which the base class tracks regardless of capacity,
+            # so they are wired up unconditionally.
+            l2_eviction_states: list[L2AdapterEvictionState] = []
+            for adapter_id, ac in zip(
+                self._l2_adapters, config.l2_adapter_config.adapters, strict=True
+            ):
+                adapter = self._l2_adapters[adapter_id]
+                if self._should_enable_l2_eviction(adapter, ac.eviction_config):
+                    assert ac.eviction_config is not None  # make linter happy
+                    l2_eviction_states.append(
+                        L2AdapterEvictionState(
+                            adapter_id=adapter_id,
+                            adapter=adapter,
+                            eviction_config=ac.eviction_config,
+                        )
+                    )
+            self._l2_eviction_controller = L2EvictionController(
+                l2_eviction_states, quota_manager=self._quota_manager
+            )
+            self._l2_eviction_controller.start()
+            cleanup.callback(self._l2_eviction_controller.stop)
+
+            # Storage controllers:
+            # Controllers receive the initial set as ordered lists; they key
+            # their own copies by ``descriptor.index`` (== adapter_id) and learn
+            # of later changes via add_adapter/request_remove_adapter.
+            self._store_controllers: dict[L1ManagerId, StoreController] = {}
+            for manager in self._l1_managers:
+                descriptors = [
+                    d
+                    for d in self._adapter_descriptors.values()
+                    if resolve_l1_affinity(d.config, self._l1_by_tag)
+                    == manager.config.tag
+                ]
+                controller = StoreController(
+                    manager,
+                    [self._l2_adapters[d.index] for d in descriptors],
+                    descriptors,
+                    create_store_policy(config.store_policy, self._l1_managers),
+                    eviction_config=manager.config.eviction or config.eviction_config,
+                )
+                self._store_controllers[manager.l1_manager_id] = controller
+                controller.start()
+                cleanup.callback(controller.stop)
+
+            self._prefetch_controller = PrefetchController(
+                l1_managers=list(self._l1_managers),
+                l1_manager_descriptors=[
+                    L1ManagerDescriptor(index=m.l1_manager_id, config=m.config)
+                    for m in self._l1_managers
+                ],
+                l2_adapters=list(self._l2_adapters.values()),
+                adapter_descriptors=list(self._adapter_descriptors.values()),
+                policy=create_prefetch_policy(config.prefetch_policy),
+                inflight_watermark=config.prefetch_inflight_watermark,
+            )
+            self._prefetch_controller.start()
+            cleanup.callback(self._prefetch_controller.stop)
+
+            # L2 usage gauge — one observation per adapter, tagged by
+            # ``l2_name``.  Parallel to the L1 ``l1_memory_usage_bytes`` gauge.
+            register_gauge(
+                "lmcache.l2",
