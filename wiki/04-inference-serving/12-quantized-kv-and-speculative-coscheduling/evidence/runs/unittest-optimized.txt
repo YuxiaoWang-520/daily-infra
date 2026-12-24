@@ -1,0 +1,15 @@
+test_cli_runner_writes_valid_json_and_rejects_symlinks (test_answers.TestAdaptiveControllersAndQuantFidelity) ... ok
+test_draft_quant_lossless_vs_target_quant_lossy (test_answers.TestAdaptiveControllersAndQuantFidelity) ... ok
+test_nvfp4_block16_quantize_and_packing (test_answers.TestAdaptiveControllersAndQuantFidelity) ... ok
+test_nvfp4_e2m1_rtne_midpoints_and_nibble_packing (test_answers.TestAdaptiveControllersAndQuantFidelity) ... ok
+test_sglang_adaptive_ema_downshift_ceiling_and_probe (test_answers.TestAdaptiveControllersAndQuantFidelity) ... ok
+test_validation_guards_and_python39_type_hints (test_answers.TestAdaptiveControllersAndQuantFidelity) ... ok
+test_vllm_adaptive_budget_shifts_and_bounds (test_answers.TestAdaptiveControllersAndQuantFidelity) ... ok
+test_kv_bytes_per_token_matches_vllm_specs (test_answers.TestDualBoundaryRoofline) ... ok
+test_long_context_kv_quant_expands_capacity_and_sparse_draft_helps (test_answers.TestDualBoundaryRoofline) ... ok
+test_short_context_weight_quant_hurts_fat_tree_earlier (test_answers.TestDualBoundaryRoofline) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.337s
+
+OK

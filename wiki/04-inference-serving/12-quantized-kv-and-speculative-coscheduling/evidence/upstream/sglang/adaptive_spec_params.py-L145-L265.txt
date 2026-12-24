@@ -1,0 +1,121 @@
+class AdaptiveStepSlot:
+    """Tracks acceptance rate via EMA and adapts num_steps accordingly.
+
+    The core idea: if drafts are consistently accepted, try more steps;
+    if drafts are consistently rejected early, reduce steps to avoid waste.
+
+    Formula: target_steps = clamp(round(ema_accept_len) + 1, min_steps, max_steps)
+    - Probes one step beyond observed acceptance
+    - EMA smoothing prevents oscillation
+    - Only updates every `update_interval` batches for stability
+    - num_steps can be selected from different candidate sets on different batch_sizes
+    """
+
+    def __init__(self, initial_steps: int, cfg: dict):
+        candidates = sorted(set(cfg["candidate_steps"]))
+        assert len(candidates) >= 1, "candidate_steps must have at least 1 value"
+        self.candidate_steps = candidates
+
+        self.ema_alpha = cfg.get("ema_alpha", 0.2)
+        self.update_interval = cfg.get("update_interval", 5)
+        self.warmup_batches = cfg.get("warmup_batches", 10)
+        self.down_hysteresis = cfg.get("down_hysteresis", -0.25)
+        self.up_hysteresis = cfg.get("up_hysteresis", 0.0)
+        self.ceiling_coeff = cfg.get("ceiling_coeff", 0)
+
+        if initial_steps in self.candidate_steps:
+            self.current_steps = initial_steps
+        else:
+            self.current_steps = self.candidate_steps[len(self.candidate_steps) // 2]
+
+        # Initialize EMA at current steps - 1 (neutral starting point)
+        self.ema_accept_len = float(self.current_steps - 1)
+        self._batch_count = 0
+
+    def update(self, num_correct_drafts_per_req: list[int]) -> bool:
+        """Update EMA with observed accept lengths. Returns True if params changed.
+
+        Args:
+            num_correct_drafts_per_req: Per-request accepted draft token counts from last verify.
+        """
+        if not num_correct_drafts_per_req:
+            return False
+
+        if self.current_steps > 0:
+            batch_avg = sum(num_correct_drafts_per_req) / len(
+                num_correct_drafts_per_req
+            )
+            self.ema_accept_len = (
+                1 - self.ema_alpha
+            ) * self.ema_accept_len + self.ema_alpha * batch_avg
+
+        self._batch_count += 1
+        if self._batch_count <= self.warmup_batches:
+            return False
+
+        if (self._batch_count - self.warmup_batches) % self.update_interval != 0:
+            return False
+
+        return self._recompute_params()
+
+    def _recompute_params(self) -> bool:
+        """Recompute steps from EMA. Returns True if params changed."""
+        old_steps = self.current_steps
+        current_idx = self.candidate_steps.index(old_steps)
+        old_idx = current_idx
+
+        # Probe the smallest positive step after a zero-step nospec interval.
+        if old_steps == 0:
+            current_idx = min(current_idx + 1, len(self.candidate_steps) - 1)
+            target = self.candidate_steps[current_idx]
+            if target > 0 and self.ema_accept_len < 0:
+                # A slot initialized at steps=0 has no draft acceptance history;
+                # start the first positive-step probe from that step's neutral EMA.
+                self.ema_accept_len = float(target - 1)
+            return self._apply_target_steps(old_steps, target)
+
+        # TODO: Consider limiting step changes to avoid overshooting.
+        while current_idx > 0:
+            prev_step = self.candidate_steps[current_idx - 1]
+            # A zero-step candidate disables drafting. Treat zero accepted drafts
+            # as low enough to reach it when it is the floor candidate.
+            drop_threshold = 0.5 if prev_step == 0 else prev_step - 0.5
+            drop_threshold += self.down_hysteresis
+            if self.ema_accept_len <= drop_threshold:
+                current_idx -= 1
+            else:
+                break
+
+        moved_down = current_idx < old_idx
+        if not moved_down:
+            while current_idx < len(self.candidate_steps) - 1:
+                current_step = self.candidate_steps[current_idx]
+                rise_threshold = current_step - 0.5 + self.up_hysteresis
+                if self.ema_accept_len > rise_threshold:
+                    current_idx += 1
+                else:
+                    break
+
+        target = self.candidate_steps[current_idx]
+        # EMA ceiling: only caps downward — never blocks step-ups, so the
+        # system can explore higher steps and let the EMA catch up.
+        if self.ceiling_coeff > 0:
+            ceiling = max(1, math.ceil(self.ema_accept_len * self.ceiling_coeff))
+            if target > ceiling and target <= old_steps:
+                while current_idx > 0 and self.candidate_steps[current_idx] > ceiling:
+                    current_idx -= 1
+                target = self.candidate_steps[current_idx]
+
+        return self._apply_target_steps(old_steps, target)
+
+    def _apply_target_steps(self, old_steps: int, target: int) -> bool:
+        if target != old_steps:
+            self.current_steps = target
+            log_info_on_rank0(
+                logger,
+                f"Adaptive spec params updated: steps {old_steps} -> {target} "
+                f"(ema_accept_len={self.ema_accept_len:.2f})",
+            )
+            return True
+        return False
+

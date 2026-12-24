@@ -1,0 +1,45 @@
+def _nvfp4_kv_views(
+    kv_cache: torch.Tensor, num_kv_heads: int, head_size: int
+) -> tuple[_KVPair, _KVPair, str]:
+    """Data and block scale views of NVFP4 K and V pages, as
+    `NVFP4AttentionSpec` places them, in the pages' HND or NHD order."""
+    _, num_slots, block_size, full_dim = kv_cache.shape
+    spec = NVFP4AttentionSpec(
+        block_size=block_size,
+        num_kv_heads=num_kv_heads,
+        head_size=head_size,
+        dtype=torch.uint8,
+    )
+    hnd = kv_cache.stride()[1:] == (block_size * full_dim, full_dim, 1)
+    if not hnd and kv_cache.stride()[1:] != (full_dim, num_slots * full_dim, 1):
+        raise ValueError(f"NVFP4 KV pages must be dense, got {kv_cache.stride()}")
+    views = spec.split(kv_cache)
+    if not hnd:
+        # FlashInfer takes NHD pages as they are stored: [B, N, H, C].
+        views = {name: view.transpose(1, 2) for name, view in views.items()}
+    scale_dtype = torch.float8_e4m3fn
+    return (
+        (views["k_data"], views["v_data"]),
+        (views["k_scale"].view(scale_dtype), views["v_scale"].view(scale_dtype)),
+        "HND" if hnd else "NHD",
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class NVFP4AttentionSpec(AttentionSpec, MultiComponentSpec):
+    """NVFP4 Attention page: K data, K block scales, V data and V block
+    scales, each `[H, N, C]` by KV head; TP transfers slice each by KV head."""
+
+    slice_for_tp_transfer = MultiComponentSpec.slice_for_tp_transfer
+
+    @property
+    def components(self) -> dict[str, KVCacheSpec]:
+        plain = {f.name: getattr(self, f.name) for f in fields(AttentionSpec) if f.init}
+        plain |= {"num_head_slots": None, "page_size_padded": None}
+        # Packed fp4 data and one fp8 scale per 16 elements.
+        return {
+            f"{side}_{part}": AttentionSpec(**plain | {"state_content_bytes": size})
+            for side, head_size in (("k", self.head_size), ("v", self.head_size_v))
+            for part, size in (("data", head_size // 2), ("scale", head_size // 16))
+        }
+

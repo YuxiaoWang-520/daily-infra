@@ -1,0 +1,87 @@
+def fit_verify_cost_model(
+    samples: Iterable[StepTimingSample],
+) -> tuple[list[tuple[int, float]], float]:
+    """Fit `forward_ms ~ dense_ms[num_target_tokens] + kv_ms * num_kv_tokens`.
+
+    Attention reads every request's KV, so a step's cost depends on the batch's
+    total KV as well as its token count. Fitting both keeps the per-token slope
+    from absorbing the KV that more profiled requests bring along, which a
+    larger draft budget does not.
+
+    Returns:
+        The `(num_target_tokens, dense_ms)` curve and `kv_ms` per KV token.
+
+    """
+    by_size: defaultdict[int, defaultdict[int, list[float]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for s in samples:
+        by_size[s.num_target_tokens][s.num_kv_tokens].append(s.forward_ms)
+    slopes = []
+    for by_kv in by_size.values():
+        if len(by_kv) < 2:
+            continue
+        lo, hi = min(by_kv), max(by_kv)
+        slopes.append(
+            (float(np.median(by_kv[hi])) - float(np.median(by_kv[lo]))) / (hi - lo)
+        )
+    kv_ms = max(float(np.median(slopes)), 0.0) if slopes else 0.0
+    dense_curve = []
+    for size, by_kv in sorted(by_size.items()):
+        dense_ms = [ms - kv_ms * kv for kv, mss in by_kv.items() for ms in mss]
+        dense_curve.append((size, float(np.median(dense_ms))))
+    return dense_curve, kv_ms
+
+
+def build_cost_tables_from_curves(
+    draft_curve: list[tuple[int, float]],
+    verify_curve: list[tuple[int, float]],
+    max_num_reqs: int,
+    max_batch_tokens: int,
+    cudagraph_limit: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build cost tables: graph-padded below the capture limit, smooth above.
+
+    Args:
+        draft_curve: (size, cost) samples for the draft model.
+        verify_curve: (size, cost) samples for the verify model.
+        max_num_reqs: Largest request count to build a table for.
+        max_batch_tokens: Largest token count to build a table for.
+        cudagraph_limit: Largest cudagraph-captured size. At or below it,
+            execution pads up to the next captured size, so cost is a step
+            function. Above it there is no padding, so cost is continuous.
+
+    """
+
+    def build_table(limit: int, curve: list[tuple[int, float]]) -> np.ndarray:
+        xs, ys = np.asarray(curve, dtype=np.float64).T
+        ys = np.maximum.accumulate(ys)
+        values = np.arange(limit + 1)
+        # Execution pads to the next captured size, so cost is a step
+        # function of the padded size: smooth interpolation would invent
+        # marginal per-token costs that don't exist within a pad bucket.
+        idx = np.searchsorted(xs, values, side="left")
+        result = ys[np.minimum(idx, len(xs) - 1)]
+        # Past the capture limit nothing pads, so cost really is continuous in
+        # size; snapping to the next profiled point overestimates badly when
+        # the profiled points are far apart. Interpolate only between points
+        # that are themselves past the limit: crossing the limit loses
+        # cudagraphs entirely, which is a genuine discontinuity, so the first
+        # point above it must not be blended with the last one below.
+        if cudagraph_limit:
+            smooth = values > cudagraph_limit
+            above = xs > cudagraph_limit
+            if smooth.any() and above.any():
+                result[smooth] = np.interp(values[smooth], xs[above], ys[above])
+        if len(xs) > 1:
+            after = values > xs[-1]
+            slope = (ys[-1] - ys[-2]) / (xs[-1] - xs[-2])
+            result[after] = ys[-1] + slope * (values[after] - xs[-1])
+        return result
+
+    draft_table = np.maximum(build_table(max_num_reqs, draft_curve), 0.0)
+    verify_table = np.maximum(build_table(max_batch_tokens, verify_curve), 1e-6)
+    return draft_table, verify_table
+
+
+class UndraftedConfidence:

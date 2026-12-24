@@ -1,0 +1,50 @@
+{
+  "retrieved_at": "2026-12-24T11:02:30+08:00",
+  "repositories": {
+    "vllm": {
+      "remote_url": "https://github.com/vllm-project/vllm.git",
+      "branch": "main",
+      "commit": "ff04f44c17e4ed075e3f199ff3e4a56d57076d5b",
+      "commit_date": "2026-12-24 02:30:39 +0000",
+      "latest_tag_in_shallow": "proto-v0.7.0",
+      "license": "Apache-2.0",
+      "files_excerpted": [
+        "vllm/config/speculative.py",
+        "vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+        "vllm/v1/worker/gpu/spec_decode/draft_early_exit.py",
+        "vllm/v1/core/sched/scheduler.py",
+        "vllm/v1/attention/backends/flashinfer.py"
+      ]
+    },
+    "sglang": {
+      "remote_url": "https://github.com/sgl-project/sglang.git",
+      "branch": "main",
+      "commit": "0c28cf699375a2fad2714b986c0e1fb9b3fa435b",
+      "commit_date": "2026-12-24 10:45:56 +0800",
+      "license": "Apache-2.0",
+      "files_excerpted": [
+        "python/sglang/srt/speculative/adaptive_spec_params.py",
+        "python/sglang/srt/speculative/adaptive_runtime_state.py",
+        "python/sglang/srt/speculative/draft_lm_head_nvfp4.py",
+        "python/sglang/srt/mem_cache/minimax_m3_nvfp4_pool.py"
+      ]
+    }
+  },
+  "papers": [
+    {
+      "arxiv_id": "2408.11049v1",
+      "title": "MagicDec: Breaking the Latency-Throughput Tradeoff for Long Context Generation with Speculative Decoding",
+      "url": "https://arxiv.org/abs/2408.11049"
+    },
+    {
+      "arxiv_id": "2410.11305v2",
+      "title": "QSpec: Speculative Decoding with Complementary Quantization Schemes",
+      "url": "https://arxiv.org/abs/2410.11305"
+    },
+    {
+      "arxiv_id": "2505.22179v1",
+      "title": "Speculative Decoding Meets Quantization: Compatibility Evaluation and Hierarchical Framework Design",
+      "url": "https://arxiv.org/abs/2505.22179"
+    }
+  ]
+}

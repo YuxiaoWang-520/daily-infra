@@ -1,0 +1,20 @@
+flowchart LR
+  subgraph Sched["1. 调度与预算决策（CPU / Triton 控制面）"]
+    B["当前运行批量 B 与上下文 KV 长度"] --> VLLM_SD["vLLM 静态查表：num_speculative_tokens_per_batch_size<br/>dense_schedule[B] 随 B 缩容 K（跳过 decode padding）"]
+    B --> VLLM_AV["vLLM AdaptiveVerificationManager（DSpark）<br/>拟合 forward_ms ~ dense_ms[M] + kv_ms * sum(kv_tokens)<br/>argmax(accepted / cost) -> _assign_draft_token_budget_kernel"]
+    B --> SGL_AC["SGLang AdaptiveController（目前限 topk=1）<br/>BS 分桶 + AdaptiveStepSlot EMA 滞回切换 SpecRuntimeState"]
+  end
+
+  subgraph Draft["2. 异构精度草稿生成"]
+    VLLM_SD --> DLH["非对称头与 KV 隔离<br/>vLLM: draft_lm_head_quantization='fp8'|'nvfp4'<br/>SpeculativeConfig.kv_cache_dtype 独立覆盖"]
+    VLLM_AV --> DEE["DraftEarlyExit CUDA Graph WHILE<br/>_draft_early_exit_kernel 按边际增益早停"]
+    SGL_AC --> SGL_H["SGLang: draft_lm_head_nvfp4（SM120 Marlin）<br/>refresh_nvfp4_draft_lm_head 原地刷新保图指针"]
+  end
+
+  subgraph Pool["3. 分页量化 KV 与目标无损校验"]
+    DLH --> VER["目标模型按高精度 lm_head / 目标 KV 并行校验<br/>读取 NVFP4 (9/8*D B) / FP8 (2*D B) 分页池"]
+    DEE --> VER
+    SGL_H --> VER
+    VER --> SLOT["KV 槽位回收与 EMA 反馈<br/>按 _decode_step_tokens=1+K+lookahead 预留并释放被拒槽位"]
+    SLOT -. "回报 accepted_len 更新 EMA / 置信度" .-> Sched
+  end

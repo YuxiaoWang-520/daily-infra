@@ -1,0 +1,75 @@
+class MiniMaxM3Nvfp4MainKVPool(KVCache):
+    """MSA-v1 paged main K/V cache in the Q8KV4 kernel's native layout.
+
+    Each (layer, page) is one row holding ``[K, K scale, V, V scale]``.
+    """
+
+    SCALE_GROUP_SIZE = _SCALE_GROUP_SIZE
+
+    def __init__(
+        self,
+        size: int,
+        page_size: int,
+        dtype: torch.dtype,
+        head_num: int,
+        head_dim: int,
+        layer_num: int,
+        device: str,
+        enable_memory_saver: bool,
+        start_layer: Optional[int] = None,
+        end_layer: Optional[int] = None,
+    ):
+        if page_size != MSA_V1_PAGE_SIZE:
+            raise ValueError(
+                f"MSA-v1 NVFP4 main cache requires page_size=128, got {page_size}."
+            )
+        if head_dim != 128 or head_dim % self.SCALE_GROUP_SIZE != 0:
+            raise ValueError(
+                f"MSA-v1 NVFP4 main cache requires head_dim=128, got {head_dim}."
+            )
+        if head_num <= 0:
+            raise ValueError("MSA-v1 NVFP4 main cache requires at least one KV head.")
+
+        super().__init__(
+            size,
+            page_size,
+            torch.uint8,
+            layer_num,
+            device,
+            enable_memory_saver,
+            start_layer,
+            end_layer,
+            allocation_label="MiniMax MSA-v1 main NVFP4",
+        )
+        self.model_layer_ids = tuple(
+            range(self.start_layer, self.start_layer + self.layer_num)
+        )
+        self.source_dtype = dtype
+        self.head_num = head_num
+        self.head_dim = head_dim
+        self.v_head_dim = head_dim
+        self.payload_bytes_per_head = head_dim // 2
+        self.scale_bytes_per_head = head_dim // self.SCALE_GROUP_SIZE
+        self.is_minimax_m3_nvfp4_main = True
+
+        total_slots = size + page_size
+        self.num_pages = (total_slots + page_size - 1) // page_size
+        self.total_slots = self.num_pages * page_size
+        # FP8 scales are stored as bytes because advanced-index assignment is
+        # not implemented for every float8 dtype in PyTorch.
+        self.slab, self.rows, self.row_bytes, views = _allocate_page_rows(
+            self,
+            main_page_components(head_num, head_dim, page_size),
+            self.num_pages,
+            device,
+        )
+        self.k_buffer = views["k_buffer"]
+        self.v_buffer = views["v_buffer"]
+        self.k_scale_buffer = views["k_scale_buffer"]
+        self.v_scale_buffer = views["v_scale_buffer"]
+        # M3.1 checkpoints use unit outer scales. Keep these device-resident so
+        # quantize/dequantize launches do not create scalar tensors in graphs.
+        self.global_scale = torch.ones(1, dtype=torch.float32, device=device)
+        self.quant_method = UnquantizedKVCacheMethod()
+        self._finalize_allocation_log(size)
+

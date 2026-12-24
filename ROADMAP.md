@@ -8,16 +8,16 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-23` 共 78 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-24` 共 79 篇已发布）
 
-截至 `2026-12-23`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、第 3 章扩展 `03.04`、第 11 章扩展 `11.05` 与第 13 章扩展 `13.05`（`78` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
+截至 `2026-12-24`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、`04.12`、第 3 章扩展 `03.04`、第 11 章扩展 `11.05` 与第 13 章扩展 `13.05`（`79` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
 | 第 1 章 | [张量布局与数值表示](wiki/01-tensor-and-numerics/README.md) | 3／3 | `shape`／`stride`／连续性 → 广播零 stride 与物化 → FP32／BF16／FP16 范围与误差 |
 | 第 2 章 | [GPU 执行模型与核心算子](wiki/02-gpu-and-kernels/README.md) | 7／7 | Roofline → SIMT 映射 → 异步计时 → GEMM 分块 → Tensor Core → 算子融合 → FlashAttention |
 | 第 3 章 | [编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) | 4／4 | CUDA Graph → `torch.compile` guards → CUDA caching allocator → Symbolic Shapes／Inductor 融合与 `ModularIndexing`／`CUDAGraphTrees`（衔接[训练代码到芯片全景](knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)） |
-| 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 11／11 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 → 树状校验与异步 Agentic 调度 → Agent 沙箱隔离、TTL 保留与局部失效复用 |
+| 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 12／12 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 → 树状校验与异步 Agentic 调度 → Agent 沙箱隔离、TTL 保留与局部失效复用 → 量化 KV 与投机采样协同调度 |
 | 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 8／8 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll → DeepEP／DualPipe 重叠 |
 | 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 5／5 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](wiki/07-training-data-and-optimization/README.md) | 7／7 | DataLoader → 分片 Shuffle → Sequence Packing → AMP 跳步 → AdamW → 全局梯度裁剪 → LR 时钟 |
@@ -33,13 +33,13 @@
 
 ## 当前活跃连载章与下一篇候选
 
-- **当前章进度**：[第 13 章：AI 存储系统与分级 KV Offload](wiki/13-storage-and-kv-offload/README.md) 已完成 `13.05` 进阶扩展（全书已发布 `78` 篇）；第 1—14 章全书主干已全部闭环。
-- **下一工作日候选**：`04.12` — 推理 Engine 量化与投机采样协同调度（FP8／FP4 量化 KV 与树状投机解码在大 batch 下的内存与计算双边界协同调优）。
+- **当前章进度**：[第 4 章：大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) 已完成 `04.12` 进阶扩展（全书已发布 `79` 篇）；第 1—14 章全书主干已全部闭环。
+- **下一工作日候选**：`11.06` — MoE 专家并行与量化通信融合进阶（DeepEP／NVSHMEM 低延迟 Dispatch/Combine 与 FP8 Block-wise 缩放融合调优）。
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 推理 Engine 量化与投机采样协同调度 | 第 4 章 `04.12`（优先候选） | FP8／FP4 量化 KV 与树状投机解码在大 batch 下的内存与计算双边界协同调优 | `04.10`、`08.06`、`08.07` |
-| MoE 专家并行与量化通信融合进阶 | 第 11 章 `11.06` | DeepEP／NVSHMEM 低延迟 Dispatch/Combine 与 FP8 Block-wise 缩放融合调优 | `05.05`、`08.06`、`11.05` |
+| MoE 专家并行与量化通信融合进阶 | 第 11 章 `11.06`（优先候选） | DeepEP／NVSHMEM 低延迟 Dispatch/Combine 与 FP8 Block-wise 缩放融合调优 | `05.05`、`08.06`、`11.05` |
+| 训练长上下文通信、显存碎片与异步 Checkpoint 联合调优 | 第 6 章 `06.06` | Ulysses／Ring CP 与 `expandable_segments`、异步落盘内存峰值协同优化 | `03.03`、`05.06`、`06.04` |
 
 ---
 

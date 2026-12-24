@@ -15,7 +15,7 @@ source_checked_at: "2026-12-21T11:04:28+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 4 章：大模型推理引擎与服务调度](../README.md) ｜ 本节编号：`04.11` ｜ 发布日期：`2026-12-21`
-> 上一节：[多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](../10-tree-speculative-and-agentic-scheduling/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](../10-tree-speculative-and-agentic-scheduling/README.md) ｜ 下一节：[推理 Engine 量化与投机采样协同调度](../12-quantized-kv-and-speculative-coscheduling/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：在多租户、多分支的 Agent 沙箱与 Tool-Use 场景下，经典静态 Prefix Caching 会同时在**隔离性、生命周期与局部修改**三处失守。工程上需要三层协同：① **用 `cache_salt` 划清信任域边界**——vLLM 只在第 `0` 块注入盐值并靠链式 SHA-256 传染整条前缀，SGLang 用 `RadixKey((extra_key, cache_salt), plain)` 分区并允许同盐沙箱零拷贝分支复用，从而阻断 NDSS 2025 *PROMPTPEEK* 的服务序与 TTFT 侧信道，同时必须堵住 **Suffix Decoding 共享语料库**与 **`KVEvents` 未隔离广播**两条旁路；② **用效用最优 TTL 管理工具暂停期**——按 Continuum 效用公式 $\tau^* = \arg\max_\tau \mathcal{P}(\tau, f)(\mathcal{T}\cdot\eta + \mathsf{Prefill\text{-}Reload}) - \tau$ 决定是否在 HBM 中短期 Pin 住 KV，并以“最晚到达时间降序抢占”避免全内存被 Pin 死锁；③ **按上下文变更类型选择三条局部失效复用路径**——对前文顺序不敏感的片段用 LMCache `reorder.plan` 凑回前缀、对夹杂变化后的共享块用 CacheBlend 滚动哈希 + Re-RoPE + 约 `15%` HKVD 选择性重算、对必须保留 Radix 前缀树的会话内剪枝则用 IntentKV 的**哨兵死槽 $s^\dagger$（$\mathbf{K}=-10^4\mathbf{1}_D,\;\mathbf{V}=\mathbf{0}_D$）**替代物理前移紧缩。
 

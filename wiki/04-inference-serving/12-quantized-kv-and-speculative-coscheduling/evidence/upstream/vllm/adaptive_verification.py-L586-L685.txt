@@ -1,0 +1,100 @@
+    def get_num_tokens(
+        self,
+        scheduled_tokens: np.ndarray,
+        scheduled_drafts: np.ndarray,
+        slots: np.ndarray,
+    ) -> int:
+        """Token count once the draft budget is trimmed to fit.
+
+        Stashes the chosen budget in `_batch_budget` for the compaction and
+        reallocation that follow in the same batch order.
+        """
+        assert self.cost_tables is not None
+        num_reqs = scheduled_tokens.shape[0]
+        num_non_draft_tokens = scheduled_tokens - scheduled_drafts
+        stale_confidences = self._stale_confidences[self._stale_idx].np[slots]
+        if self._undrafted is not None:
+            stale_confidences = fill_undrafted(
+                stale_confidences,
+                self._stale_num_drafted[self._stale_idx].np[slots],
+                self._undrafted.mean(slots),
+            )
+        survival_probability = np.cumprod(stale_confidences.astype(np.float64), axis=1)
+        steps = np.arange(self.num_speculative_steps)
+        valid = steps[None, :] < scheduled_drafts[:, None]
+        scores = np.sort(survival_probability[valid])[::-1]
+        num_non_draft_tokens_total = int(num_non_draft_tokens.sum())
+        max_draft_budget = min(
+            int(scheduled_drafts.sum()),
+            max(0, self._max_total_logits - num_reqs * self.num_bonus_tokens),
+        )
+        scores = scores[:max_draft_budget]
+        draft_cost_ms, verify_cost_ms = self.cost_tables
+        num_kv_tokens = (
+            self.req_states.num_computed_tokens_np[slots] + num_non_draft_tokens
+        )
+        num_sampling_requests = np.count_nonzero(
+            num_kv_tokens >= self.req_states.prefill_len.np[slots]
+        )
+        num_tokens_to_estimated_accepted_tokens = np.concatenate(
+            ([num_sampling_requests], num_sampling_requests + np.cumsum(scores))
+        )
+        costs = (
+            draft_cost_ms[num_reqs]
+            + self.kv_cost_ms_per_token * float(num_kv_tokens.sum())
+            + verify_cost_ms[
+                num_non_draft_tokens_total : num_non_draft_tokens_total
+                + max_draft_budget
+                + 1
+            ]
+        )
+        tokens_per_ms = num_tokens_to_estimated_accepted_tokens / costs
+        draft_budget = int(np.argmax(tokens_per_ms))
+        # For draft early exit: drafting one more position costs draft_cost_ms / k
+        # (drafting time taken as linear in positions); it pays off if it adds at
+        # least that much time's worth of tokens at this step's expected rate.
+        draft_stop_threshold = float(
+            draft_cost_ms[num_reqs]
+            / self.num_speculative_steps
+            * tokens_per_ms[draft_budget]
+        )
+        # Rank-local confidences must not select different TP execution sizes
+        # (nor, with draft early exit, different draft lengths).
+        draft_budget, self._draft_stop_threshold = get_tp_group().broadcast_object(
+            (draft_budget, draft_stop_threshold), src=0
+        )
+        self._batch_budget = (scheduled_drafts, num_non_draft_tokens, draft_budget)
+        return num_non_draft_tokens_total + draft_budget
+
+    def refill_draft_budget(
+        self,
+        batch_desc: "BatchExecutionDescriptor",
+        dp_sync_state: "DPSyncState | None",
+        num_tokens: int,
+        *,
+        decode_graph_eligible: bool,
+    ) -> int:
+        """Admit more scheduled drafts within a DP-synced varlen decode graph."""
+        batch_budget = self._batch_budget
+        if (
+            batch_budget is None
+            or dp_sync_state is None
+            or not decode_graph_eligible
+            or batch_desc.cg_mode != CUDAGraphMode.FULL
+            or batch_desc.max_query_len is None
+            or num_tokens >= batch_desc.num_tokens
+        ):
+            return num_tokens
+        drafts, non_drafts, budget = batch_budget
+        num_non_draft_tokens = int(non_drafts.sum())
+        budget_limit = min(
+            int(drafts.sum()),
+            self._max_total_logits - len(drafts) * self.num_bonus_tokens,
+            batch_desc.num_tokens - num_non_draft_tokens,
+        )
+        if budget_limit > budget:
+            self._batch_budget = (drafts, non_drafts, budget_limit)
+            budget = budget_limit
+        return num_non_draft_tokens + budget
+
+    def compact_batch(

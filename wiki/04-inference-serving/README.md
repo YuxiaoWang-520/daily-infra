@@ -2,7 +2,7 @@
 chapter: "04-inference-serving"
 title: "第 4 章：大模型推理引擎与服务调度"
 status: active
-published_sections: 11
+published_sections: 12
 planned_sections: 0
 ---
 
@@ -30,6 +30,7 @@ flowchart LR
   S4 --> S9["04.09 投机解码<br/>无损拒绝采样与大 batch 拐点"]
   S9 --> S10["04.10 多分支树状校验与<br/>异步 Agentic 调度协同"]
   S10 --> S11["04.11 Agent 沙箱隔离、<br/>TTL 保留与局部失效复用"]
+  S11 --> S12["04.12 量化 KV 与<br/>投机采样协同调度"]
 ```
 
 ## 本章小节
@@ -47,6 +48,7 @@ flowchart LR
 | `04.09` | 已发布 | [投机解码（Speculative Decoding）怎样用草稿模型加速 Decode，且保持分布无损？](09-speculative-decoding-verification/README.md) | 修正拒绝采样无损证明、Bonus Token、KV 回滚、EAGLE／MTP 与大 batch Roofline 拐点 | `02.01`、`04.01`、`04.04` |
 | `04.10` | 已发布 | [多分支树状投机解码（Medusa／EAGLE-2／EAGLE-3）怎样突破单链加速上限，又如何与异步 Agentic 调度及工具等待期 KV 卸载协同？](10-tree-speculative-and-agentic-scheduling/README.md) | Tree Attention 隔离、EAGLE-2 动态树、EAGLE-3 特征融合／TTT、非连续 KV 压缩、异步占位符／Grammar 延迟与 `on_preemption` 截断 | `04.04`、`04.06`、`04.09`、`13.01` |
 | `04.11` | 已发布 | [面向 Agent 沙箱与 Tool-Use 的推理隔离与前缀共享：如何同时解决跨沙箱侧信道隔离、工具等待期 TTL 保留与上下文局部失效后的 KV 复用？](11-agent-sandbox-tool-use-kv-isolation/README.md) | `cache_salt` 防 *PROMPTPEEK*、Suffix／`KVEvents` 旁路、Continuum TTL 防死锁、CacheBlend 非前缀与 IntentKV 哨兵槽位 | `04.06`、`04.10`、`12.04`、`13.02` |
+| `04.12` | 已发布 | [推理 Engine 量化与投机采样协同调度：FP8／FP4 量化 KV 与树状投机解码在大 batch 下的内存与计算双边界如何协同调优？](12-quantized-kv-and-speculative-coscheduling/README.md) | 双项 Roofline 脊点左移、MagicDec 长序列拐点与稀疏草稿 KV、vLLM `AdaptiveVerificationManager`／`num_speculative_tokens_per_batch_size`、SGLang `AdaptiveController`、`draft_lm_head` 量化与 `NVFP4AttentionSpec` | `04.10`、`08.06`、`08.07` |
 
 ## 本章核心机制与指标对照
 
@@ -61,6 +63,7 @@ flowchart LR
 | 投机解码（`04.09`） | 小 batch Decode 访存受限导致单步只产 1 个 token | 利用空闲算力并行校验 $\gamma+1$ 步，降低 ITL | 仅在低 batch 访存受限区有效；大 batch 跨过脊点后反增算力开销，拒绝时需回滚 KV |
 | 多分支树校验 + 异步 Agentic 调度（`04.10`） | 高熵工具分支断链、同步调度气泡与长上下文工具等待 HBM 挤压 | 拉长低并发单步产出，并把长等待恢复 TTFT 由秒级重算压至毫秒级重载 | 树节点在极低批量即跨入计算受限（如 48 节点 $B=17$）；需非连续 KV 压缩与 `committed_cap` 截断防脏写 |
 | Agent 沙箱隔离 + TTL 保留 + 局部失效复用（`04.11`） | 跨沙箱前缀侧信道、工具暂停早逐出／死锁、删改乱序导致的链式哈希雪崩 | 在不跨盐泄露的前提下维持同域分支复用、缩短多轮 JCT 并挽回非前缀与剪枝后命中 | 须封堵 Suffix 共享语料与 `KVEvents` 旁路；TTL 需防死锁；IntentKV 保留逻辑长度不减 `max_model_len` 占位 |
+| 量化 KV 与投机采样协同调度（`04.12`） | W4A16 压垮胖草稿树与 FP8／NVFP4 KV 释放大并发后验证斜率、草稿 KV 膨胀的矛盾 | 按并发和 KV 成本协同调节 $K$／预算并保持目标高精度无损校验 | 动态 $(B, K)$ 需剪枝捕获 CUDA Graph；非 SM100 设备 NVFP4 KV 回退 FA2 软反量化会抬高计算斜率 |
 
 ## 跨章衔接
 

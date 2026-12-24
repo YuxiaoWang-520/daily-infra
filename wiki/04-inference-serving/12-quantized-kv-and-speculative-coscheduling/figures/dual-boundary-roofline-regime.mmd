@@ -1,0 +1,15 @@
+flowchart TB
+  subgraph Plane["二维协同工作区：(并发批量 B, 上下文长度 S)"]
+    direction TB
+    Z1["区域 A：低并发 / 短上下文（如 B=1..4, S=512）<br/>权重读取占主导（weight_bound）<br/>BF16 可承受 N_tree=48（3.36×）；<br/>W4A16 仅在 B=1..2 收益高，B=8 时 tree_48 已跌至 0.60×"]
+    Z2["区域 B：中并发 / 短上下文（如 B=8..32, S=512）<br/>计算冲突区（compute_bound）<br/>W4A16/FP4 缩小权重读量 T_mem，脊点 B* 提前<br/>必须退化树宽：tree_48 -> tree_16 -> chain_k4 -> K=0"]
+    Z3["区域 C：长上下文 / 大并发（如 B=48..160, S=32K）<br/>KV 带宽与容量双受限（kv_bound，MagicDec 区间）<br/>FP8/NVFP4 KV 把 max_B 从 47 扩至 95/170；<br/>草稿需配稀疏 KV（如 512）防止 T_D 随 S 膨胀"]
+  end
+
+  Q["量化干预杠杆"] --> W["权重压缩（W4A16 / FP8 / FP4）<br/>降 W_bytes，缩短 T_mem -> 脊点 B* 左移"]
+  Q --> K["KV 压缩（FP8 8-8.25 bit / NVFP4 4.5 bit）<br/>降 B*S*b_kv，扩 B_max，增 S_inflection"]
+  Q --> D["草稿局部量化（draft_lm_head NVFP4/FP8）<br/>目标维持高精度校验 -> 分布零偏差"]
+
+  W -. "短序列压窄树校验窗口" .-> Z2
+  K -. "长序列重塑 KV 容量与读写比例" .-> Z3
+  D -. "降低 T_D 且保无损" .-> Z1
