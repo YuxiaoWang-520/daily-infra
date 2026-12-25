@@ -1,0 +1,14 @@
+flowchart TB
+  subgraph TL["TokenLayout 字节排布（deep_ep/layout/ep/token.cuh）"]
+    direction LR
+    H["hidden 数据<br/>H × elem_size<br/>按 32B TMA 对齐"] --> SF["缩放因子 sf_pack_t<br/>num_sf_packs × 4B<br/>按 32B TMA 对齐"]
+    SF --> MD["元数据 metadata<br/>topk_idx + topk_weights<br/>+ src_idx / linked_list<br/>按 32B 对齐"]
+    MD --> PAD["尾部对齐填充<br/>整包向上对齐 64B<br/>(kNumRDMAAlignmentBytes)"]
+    PAD --> MB["可选 mbarrier<br/>+32B（仅 SMEM TMA 缓冲区）"]
+  end
+
+  subgraph SFL["recv_sf 两种内存布局对比（ep.hpp:714-722）"]
+    direction LR
+    RM["行优先 Row-Major<br/>shape=[M_alloc, num_sf_packs]<br/>stride=(num_sf_packs, 1)<br/>Grouped GEMM 跨行读非连续"]
+    CM["TMA 对齐列优先 Col-Major<br/>shape=[M_alloc, num_sf_packs]<br/>stride=(1, align(M_alloc, 4))<br/>每列 16B 对齐（kNumAlignedSFPacks=4）"]
+  end

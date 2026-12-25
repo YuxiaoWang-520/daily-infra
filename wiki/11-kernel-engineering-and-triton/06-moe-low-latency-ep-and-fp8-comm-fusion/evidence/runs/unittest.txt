@@ -1,0 +1,17 @@
+test_analytical_sms_qps_and_wire_latencies (test_answers.TestMoELowLatencyEP.test_analytical_sms_qps_and_wire_latencies)
+验证 Hybrid、Direct 多机（RDMA 瓶颈）与 LogFMT-10 延迟比较。 ... ok
+test_blockwise_fp8_and_ue8m0_packing (test_answers.TestMoELowLatencyEP.test_blockwise_fp8_and_ue8m0_packing)
+验证 1x128 分组隔离、2 的幂缩放上界、全零与饱和边界及 UE8M0 打包。 ... ok
+test_ibgda_counter_and_combine_precision (test_answers.TestMoELowLatencyEP.test_ibgda_counter_and_combine_precision)
+验证 IBGDA 负编码计数、bias 强制关闭 hadd_bypass 与高精度累加。 ... ok
+test_pytorch_probe_fallback_and_cli_security (test_answers.TestMoELowLatencyEP.test_pytorch_probe_fallback_and_cli_security)
+验证 PyTorch 探针、Mock 降级分支及 CLI 符号链接/父级逃逸防护。 ... ok
+test_token_layout_and_tma_col_major_sf (test_answers.TestMoELowLatencyEP.test_token_layout_and_tma_col_major_sf)
+验证 TokenLayout 对齐与 do_cpu_sync=False 下行/列优先与非扩展布局。 ... ok
+test_validation_guards_and_py39_type_hints (test_answers.TestMoELowLatencyEP.test_validation_guards_and_py39_type_hints)
+验证非法参数、NaN/Inf、float32 溢出与 Python 3.9 get_type_hints 兼容。 ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 2.371s
+
+OK

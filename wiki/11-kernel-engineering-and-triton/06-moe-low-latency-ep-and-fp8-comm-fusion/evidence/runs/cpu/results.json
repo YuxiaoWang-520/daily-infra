@@ -1,0 +1,157 @@
+{
+  "exercise1_fp8_quant": {
+    "continuous_scales_inv": [
+      0.006696428571428571,
+      0.7142857142857143
+    ],
+    "continuous_rel_l2_err": 1.056549790285697e-05,
+    "ue8m0_scales_inv": [
+      0.0078125,
+      1.0
+    ],
+    "ue8m0_bytes_hex": [
+      "0x78",
+      "0x7f"
+    ],
+    "ue8m0_pack_u32_hex": [
+      "0x7f78"
+    ],
+    "ue8m0_rel_l2_err": 2.718767991758694e-05
+  },
+  "exercise1_token_layouts": {
+    "bf16": {
+      "num_hidden_bytes": 14336,
+      "num_sf_bytes": 0,
+      "num_metadata_bytes": 100,
+      "data_bytes": 14464,
+      "total_bytes": 14464,
+      "sf_offset": 14336,
+      "metadata_offset": 14336,
+      "mbarrier_offset": null
+    },
+    "fp8_fp32_sf": {
+      "num_hidden_bytes": 7168,
+      "num_sf_bytes": 224,
+      "num_metadata_bytes": 100,
+      "data_bytes": 7552,
+      "total_bytes": 7552,
+      "sf_offset": 7168,
+      "metadata_offset": 7392,
+      "mbarrier_offset": null
+    },
+    "fp8_ue8m0x4_sf": {
+      "num_hidden_bytes": 7168,
+      "num_sf_bytes": 56,
+      "num_metadata_bytes": 100,
+      "data_bytes": 7360,
+      "total_bytes": 7360,
+      "sf_offset": 7168,
+      "metadata_offset": 7232,
+      "mbarrier_offset": null
+    },
+    "fp8_ue8m0x4_smem_mbarrier": {
+      "num_hidden_bytes": 7168,
+      "num_sf_bytes": 56,
+      "num_metadata_bytes": 100,
+      "data_bytes": 7360,
+      "total_bytes": 7392,
+      "sf_offset": 7168,
+      "metadata_offset": 7232,
+      "mbarrier_offset": 7360
+    }
+  },
+  "exercise1_recv_sf_layouts": {
+    "row_major": {
+      "worst_case_recv_tokens": 1024,
+      "worst_case_expanded_tokens": 9216,
+      "num_allocated_tokens": 9216,
+      "num_sf_packs": 14,
+      "sf_token_stride": 14,
+      "sf_hidden_stride": 1,
+      "sf_buffer_bytes": 516096
+    },
+    "tma_col_major": {
+      "worst_case_recv_tokens": 1024,
+      "worst_case_expanded_tokens": 9216,
+      "num_allocated_tokens": 9216,
+      "num_sf_packs": 14,
+      "sf_token_stride": 1,
+      "sf_hidden_stride": 9216,
+      "sf_buffer_bytes": 516096
+    }
+  },
+  "exercise2_ibgda_counter": {
+    "zero_sent_encoded": -1,
+    "zero_sent_decoded": 0,
+    "sixteen_sent_encoded": -17,
+    "sixteen_sent_decoded": 16,
+    "not_arrived_decoded": null
+  },
+  "exercise2_combine_precision": {
+    "two_experts_hadd_bypass": {
+      "enable_hadd_bypass": true,
+      "hadd_max_abs_err": 0.125,
+      "fp32_accum_max_abs_err": 0.125
+    },
+    "three_experts_fp32_path": {
+      "enable_hadd_bypass": false,
+      "hadd_bypass_vals_col0": 0.0,
+      "fp32_accum_vals_col0": 0.25,
+      "hadd_max_abs_err": 0.25,
+      "fp32_accum_max_abs_err": 0.0
+    }
+  },
+  "exercise2_analytical_ep64": {
+    "recommended_sms": 16,
+    "recommended_qps": 65,
+    "allocated_qps": 65,
+    "bounded_domain": "RDMA",
+    "rdma_traffic": 0.6035658254357945,
+    "nvlink_traffic": 0.875,
+    "sm_read": 0.8200699401514636,
+    "sm_write": 1.216504114715669
+  },
+  "exercise2_wire_latency_m64": [
+    {
+      "mode": "Dispatch BF16",
+      "payload_bytes_per_token": 14464,
+      "wire_latency_us": 131.59744,
+      "overlap_ratio_vs_attn": 0.7310968888888889
+    },
+    {
+      "mode": "Dispatch FP8+FP32",
+      "payload_bytes_per_token": 7552,
+      "wire_latency_us": 69.66592,
+      "overlap_ratio_vs_attn": 0.38703288888888887
+    },
+    {
+      "mode": "Dispatch FP8+UE8M0x4",
+      "payload_bytes_per_token": 7360,
+      "wire_latency_us": 67.9456,
+      "overlap_ratio_vs_attn": 0.37747555555555556
+    },
+    {
+      "mode": "Combine LogFMT-10 (v1.2.1)",
+      "payload_bytes_per_token": 9184,
+      "wire_latency_us": 84.28864,
+      "overlap_ratio_vs_attn": 0.46827022222222225
+    }
+  ],
+  "pytorch_cpu_probe": {
+    "torch_available": true,
+    "torch_version": "2.15.0",
+    "row0_max_diff_vs_torch_fp8": 1.362391883752423e-07,
+    "ue8m0_shift_restore_max_diff": 0.0,
+    "tma_col_major_shape": [
+      13,
+      2
+    ],
+    "tma_col_major_stride": [
+      1,
+      16
+    ],
+    "tma_col_major_is_contiguous": false,
+    "tma_col_major_storage_bytes": 116,
+    "tma_col1_aligned_to_16B": true
+  }
+}

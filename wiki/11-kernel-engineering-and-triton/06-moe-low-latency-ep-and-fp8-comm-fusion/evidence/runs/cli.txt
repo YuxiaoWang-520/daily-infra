@@ -1,0 +1,3 @@
+Exported verification summary to evidence/runs/cpu/results.json
+TokenLayout(H=7168, topk=8): BF16=14464 B, FP8+FP32=7552 B, FP8+UE8M0x4=7360 B
+PyTorch 2.15.0 CPU probe: fp8_diff=1.362e-07, ue8m0_diff=0.000e+00, col_stride=[1, 16]

@@ -15,7 +15,7 @@ source_checked_at: "2026-12-22T11:05:00+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 11 章：自定义 Kernel、Triton 与底层性能调优](../README.md) ｜ 本节编号：`11.05` ｜ 发布日期：`2026-12-22`
-> 上一节：[11.04 Kernel 数值等价验收、Autotune 与 Nsight Compute 瓶颈定位](../04-kernel-verification-autotuning-and-ncu/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[11.04 Kernel 数值等价验收、Autotune 与 Nsight Compute 瓶颈定位](../04-kernel-verification-autotuning-and-ncu/README.md) ｜ 下一节：[11.06 MoE 专家并行与量化通信融合进阶](../06-moe-low-latency-ep-and-fp8-comm-fusion/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：在 [03.04](../../03-compiler-runtime-and-memory/04-inductor-symbolic-shapes-and-cudagraph-trees/README.md) 与 [11.04](../04-kernel-verification-autotuning-and-ncu/README.md) 中，我们看到默认模式下的 `torch.mm`（`ExternKernel`）会彻底阻断后续激活与残差的垂直融合，而单一 `@triton.autotune` 只能调单个手写核。开启 `torch.compile(mode="max-autotune")` 后，TorchInductor 通过**三层模板与调度协同**打破这一瓶颈：（1）在 GEMM 侧，由 `autotune_select_algorithm` 让 `ATEN`（cuBLAS）、`DecomposeKSubgraphTemplate`（瘦长 `K >= 30 * max(M, N)` 切分）、`TRITON` 模板（`TritonTemplateBuffer` 内联 `store_output` 与 `GemmReductionPlan`）以及 `CUTLASS3xGemmTemplate`（SM90+ TMA `CutlassEVTCodegen`）同台测速，只有当省下的 `2 * M * N * sizeof(dtype)` HBM 往返收益大于主循环计算效率差时，融合模板才会胜出；（2）在正交双归约侧，`MixOrderReduction` 以 `nrow * ncol >= 5 * 2^20`、`nrow >= 4096` 与 `ncol <= 16384` 为硬门槛避开 L2 驻留退化，再按 `RSPLIT_SIZE`（`[16, 128]`）分配 FP32 workspace 将行归约与列部分归约并入同一个 Persistent 内核；（3）在跨架构扩展侧，`heuristics/template/triton.py` 对 `DEFAULT` 与 `EXHAUSTIVE`（`1,875` 候选）施加架构专用约束（Hopper TMA 剔除 `num_warps=2`、Blackwell 校验 `warp_specialize` 与 `EPILOGUE_SUBTILE`、ROCm 校验 `kpack * kdim` 与 warp 容量）并叠加寄存器溢出（`acc_regs > 255`）与 SMEM 上限剪枝。读完本节后，你能手算三类机制的 HBM 账本与剪枝漏斗、读懂 PyTorch 主干模板与 Mix-Order 源码，并精准诊断 `max-autotune` 的编译耗时与回退边界。
 

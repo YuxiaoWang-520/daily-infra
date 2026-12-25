@@ -1,0 +1,16 @@
+flowchart LR
+  subgraph V1["DeepEP v1.2.1（9af0e0d0）：NVSHMEM IBGDA 低延迟路径"]
+    direction TB
+    V1A["输入 BF16 激活 x<br/>[num_tokens, hidden]"] --> V1B["核内融合量化（FP8 E4M3FN）<br/>warp_reduce_max&lt;16&gt; + round_scale / UE8M0"]
+    V1B --> V1C["bar.sync 后直接写 WQE<br/>nvshmemi_ibgda_put_nbi_warp"]
+    V1C --> V1D["负编码原子计数完成通知<br/>ibgda_amo(-sent - 1)"]
+    V1D --> V1E["return_recv_hook 分离收包<br/>写入对齐 recv_x_scales"]
+  end
+
+  subgraph V2["DeepEP V2.6（009ee50a）：NCCL GIN + 延迟尾声路径"]
+    direction TB
+    V2A["输入 (FP8 x, sf_pack_t sf)<br/>TokenLayout 32B/64B 对齐"] --> V2B["Dispatch Kernel：Notify Warps +<br/>tma_load_1d(x) ∥ cp.async(sf)"]
+    V2B --> V2C["混合 mbarrier 等待 +<br/>NVLink TMA / gin.put_data"]
+    V2C --> V2D["Hopper PDL 触发下一阶段<br/>cudaTriggerProgrammaticLaunchCompletion"]
+    V2D --> V2E["dispatch_copy_epilogue<br/>do_cpu_sync=False / col-major SF / zero-pad"]
+  end

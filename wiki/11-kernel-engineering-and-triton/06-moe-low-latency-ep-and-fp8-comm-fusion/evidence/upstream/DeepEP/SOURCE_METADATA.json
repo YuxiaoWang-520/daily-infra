@@ -1,0 +1,13 @@
+{
+  "repo": "https://github.com/deepseek-ai/DeepEP",
+  "retrieved_at": "2026-12-25T11:05:00+08:00",
+  "default_branch": "main",
+  "main_commit": "009ee50ae7f076c2e73a15318a4429a442971c5f",
+  "main_commit_date": "2026-12-14T13:40:35+08:00",
+  "main_commit_subject": "Split signal and data NCCL windows (#863)",
+  "stable_tag": "v1.2.1",
+  "stable_tag_commit": "9af0e0d0e74f3577af1979c9b9e1ac2cad0104ee",
+  "stable_tag_date": "2025-09-15T18:47:09+08:00",
+  "stable_tag_subject": "support topk10 in low latency kernel (#403)",
+  "license": "MIT"
+}
