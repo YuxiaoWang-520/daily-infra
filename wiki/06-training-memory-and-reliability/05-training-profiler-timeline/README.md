@@ -16,7 +16,7 @@ source_checked_at: "2026-11-23T11:07:41+08:00"
 
 <!-- textbook-nav -->
 > 所属章节：[第 6 章：训练显存、容错恢复与性能观测](../README.md) ｜ 本节编号：`06.05`（原第 31 篇） ｜ 发布日期：`2026-11-23`
-> 上一节：[异步 Checkpoint 暂存重叠与落盘边界](../04-async-checkpoint-staging/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[异步 Checkpoint 暂存重叠与落盘边界](../04-async-checkpoint-staging/README.md) ｜ 下一节：[长上下文 CP、显存碎片与异步 Checkpoint 联合调优](../06-long-context-cp-allocator-and-async-checkpoint/README.md) ｜ [全书总目录](../../index.md)
 
 > 判断训练为什么慢，要先把“CPU 在调用什么”“设备在执行什么”“下一步在等谁”对起来。聚合表帮助找到值得展开的活动，时间轴和依赖帮助解释它们怎样影响整步完成时间。
 >

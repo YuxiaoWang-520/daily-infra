@@ -2,7 +2,7 @@
 chapter: "06-training-memory-and-reliability"
 title: "第 6 章：训练显存、容错恢复与性能观测"
 status: active
-published_sections: 5
+published_sections: 6
 planned_sections: 0
 ---
 
@@ -26,6 +26,8 @@ flowchart LR
   S3 --> S4["06.04 异步 Checkpoint<br/>暂存隔离、背压与落盘边界"]
   S1 --> S5["06.05 Profiler 时间轴<br/>CPU / GPU / 通信瓶颈归因"]
   S5 -. "观测保存停顿与重叠" .-> S4
+  S2 --> S6["06.06 长上下文联合调优<br/>CP / expandable_segments / 异步落盘"]
+  S4 --> S6
 ```
 
 ## 本章小节
@@ -37,6 +39,7 @@ flowchart LR
 | `06.03` | 已发布 | [训练中断后，checkpoint 怎样恢复一致的进度？](03-training-checkpoint-recovery/README.md) | 模型／优化器／调度器／RNG／数据游标完整状态、分布式分片保存与原子可见性 | `05.03`、`06.01`、`06.02`、`07.01` |
 | `06.04` | 已发布 | [异步 checkpoint 怎样与训练重叠，何时才算保存完成？](04-async-checkpoint-staging/README.md) | 快照隔离边界（staging vs persist）、写入背压、存储失败回滚与 DCP 异步路径 | `06.01`、`06.03`、`06.05`、`07.01` |
 | `06.05` | 已发布 | [训练 profiler 的时间轴怎样区分 CPU 提交、GPU 执行与通信等待？](05-training-profiler-timeline/README.md) | 异步时间轴、口径分母、compute／comm 重叠度、长尾同步与假设验证流程 | `02.03`、`05.01`、`05.02`、`05.05`、`05.07` |
+| `06.06` | 已发布 | [训练长上下文通信、显存碎片与异步 Checkpoint 联合调优：Ulysses／Ring CP 与 expandable_segments、异步落盘内存峰值协同优化](06-long-context-cp-allocator-and-async-checkpoint/README.md) | USP 2D 切分、GQA KV 复制、`expandable_segments` 20 MiB 页与多 Stream VA、`gc_freq` 与 Host Pinned `pinned_max_round_threshold_mb` | `03.03`、`05.06`、`06.04` |
 
 ## 本章工程方法对照
 
@@ -45,6 +48,7 @@ flowchart LR
 | 显存治理（`06.01`、`06.02`） | 静态状态字节数 + 峰值激活 + 临时缓冲；重算只省跨段激活，增加前向算力 | 只看参数大小低估显存；重算忘记保存 RNG 导致 Dropout 前后向不一致 | 核对 `allocated` vs `reserved`；对照开关重算后的精确梯度与随机性 |
 | 容错保存（`06.03`、`06.04`） | 区分“已提交异步任务”“主机暂存完成”“持久化落盘并原子切换元数据”三个边界 | 只存模型权重导致恢复后 loss 尖刺；后台写盘慢于保存间隔导致内存积压 | 模拟中断恢复对比连续运行的参数、动量、学习率与数据游标 |
 | 性能归因（`06.05`） | 区分 CPU 墙钟、GPU 有效执行、已重叠通信与暴露的通信等待 | 只看算子耗时榜单第一名盲目优化，忽略 GPU 空泡或慢节点同步等待 | 在固定步数对齐多 rank trace，核查关键路径而非孤立 kernel |
+| 长上下文联合治理（`06.06`） | 设备 20 MiB VMM 页映射到峰值 + Stream 级 VA 预留 + Host Pinned／`/dev/shm` | 只开 `expandable_segments` 忽略循环引用钉死整页或 Host 2 的幂次舍入翻倍 | 联合审计 USP 切分、`torch.cuda.memory_snapshot()`、`host_memory_stats()` 与 `/dev/shm` 水位 |
 
 ## 跨章衔接
 

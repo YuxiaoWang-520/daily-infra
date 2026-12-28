@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**80 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**81 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：第 1—14 章核心主干已全部成形闭环，后续将按需求扩展高阶专题与勘误演进（详见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -16,7 +16,7 @@ flowchart TB
   C2 --> C4["第 4 章：大模型推理引擎与服务调度<br/>04.01—04.12（12 节）"]
   C3 --> C4
   C2 --> C5["第 5 章：分布式并行与集合通信<br/>05.01—05.08（8 节）"]
-  C3 --> C6["第 6 章：训练显存、容错恢复与性能观测<br/>06.01—06.05（5 节）"]
+  C3 --> C6["第 6 章：训练显存、容错恢复与性能观测<br/>06.01—06.06（6 节）"]
   C5 --> C6
   C5 --> C7["第 7 章：训练数据流、混合精度与优化动力学<br/>07.01—07.07（7 节）"]
   C6 --> C7
@@ -58,7 +58,7 @@ flowchart TB
 | 第 3 章 | [编译、运行时与显存管理](03-compiler-runtime-and-memory/README.md) | 已成形 | 4／4 | CUDA Graph、`torch.compile` guards、CUDA caching allocator、Symbolic Shapes／Inductor 融合／CUDAGraphTrees |
 | 第 4 章 | [大模型推理引擎与服务调度](04-inference-serving/README.md) | 已成形 | 12／12 | Prefill／Decode、KV 容量与 GQA、PagedAttention、Continuous Batching、Chunked Prefill、Prefix Caching、压测 Goodput、PD 分离、投机解码、树状校验、Agent 沙箱隔离与量化投机协同调度 |
 | 第 5 章 | [分布式并行与集合通信](05-distributed-parallelism/README.md) | 已成形 | 8／8 | DDP、AllReduce 拓扑、FSDP／ZeRO、TP、PP、CP、MoE／EP AllToAll、DeepEP／DualPipe 重叠 |
-| 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 5／5 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴 |
+| 第 6 章 | [训练显存、容错恢复与性能观测](06-training-memory-and-reliability/README.md) | 已成形 | 6／6 | 训练显存账本、激活重算、Checkpoint 恢复、异步暂存落盘、Profiler 时间轴与长上下文 CP/VMM/异步落盘联合调优 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](07-training-data-and-optimization/README.md) | 已成形 | 7／7 | DataLoader、分片 Shuffle、Sequence Packing、AMP 跳步、AdamW、全局梯度裁剪、LR 时钟 |
 | 第 8 章 | [模型量化原理、算法与工程落地](08-quantization/README.md) | 已成形 | 7／7 | 量化基础与粒度、离群值与 SmoothQuant／旋转、W4A16（GPTQ／AWQ）、FP8、量化 GEMM、KV 量化、Blackwell FP4 微缩放 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](09-networking-and-rdma/README.md) | 已成形 | 4／4 | 机内 PCIe／NVLink／NVSwitch、RDMA Verbs 与 GPUDirect、RoCEv2 无损拥塞控制、NCCL 算法与掉速排障 |
@@ -70,7 +70,7 @@ flowchart TB
 
 ---
 
-## 全书已发布小节清单（共 80 篇）
+## 全书已发布小节清单（共 81 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -140,6 +140,7 @@ flowchart TB
 | `06.03` | 2026-11-10 | [训练中断后，checkpoint 怎样恢复一致的进度？](06-training-memory-and-reliability/03-training-checkpoint-recovery/README.md) | 训练恢复、状态快照、RNG、数据进度与存储完成边界 | `05.03`、`06.01`—`06.02`、`07.01` |
 | `06.04` | 2026-11-24 | [异步 checkpoint 怎样与训练重叠，何时才算保存完成？](06-training-memory-and-reliability/04-async-checkpoint-staging/README.md) | checkpoint、快照隔离、异步暂存、背压与保存完成边界 | `06.01`、`06.03`、`06.05`、`07.01` |
 | `06.05` | 2026-11-23 | [训练 profiler 的时间轴怎样区分 CPU 提交、GPU 执行与通信等待？](06-training-memory-and-reliability/05-training-profiler-timeline/README.md) | profiler、异步时间轴、范围统计、通信重叠与瓶颈归因 | `02.03`、`05.01`—`05.02`、`05.05`、`05.07` |
+| `06.06` | 2026-12-28 | [训练长上下文通信、显存碎片与异步 Checkpoint 联合调优：Ulysses／Ring CP 与 expandable_segments、异步落盘内存峰值协同优化](06-training-memory-and-reliability/06-long-context-cp-allocator-and-async-checkpoint/README.md) | USP（Ulysses×Ring）、`expandable_segments` 20 MiB VMM 页、多 Stream VA、`gc_freq` 与 Host Pinned 舍入 | `03.03`、`05.06`、`06.04` |
 
 ### [第 7 章：训练数据流、混合精度与优化动力学](07-training-data-and-optimization/README.md)
 

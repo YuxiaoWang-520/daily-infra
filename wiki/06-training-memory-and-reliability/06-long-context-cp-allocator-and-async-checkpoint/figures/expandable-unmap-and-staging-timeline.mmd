@@ -1,0 +1,25 @@
+sequenceDiagram
+  participant T as 训练主线程与 Compute Stream
+  participant GC as GarbageCollector & VMM 池
+  participant S as DefaultStager (staging_stream)
+  participant W as 后台持久化进程 (DCP Process)
+
+  Note over T,GC: 步骤 1..k：长上下文 CP 循环执行
+  T->>GC: 申请 Ulysses AllToAll / Ring K/V 大缓冲
+  Note over GC: 20 MiB 物理页按需 cuMemMap<br/>未回收循环引用将钉死整页 20 MiB
+  T->>GC: step % gc_freq == 0 触发 GC
+  GC-->>GC: 释放循环引用并允许 cuMemUnmap
+
+  Note over T,W: 保存触发步（如 step 20）
+  T->>W: maybe_wait_for_saving() 检查上轮是否落盘
+  W-->>T: 若未完成则产生背压等待
+  T->>GC: GarbageCollector.collect() 清理滞留块
+  T->>S: staging_stream.wait_stream(compute_stream)
+  S->>S: D2H 复制至 Pinned /dev/shm<br/>（受 pinned_max_round_threshold_mb=1 约束）
+  par 计算与后台保存重叠
+    T->>T: 继续第 21 步前向（不改写被 staging 的权重）
+    Note over T,S: 若 staging 未完即需改写或下轮保存，<br/>maybe_wait_for_staging() 强制等待
+  and
+    S-->>W: staging_completion 完成，转交共享存储
+    W->>W: 后台写盘并提交 .metadata
+  end

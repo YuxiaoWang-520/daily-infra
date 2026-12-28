@@ -1,0 +1,264 @@
+# PyTorch main@89bd66b2421a0b09c2278b281da9b8e84cfa9aa0 _state_dict_stager.py
+# Source: .cache/upstream/pytorch/torch/distributed/checkpoint/_state_dict_stager.py
+
+### lines 14-184
+14: class StateDictStager:
+15:     """
+16:     A class for optimizing storage objects during staging for async checkpointing.
+17: 
+18:     StateDictStager stages the state_dict to CPU DRAM while applying optimizations
+19:     like memory sharing and pinning to improve performance. It caches storage objects
+20:     to avoid redundant copies and can be configured to automatically share memory
+21:     (for multi-process usage) and pin memory (for faster CPU-GPU transfers).
+22: 
+23:     Attributes:
+24:         pin_memory (bool): Whether to pin CPU memory for faster CPU-GPU transfers
+25:         share_memory (bool): Whether to share memory across processes
+26:         pin_memory_min_bytes (int): Minimum tensor size in bytes to pin memory (default: 5)
+27:         _cached_storage_mapping (WeakIdKeyDictionary): Maps storage objects to optimized CPU storages using weak references
+28:     """
+29: 
+30:     def __init__(
+31:         self,
+32:         pin_memory: bool = False,
+33:         share_memory: bool = False,
+34:         pin_memory_min_bytes: int = 5,
+35:     ):
+36:         if pin_memory and not torch.cuda.is_available():
+37:             warnings.warn(
+38:                 "Ignoring pin_memory flag for checkpoint staging as pinning memory"
+39:                 "requires CUDA, but CUDA is not available. ",
+40:                 stacklevel=2,
+41:             )
+42:             self.pin_memory = False
+43:         else:
+44:             self.pin_memory = pin_memory
+45:         self.share_memory = share_memory
+46:         # Mapping from original storage objects to CPU storages using weak references
+47:         self._cached_storage_mapping = WeakIdKeyDictionary()
+48:         self.pin_memory_min_bytes = pin_memory_min_bytes
+49: 
+50:         def _deepcopy_atomic(x, _):
+51:             return x
+52: 
+53:         def _deepcopy_list(x, memo, non_blocking=False):
+54:             y: list = []
+55:             memo[id(x)] = y
+56:             append = y.append
+57:             for a in x:
+58:                 append(
+59:                     self.deepcopy_with_tensor_offload(
+60:                         a, memo, non_blocking=non_blocking
+61:                     )
+62:                 )
+63:             return y
+64: 
+65:         def _deepcopy_tuple(x, memo, non_blocking=False):
+66:             y = [
+67:                 self.deepcopy_with_tensor_offload(a, memo, non_blocking=non_blocking)
+68:                 for a in x
+69:             ]
+70:             # We're not going to put the tuple in the memo, but it's still important we
+71:             # check for it, in case the tuple contains recursive mutable structures.
+72:             try:
+73:                 return memo[id(x)]
+74:             except KeyError:
+75:                 pass
+76: 
+77:             # Check if any elements changed during deepcopy
+78:             for k, j in zip(x, y):
+79:                 if k is not j:
+80:                     # At least one element changed, create new tuple
+81:                     return tuple(y)
+82: 
+83:             # No elements changed, return original tuple
+84:             return x
+85: 
+86:         def _deepcopy_dict(x, memo, non_blocking=False):
+87:             y: dict = {}
+88:             memo[id(x)] = y
+89:             for key, value in x.items():
+90:                 y[
+91:                     self.deepcopy_with_tensor_offload(
+92:                         key, memo, non_blocking=non_blocking
+93:                     )
+94:                 ] = self.deepcopy_with_tensor_offload(
+95:                     value, memo, non_blocking=non_blocking
+96:                 )
+97:             return y
+98: 
+99:         def _deepcopy_method(x, memo, non_blocking=False):  # Copy instance methods
+100:             return type(x)(
+101:                 x.__func__,
+102:                 self.deepcopy_with_tensor_offload(
+103:                     x.__self__, memo, non_blocking=non_blocking
+104:                 ),
+105:             )
+106: 
+107:         d: dict[Any, Any] = {}
+108:         self._deepcopy_dispatch = d
+109:         d[type(None)] = _deepcopy_atomic
+110:         d[int] = _deepcopy_atomic
+111:         d[float] = _deepcopy_atomic
+112:         d[bool] = _deepcopy_atomic
+113:         d[complex] = _deepcopy_atomic
+114:         d[bytes] = _deepcopy_atomic
+115:         d[str] = _deepcopy_atomic
+116:         d[types.CodeType] = _deepcopy_atomic
+117:         d[type] = _deepcopy_atomic
+118:         d[range] = _deepcopy_atomic
+119:         d[types.BuiltinFunctionType] = _deepcopy_atomic
+120:         d[types.FunctionType] = _deepcopy_atomic
+121:         d[weakref.ref] = _deepcopy_atomic
+122:         d[property] = _deepcopy_atomic
+123:         d[types.MethodType] = _deepcopy_method
+124:         d[dict] = _deepcopy_dict
+125:         d[tuple] = _deepcopy_tuple
+126:         d[list] = _deepcopy_list
+127: 
+128:     def _stage_untyped_storage(
+129:         self,
+130:         storage: UntypedStorage,
+131:         non_blocking: bool = False,
+132:     ):
+133:         """
+134:         Called from the hooked storage_deepcopy function in torch.Tensor.__deepcopy__.
+135: 
+136:         This method handles the storage optimization logic for the StagingStateDict class.
+137:         It checks if the storage has already been cached, and if so, reuses it.
+138:         Otherwise, it creates a new CPU storage and applies memory optimizations.
+139: 
+140:         Args:
+141:             storage: The storage to optimize
+142: 
+143:         Returns:
+144:             The optimized storage
+145:         """
+146:         # Check if we've already cached this storage
+147:         if storage in self._cached_storage_mapping:
+148:             cached_storage = self._cached_storage_mapping[storage]
+149:             if cached_storage.size() != storage.size():
+150:                 raise AssertionError(
+151:                     "For async checkpointing,  We cache storages in DRAM and reuse them."
+152:                     "Cached storage size does not match original storage size."
+153:                     "This should never happen as we track the original storage weakref "
+154:                     "and clean up the cache storage. Please report this to PyTorch Distributed Checkpointing."
+155:                 )
+156:             # Reuse cached storage but update with new data
+157:             cached_storage.copy_(storage, non_blocking=non_blocking)
+158:             return cached_storage
+159: 
+160:         # Create new CPU storage
+161:         if self.share_memory:
+162:             new_storage = type(storage)._new_shared(storage.size(), device="cpu")
+163:         else:
+164:             new_storage = type(storage)(storage.size(), device="cpu")
+165: 
+166:         # Skip pinning for tensors below the minimum size threshold
+167:         # Small tensors (e.g., optimizer step counters, scalars) have negligible
+168:         # transfer time improvement from pinning, but pinning overhead is significant
+169:         if self.pin_memory and new_storage.nbytes() >= self.pin_memory_min_bytes:
+170:             pin_memory_utils.pin_memory(new_storage.data_ptr(), new_storage.nbytes())
+171:             # Set up a weak reference to unpin when cpu storage is garbage collected
+172:             f = weakref.finalize(
+173:                 new_storage, pin_memory_utils.unpin_memory, new_storage.data_ptr()
+174:             )
+175:             # This makes sure that the finalizer is not called after
+176:             # cuda context is destroyed.
+177:             f.atexit = False
+178: 
+179:         new_storage.copy_(storage, non_blocking=non_blocking)
+180: 
+181:         # Cache the storage - WeakIdKeyDictionary will automatically clean up when storage is garbage collected
+182:         self._cached_storage_mapping[storage] = new_storage
+183:         return new_storage
+184: 
+
+### lines 193-278
+193:     def _offload_tensor(self, x, memo, non_blocking=False):
+194:         """
+195:         Deep copy a PyTorch tensor with optimized storage handling.
+196: 
+197:         This method creates a CPU copy of a tensor while applying memory optimizations
+198:         like sharing and pinning based on the StateDictStager configuration.
+199: 
+200:         Args:
+201:             x: The tensor to copy
+202:             memo: Memo dictionary for tracking already copied objects
+203:             non_blocking: Whether to perform non-blocking copies where possible
+204: 
+205:         Returns:
+206:             A CPU copy of the tensor with optimized storage
+207:         """
+208:         # If x's storage holds data, we stage that storage below, so we can skip
+209:         # memory allocation by using [] for size. Wrapper subclasses have no
+210:         # storage data and get a full-size tensor instead.
+211:         copy_storage = type(x) is torch.Tensor or torch._C._has_storage_data(x)
+212:         y = x.new_empty([] if copy_storage else x.size(), device="cpu")
+213: 
+214:         # Store in memo dict early to handle recursive references
+215:         d = id(x)
+216:         memo[d] = y
+217: 
+218:         if copy_storage:
+219:             # Get the untyped storage
+220:             untyped_storage = x.untyped_storage()
+221:             storage_id = id(untyped_storage)
+222: 
+223:             # Check if this storage has already been staged in this deepcopy operation
+224:             # This handles the case where different tensors share the same storage
+225:             # (e.g., FSDP state_dict where norm.weight and norm_weight reference same storage)
+226:             # PyTorch caches untyped_storage() calls, so same storage -> same id
+227:             if storage_id in memo:
+228:                 copied_storage = memo[storage_id]
+229:             else:
+230:                 # Storage not seen before in this operation, stage it
+231:                 copied_storage = self._stage_untyped_storage(
+232:                     untyped_storage, non_blocking=non_blocking
+233:                 )
+234:                 # Add to memo to avoid re-staging if we see this storage again
+235:                 memo[storage_id] = copied_storage
+236: 
+237:             # Set the tensor data using the staged storage
+238:             y.set_(copied_storage, x.storage_offset(), x.size(), x.stride())
+239: 
+240:         # Copy any attributes the tensor might have
+241:         if hasattr(x, "__dict__"):
+242:             for attr_name, attr_value in x.__dict__.items():
+243:                 setattr(
+244:                     y,
+245:                     attr_name,
+246:                     self.deepcopy_with_tensor_offload(
+247:                         attr_value, memo, non_blocking=non_blocking
+248:                     ),
+249:                 )
+250: 
+251:         if hasattr(x, "__slots__"):
+252:             for slot in x.__slots__:
+253:                 if hasattr(x, slot):
+254:                     setattr(
+255:                         y,
+256:                         slot,
+257:                         self.deepcopy_with_tensor_offload(
+258:                             getattr(x, slot), memo, non_blocking=non_blocking
+259:                         ),
+260:                     )
+261: 
+262:         return y
+263: 
+264:     def close(self):
+265:         """
+266:         Clean up all cached storages and release associated resources.
+267: 
+268:         This method clears the internal storage cache, allowing garbage collection
+269:         of cached CPU storages. Any pinned memory associated with cached storages
+270:         will be automatically unpinned through weak reference finalizers.
+271: 
+272:         It also clears the _deepcopy_dispatch dict to break the reference cycle
+273:         created by closures that capture self. Without this, it may
+274:         cause memory leaks.
+275:         """
+276:         self._cached_storage_mapping.clear()
+277:         self._deepcopy_dispatch.clear()
+278: 
+

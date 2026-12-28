@@ -1,0 +1,126 @@
+# TorchTitan main@e57a7673ce03815fcf08097672f6d70590c522dc validation.py
+# Source: .cache/upstream/torchtitan/torchtitan/config/validation.py
+
+### lines 310-430
+310:     model: "Module.Config", parallelism: "ParallelismConfig"
+311: ) -> None:
+312:     """Validate CP inner attentions, load balancers, and Ulysses head sharding."""
+313:     from torchtitan.distributed.context_parallel import (
+314:         PTRRFlexAttentionCPLoadBalancer,
+315:         supports_cp_inner_attention,
+316:     )
+317:     from torchtitan.models.common.attention.cp_attention import (
+318:         AllGatherKVVarlen,
+319:         CPInnerAttention,
+320:         Ulysses,
+321:         UlyssesInnerAttention,
+322:     )
+323:     from torchtitan.models.common.attention.cp_gdn import ContextParallelInnerGDN
+324:     from torchtitan.models.common.attention.cp_kda import ContextParallelInnerKDA
+325:     from torchtitan.models.common.attention.gdn import GDN
+326:     from torchtitan.models.common.decoder import Decoder
+327: 
+328:     cp = parallelism.context_parallel_degree
+329:     for fqn, traversed, _, _ in model.traverse(Attention.Config):
+330:         attention = traversed
+331:         inner_attention = attention.inner_attention
+332:         is_cp_attention = isinstance(inner_attention, CPInnerAttention.Config)
+333:         if cp > 1 and not is_cp_attention:
+334:             raise ValueError(
+335:                 f"{fqn}.inner_attention must use CPInnerAttention, such as "
+336:                 "AllGatherKVFlexInnerAttention, when the context parallel degree is "
+337:                 "larger than 1. Apply ContextParallelTransform; see an example in "
+338:                 "torchtitan_recipes/models/muse_glimmer.py."
+339:             )
+340:         if cp == 1 and is_cp_attention:
+341:             raise ValueError(
+342:                 f"{fqn}.inner_attention is CPInnerAttention but the "
+343:                 "context parallel degree is 1. Select a non-CP kernel."
+344:             )
+345:         if not is_cp_attention:
+346:             continue
+347: 
+348:         cp_inner_attention = inner_attention._owner
+349:         assert cp_inner_attention is not None and issubclass(
+350:             cp_inner_attention, CPInnerAttention
+351:         )
+352:         if issubclass(cp_inner_attention, Ulysses):
+353:             tp = parallelism.tensor_parallel_degree
+354:             head_shard_degree = tp * cp
+355:             n_heads = attention.n_heads
+356:             n_kv_heads = getattr(attention, "n_kv_heads", None) or n_heads
+357:             if isinstance(attention, GDN.Config):
+358:                 n_kv_heads = attention.n_key_heads
+359:             if n_heads % head_shard_degree != 0:
+360:                 raise ValueError(
+361:                     f"{fqn}.inner_attention n_heads ({n_heads}) must be divisible "
+362:                     "by tensor_parallel_degree * context_parallel_degree "
+363:                     f"({head_shard_degree})."
+364:                 )
+365:             # UlyssesInnerAttention copies each TP-local KV head when there are
+366:             # fewer KV heads than CP ranks.
+367:             if n_kv_heads % head_shard_degree != 0 and not (
+368:                 issubclass(cp_inner_attention, UlyssesInnerAttention)
+369:                 and n_kv_heads % tp == 0
+370:                 and head_shard_degree % n_kv_heads == 0
+371:             ):
+372:                 raise ValueError(
+373:                     f"{fqn}.inner_attention n_kv_heads ({n_kv_heads}) must be "
+374:                     "divisible by tensor_parallel_degree * context_parallel_degree "
+375:                     f"({head_shard_degree}). UlyssesInnerAttention also accepts "
+376:                     "n_kv_heads that divides tensor_parallel_degree * "
+377:                     "context_parallel_degree and is divisible by "
+378:                     "tensor_parallel_degree."
+379:                 )
+380: 
+381:         if isinstance(
+382:             inner_attention,
+383:             (ContextParallelInnerGDN.Config, ContextParallelInnerKDA.Config),
+384:         ):
+385:             num_key_heads = (
+386:                 attention.n_key_heads
+387:                 if isinstance(attention, GDN.Config)
+388:                 else attention.n_heads
+389:             )
+390:             local_key_heads = num_key_heads // parallelism.tensor_parallel_degree
+391:             if local_key_heads % inner_attention.num_head_chunks != 0:
+392:                 raise ValueError(
+393:                     f"{fqn}.inner_attention num_head_chunks "
+394:                     f"({inner_attention.num_head_chunks}) must divide the "
+395:                     f"{local_key_heads} key heads per tensor parallel rank."
+396:                 )
+397: 
+398:         load_balancer_config = parallelism.context_parallel_load_balancer
+399:         # Linear attention either routes states or restores token order using
+400:         # the shared permutation; the full-attention backend selects the balancer.
+401:         if isinstance(attention, LinearAttention.Config):
+402:             # Linear attention costs the same per token, so PTRR's mask-based
+403:             # balancing gains nothing, while its scattered token ranges inflate
+404:             # the fixed CP routing capacity.
+405:             if isinstance(load_balancer_config, PTRRFlexAttentionCPLoadBalancer.Config):
+406:                 raise ValueError(
+407:                     f"{fqn}.inner_attention is linear attention, which does not "
+408:                     "support PTRRFlexAttentionCPLoadBalancer; use "
+409:                     "HeadTailCPLoadBalancer or no load balancer."
+410:                 )
+411:             continue
+412:         if load_balancer_config is None:
+413:             continue
+414:         # Decoder ignores load balancers without full attention.
+415:         # And Varlen rejects PTRR.
+416:         if (
+417:             isinstance(model, Decoder.Config)
+418:             and model.first_full_attention is None
+419:             and not issubclass(cp_inner_attention, AllGatherKVVarlen)
+420:         ):
+421:             continue
+422:         if issubclass(cp_inner_attention, Ulysses):
+423:             raise ValueError(
+424:                 f"{fqn}.inner_attention uses {cp_inner_attention.__qualname__}, so "
+425:                 "context_parallel_load_balancer must be None."
+426:             )
+427:         if not supports_cp_inner_attention(load_balancer_config, cp_inner_attention):
+428:             raise ValueError(
+429:                 f"{type(load_balancer_config).__qualname__} does not support "
+430:                 f"{fqn}.inner_attention using {cp_inner_attention.__qualname__}."
+

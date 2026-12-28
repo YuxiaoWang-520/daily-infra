@@ -1,0 +1,29 @@
+flowchart TB
+  subgraph CP["1. 长上下文 CP（Ulysses x Ring / USP）"]
+    direction TB
+    U["Ulysses 组（机内高带宽）<br/>AllToAll 换头/序列<br/>GQA 时复制 KV 头（kv_repeat_factor）"]
+    R["Ring / AllGather-KV 组（跨机）<br/>HeadTail 对称重排均衡因果负载<br/>双缓冲 K/V 或全长 K/V 缓冲"]
+    U --> TBUF["每层瞬态大块分配/释放<br/>（数十至数百 MiB，与长寿命参数交错）"]
+    R --> TBUF
+  end
+
+  subgraph VMM["2. CUDA expandable_segments（20 MiB VMM 页）"]
+    direction TB
+    VA["每 Stream 独立 VA 预留<br/>约 1.125 × totalGlobalMem<br/>多 Stream 乘数放大 VSZ"]
+    PG["物理映射按 20 MiB 句柄粒<br/>小碎片或延迟释放块跨页钉死<br/>整页不可 cuMemUnmap"]
+    GC["GarbageCollector.collect()<br/>打破引用循环，释放滞留块"]
+    TBUF --> PG
+    GC --> PG
+  end
+
+  subgraph CKPT["3. 异步 Checkpoint（DefaultStager + DCP）"]
+    direction TB
+    ST["staging_stream 等待训练流<br/>D2H 拷贝至 Pinned /dev/shm 缓冲<br/>StateDictStager 弱引用复用"]
+    RND["Host Pinned 默认 2 的幂次舍入<br/>无 threshold 时 260 MiB → 512 MiB<br/>pinned_max_round_threshold_mb=1 消除浪费"]
+    BP["maybe_wait_for_saving()<br/>持久化慢于保存间隔时产生背压<br/>阻塞下一次保存与 GC 节奏"]
+    ST --> RND --> BP
+  end
+
+  VA -. "多一个 staging_stream 增加 VA 预留" .-> ST
+  PG -. "显存高压或 GC 不及时阻塞 staging / OOM" .-> ST
+  BP -. "Host RAM / /dev/shm 挤爆触发 Host OOM" .-> RND

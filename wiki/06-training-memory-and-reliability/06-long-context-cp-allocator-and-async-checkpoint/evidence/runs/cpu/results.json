@@ -1,0 +1,130 @@
+{
+  "usp_comparison": {
+    "ring_only_8": {
+      "cp_degree": 8,
+      "local_seq_len": 16384,
+      "head_dim": 128,
+      "kv_repeat_factor": 1,
+      "ulysses_alltoall_bytes_per_layer_fwd": 0,
+      "ulysses_alltoall_bytes_total_fwd": 0,
+      "ulysses_qkv_comm_buffer_bytes": 0,
+      "ring_p2p_bytes_per_layer_fwd": 234881024,
+      "ring_p2p_bytes_total_fwd": 7516192768,
+      "ring_double_buffer_bytes": 67108864,
+      "allgather_kv_buffer_bytes": 268435456,
+      "contiguous_causal_imbalance": 14.999145559963381,
+      "headtail_causal_imbalance": 1.0
+    },
+    "ulysses_only_8_kv_repeat": {
+      "cp_degree": 8,
+      "local_seq_len": 16384,
+      "head_dim": 128,
+      "kv_repeat_factor": 2,
+      "ulysses_alltoall_bytes_per_layer_fwd": 176160768,
+      "ulysses_alltoall_bytes_total_fwd": 5637144576,
+      "ulysses_qkv_comm_buffer_bytes": 201326592,
+      "ring_p2p_bytes_per_layer_fwd": 0,
+      "ring_p2p_bytes_total_fwd": 0,
+      "ring_double_buffer_bytes": 0,
+      "allgather_kv_buffer_bytes": 0,
+      "contiguous_causal_imbalance": 1.0,
+      "headtail_causal_imbalance": 1.0
+    },
+    "hybrid_u4_r2": {
+      "cp_degree": 8,
+      "local_seq_len": 16384,
+      "head_dim": 128,
+      "kv_repeat_factor": 1,
+      "ulysses_alltoall_bytes_per_layer_fwd": 125829120,
+      "ulysses_alltoall_bytes_total_fwd": 4026531840,
+      "ulysses_qkv_comm_buffer_bytes": 167772160,
+      "ring_p2p_bytes_per_layer_fwd": 33554432,
+      "ring_p2p_bytes_total_fwd": 1073741824,
+      "ring_double_buffer_bytes": 67108864,
+      "allgather_kv_buffer_bytes": 67108864,
+      "contiguous_causal_imbalance": 2.999969482887529,
+      "headtail_causal_imbalance": 1.0
+    }
+  },
+  "expandable_pool": {
+    "sliver_pinned_after_unmap": {
+      "allocated_bytes": 1048576,
+      "active_bytes": 1048576,
+      "mapped_bytes": 20971520,
+      "free_bytes": 19922944,
+      "unmappable_bytes": 0,
+      "pinned_by_sliver_bytes": 19922944,
+      "va_reserved_bytes": 83886080,
+      "oom_reason": null
+    },
+    "after_gc_sliver_freed_unmap": {
+      "allocated_bytes": 0,
+      "active_bytes": 0,
+      "mapped_bytes": 0,
+      "free_bytes": 0,
+      "unmappable_bytes": 0,
+      "pinned_by_sliver_bytes": 0,
+      "va_reserved_bytes": 83886080,
+      "oom_reason": null
+    }
+  },
+  "host_pinned_audit": {
+    "default_pow2_rounding_1inflight": {
+      "logical_ckpt_bytes": 4563402756,
+      "pinned_ckpt_bytes": 8858370048,
+      "rounding_waste_bytes": 4294967296,
+      "shm_bytes": 8858370048,
+      "total_host_peak_bytes": 13153337348,
+      "exceeds_host_ram": false,
+      "exceeds_shm": false
+    },
+    "default_pow2_rounding_2inflight": {
+      "logical_ckpt_bytes": 4563402756,
+      "pinned_ckpt_bytes": 8858370048,
+      "rounding_waste_bytes": 4294967296,
+      "shm_bytes": 17716740096,
+      "total_host_peak_bytes": 22011707400,
+      "exceeds_host_ram": true,
+      "exceeds_shm": true
+    },
+    "threshold_1mb_1inflight": {
+      "logical_ckpt_bytes": 4563402756,
+      "pinned_ckpt_bytes": 4563402752,
+      "rounding_waste_bytes": 0,
+      "shm_bytes": 4563402752,
+      "total_host_peak_bytes": 8858370052,
+      "exceeds_host_ram": false,
+      "exceeds_shm": false
+    }
+  },
+  "joint_schedule": {
+    "untuned_sync_gc50": {
+      "total_wall_s": 95.0,
+      "backpressure_stall_s": 0.0,
+      "drain_s": 0.0,
+      "overlap_ratio": 0.0,
+      "peak_device_mapped_bytes": 87912611840,
+      "peak_host_bytes": 13153337348,
+      "device_oom": true,
+      "host_oom": true
+    },
+    "tuned_async_pinned_gc10": {
+      "total_wall_s": 87.5,
+      "backpressure_stall_s": 0.0,
+      "drain_s": 0.0,
+      "overlap_ratio": 0.5,
+      "peak_device_mapped_bytes": 84766883840,
+      "peak_host_bytes": 8858370052,
+      "device_oom": false,
+      "host_oom": false
+    }
+  },
+  "cpu_probes": {
+    "available": true,
+    "torch_version": "2.15.0",
+    "ulysses_kv_repeat_max_diff": 0.0,
+    "ring_headtail_online_softmax_max_diff": 4.76837158203125e-07,
+    "stager_shared_storage_preserved": true,
+    "stager_isolated_from_mutation": true
+  }
+}

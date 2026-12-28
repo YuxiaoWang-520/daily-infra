@@ -1,0 +1,38 @@
+# TorchTitan main@e57a7673ce03815fcf08097672f6d70590c522dc CPU_OFFLOADED_MOMENTS.md
+# Source: .cache/upstream/torchtitan/torchtitan/components/optim/CPU_OFFLOADED_MOMENTS.md
+
+### lines 16-48
+16: ### Allocator setting
+17: 
+18: By default, the PyTorch pinned allocator rounds each allocation up to a power of two, which can double the host memory of the moments. Turn the rounding off for large allocations when you offload moments:
+19: 
+20: ```bash
+21: PYTORCH_ALLOC_CONF="expandable_segments:True,pinned_max_round_threshold_mb:1" ./run_train.sh
+22: ```
+23: 
+24: If you already set `PYTORCH_ALLOC_CONF`, append `pinned_max_round_threshold_mb:1` to your value. `run_train.sh` keeps your value and uses `expandable_segments:True` only when it is unset. With this setting, allocations above 1 MB are pinned at their exact size instead of rounded up to a power of two. Smaller allocations are still rounded. Allocations above `pinned_max_cached_size_mb`, if it is set, are never rounded. After allocating the moments, the optimizer compares the pinned bytes that `torch.cuda.host_memory_stats()` reports with the requested bytes. If rounding wasted more than 1 GiB, it raises `ValueError`.
+25: 
+26: ### NUMA binding
+27: 
+28: `TrainingEngine` (`torchtitan/training_engine.py`) calls `maybe_apply_numa_binding` to bind each rank to its GPU's NUMA node before anything allocates pinned memory, so the moments land on the GPU's node. Without binding, on GB300 with four GPUs busy, copies in both directions at once dropped about 2-2.5x (86-111 GB/s to 44 GB/s). Host-to-device copies alone dropped 1.0-1.8x.
+29: 
+30: ### Choosing the fraction
+31: 
+32: Use the smallest fraction that fits, because every offloaded byte costs step time. For example, raise it until a run that goes out of memory at the first optimizer step fits. The feature is designed for hosts with a fast CPU-GPU link, such as GB300. It has not been measured on PCIe hosts, where the step will be much slower.
+33: 
+34: Activation offloading (torchtitan#6020) is complementary: it moves activations, not optimizer state. Both use the same pinned allocator and NUMA binding.
+35: 
+36: ### Cost
+37: 
+38: Each optimizer step reads and writes every offloaded moment once over the host link:
+39: 
+40: ```
+41: bytes per step = 2 (read + write) x 2 moments x moment bytes x offloaded parameters
+42:                = 16 bytes per offloaded parameter for fp32 moments
+43: ```
+44: 
+45: The AdamW time grows by about these bytes divided by the host link bandwidth. Accelerator memory drops, and pinned host memory grows, by `2 x moment bytes` per offloaded parameter. On GB300, expect about 13.5 ms per step per GiB of offloaded moments.
+46: 
+47: On one GB300 GPU bound to its NUMA node, a 64-GPU fake-process-group Muse Spark run (DP8/CP8/EP64, 32K sequence length, all moments offloaded) moves 2 x 104 GB per AdamW step. AdamW alone takes about 0.63 s (about 330 GB/s), 5.8% of the step, in one synchronized measurement. The two GPUs of a Grace socket share its host bandwidth, so when both run the step at the same time, AdamW takes about 2x longer.
+48: 
+

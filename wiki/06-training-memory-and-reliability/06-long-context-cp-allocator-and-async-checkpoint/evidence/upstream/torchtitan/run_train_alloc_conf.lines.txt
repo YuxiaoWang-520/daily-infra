@@ -1,0 +1,15 @@
+# TorchTitan main@e57a7673ce03815fcf08097672f6d70590c522dc run_train.sh
+# Source: .cache/upstream/torchtitan/run_train.sh
+
+### lines 46-55
+46:     # Normal training with torchrun
+47:     # PYTORCH_ALLOC_CONF is overridable by the caller's environment (including
+48:     # to an empty string), falling back to expandable_segments:True only when
+49:     # unset. CI scripts use this to opt a GPU arch out of the default.
+50:     PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF-expandable_segments:True}" \
+51:     TORCHFT_LIGHTHOUSE=${TORCHFT_LIGHTHOUSE} \
+52:     torchrun --nproc_per_node=${NGPU} --rdzv_backend c10d --rdzv_endpoint="localhost:0" \
+53:     --local-ranks-filter ${LOG_RANK} --role rank --tee 3 \
+54:     -m ${ENTRYPOINT} --module ${MODULE} --config ${CONFIG} "$@"
+55: fi
+

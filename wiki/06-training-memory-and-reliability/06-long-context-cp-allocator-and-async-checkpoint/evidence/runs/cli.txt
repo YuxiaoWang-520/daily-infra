@@ -1,0 +1,3 @@
+W1228 11:11:53.370000 32407 site-packages/torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+Wrote evidence/runs/cpu/results.json
+CPU probes OK: torch=2.15.0 ulysses_max_diff=0.000e+00 ring_headtail_max_diff=4.768e-07 stager_isolated=True

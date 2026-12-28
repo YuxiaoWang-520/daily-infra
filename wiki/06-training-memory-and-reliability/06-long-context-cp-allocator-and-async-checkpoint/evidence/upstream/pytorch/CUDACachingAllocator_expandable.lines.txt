@@ -1,0 +1,571 @@
+# PyTorch main@89bd66b2421a0b09c2278b281da9b8e84cfa9aa0 CUDACachingAllocator.cpp
+# Source: .cache/upstream/pytorch/c10/cuda/CUDACachingAllocator.cpp
+
+### lines 378-493
+378: Implementation
+379: 
+380: The expandable_segments:True option is used to enable/disable this behavior. We
+381: use cuda's low-level memory APIs, which are similar to mmap, to extend the
+382: memory segments. These APIs separate the allocation of physical memory
+383: (cuMemCreate) from the allocation of virtual address space (cuMemAddressReserve)
+384: and the associate between them cuMemMap/cuMemSetAccess.
+385: 
+386: When we allocate a new segment, we allocate enough address space to map
+387: basically the entire physical memory of the GPU (there is 256TiB of address
+388: space), but we only map enough physical memory to handle the current amount of
+389: memory needed by the program. As more is requested, we add more physical memory
+390: to the segment. This can work at the granularity of GPU pages which are 2MiB
+391: currently.
+392: 
+393: If we end up out of memory, we can unmap all the memory in our segment
+394: corresponding to empty physical pages, and return it to CUDA for use at another
+395: address in the segment or in a segment for a different stream.
+396: 
+397: A current limitation of CUDA's API is that physical memory
+398: (CUmemGenericAllocationHandle) cannot be split up after it is mapped even if the
+399: handle holds multiple GPU pages. The cost to map/unmap memory is proportional to
+400: the number of physical memory chunks that were allocated (mapping 10 separately
+401: allocated 2MiB pages takes 10x time compared to mapping one 20MiB physical
+402: allocation of 10 pages).  Changing memory mappings also appears to involve at
+403: least some synchronous actions with the GPU and so should be considered an
+404: expensive operation. To limit overhead, we use 2MiB pages for our small pool and
+405: 20MiB pages for our large pool. Initially allocation using expandable_blocks
+406: will be slower than cudaMalloc, though still in the milliseconds range for
+407: mapping the entire memory.
+408: 
+409: When mapping new memory to expand the segment, we look for the lowest address at
+410: which we can fit a new allocation by adding new pages. Normally this will be at
+411: the end of the block. But if have previously unmapped blocks earlier in the
+412: segment during an OOM, it will first try to fill in those gaps to keep the
+413: segment as a single block. By allocating at the lowest address we encourage
+414: the split up parts of the block to merge into a single block again, reducing
+415: fragmentation potential.
+416: 
+417: Allocation of blocks in the segment uses the same best-fit heuristics of the
+418: rest of the allocator.
+419: 
+420: Expandable blocks can be enabled/disabled throughout the run of a program. When
+421: disabled, the allocator will not put new allocations in an expandable block.
+422: 
+423: Limitations
+424: 
+425: * Slightly slower initial memory allocation speed.
+426: * IPC of cuda tensors (e.g. for multiprocess dataloaders) is not supported.
+427: However, it is possible to temporarily disable (expandable_segments:False) the
+428: bevhavior for allocator tensors that need to be used cross-process.
+429: * CUDA runtime APIs related to sharing memory across process
+430: (cudaDeviceEnablePeerAccess) do not work for memory allocated with cuMemMap.
+431: Instead these mapping have to be done manually. The allocator now has an
+432: `enablePeerAccess` method to do this.
+433: */
+434: 
+435: // Address space to reserve for a segment that may still grow: 1 1/8 of device
+436: // memory, less any downsizing configured for the stream's reserve class.
+437: static size_t growableReserveBytes(
+438:     c10::DeviceIndex device,
+439:     std::optional<cudaStream_t> stream) {
+440:   cudaDeviceProp prop{};
+441:   C10_CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
+442:   // we allocate enough address space for 1 1/8 the total memory on the GPU.
+443:   // This allows for some cases where we have to unmap pages earlier in the
+444:   // segment to put them at the end.
+445:   const size_t full_reserve = prop.totalGlobalMem + prop.totalGlobalMem / 8;
+446:   // Serving streams may be tagged with a reserve class to downsize their VA
+447:   // reservation (see PYTORCH_CUDA_ALLOC_CONF expandable_segments_reserve*).
+448:   // Untagged streams keep the full reserve, so this path is a byte-for-byte
+449:   // no-op unless reserve config is set. A single allocation cannot span
+450:   // segments, so the reserve is raised to the floor, and the result is capped
+451:   // at the historical full reserve (see clamp_reserve_bytes).
+452:   if (!stream.has_value()) {
+453:     return full_reserve;
+454:   }
+455:   const std::string reserve_class =
+456:       getExpandableSegmentReserveClassForStream(*stream);
+457:   // Single locked snapshot so a concurrent setAllocatorSettings() re-parse
+458:   // cannot compose an inconsistent (reserve, class_known, floor) view.
+459:   const auto decision =
+460:       CUDAAllocatorConfig::expandable_segments_reserve_decision(
+461:           reserve_class, prop.totalGlobalMem);
+462:   if (decision.reserve_bytes.has_value() && !reserve_class.empty() &&
+463:       !decision.class_known) {
+464:     static std::mutex warn_mutex;
+465:     static ska::flat_hash_set<std::string> warned;
+466:     std::lock_guard<std::mutex> lock(warn_mutex);
+467:     if (warned.insert(reserve_class).second) {
+468:       TORCH_WARN(
+469:           "expandable_segments reserve class '",
+470:           reserve_class,
+471:           "' has no configured reserve in "
+472:           "expandable_segments_reserve_by_class; using the default reserve.");
+473:     }
+474:   }
+475:   return CUDAAllocatorConfig::clamp_reserve_bytes(decision, full_reserve);
+476: }
+477: /*
+478: Note [Expandable Segment Reserved Address]
+479: ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+480: A segment normally lets the driver pick where to reserve its address range. A
+481: caller rebuilding state recorded by an earlier process needs the *same* address
+482: instead: a CUDA graph's kernel arguments embed device pointers verbatim,
+483: sometimes inside opaque packed structs, so the memory has to come back where it
+484: was rather than be relocated.
+485: 
+486: `requested_addr` asks for one. The address only has to be *recorded*, not
+487: predictable in advance, so the normal allocation path is unchanged; restoring
+488: fails if the range is no longer free in the new process.
+489: 
+490: The trap: cuMemAddressReserve returns CUDA_SUCCESS while silently ignoring a
+491: hint it cannot honor, so compare the returned pointer instead of trusting the
+492: status.
+493: */
+
+### lines 495-710
+495: struct ExpandableSegment {
+496:   ExpandableSegment(
+497:       c10::DeviceIndex device,
+498:       std::optional<cudaStream_t> stream,
+499:       size_t segment_size,
+500:       std::vector<c10::DeviceIndex> peers,
+501:       // If set, reserve exactly max_handles * segment_size bytes of virtual
+502:       // address space. Otherwise, derive the reservation size from device
+503:       // memory and allocator settings.
+504:       //
+505:       // IPC imports pass the number of imported handles because they cannot
+506:       // grow. Restoration passes the saved reservation's capacity to reproduce
+507:       // its size. These slots need not all have physical memory mapped.
+508:       std::optional<size_t> max_handles = std::nullopt,
+509:       // When set, reserve at this exact address rather than letting the driver
+510:       // choose, and fail rather than fall back. See
+511:       // Note [Expandable Segment Reserved Address].
+512:       std::optional<size_t> requested_addr = std::nullopt,
+513:       // False for segments imported from fabric handles: HIP rejects host
+514:       // access on them.
+515:       // TODO: remove this workaround once ROCM-34167 is fixed.
+516:       bool host_access = true)
+517:       : device_(device),
+518:         stream_(stream),
+519:         // 2MB for small pool, 20MB for large pool
+520:         segment_size_(segment_size),
+521:         peers_(std::move(peers)) {
+522:     mapped_size_ = 0;
+523:     // Not in the initializer list: CUDA never reads host_access_, and clang's
+524:     // -Wunused-private-field flags fields that are only initialized there.
+525:     host_access_ = host_access;
+526:     max_handles_ = max_handles.has_value()
+527:         ? *max_handles
+528:         : numSegments(growableReserveBytes(device_, stream));
+529:     const size_t reserve_bytes = segment_size_ * max_handles_;
+530:     // Log expandable-segment VA context immediately BEFORE the (unchanged)
+531:     // driver check throws, so an out-of-virtual-memory crash is self-explaining
+532:     // in task logs. Built only on the failure branch -> perf-neutral on
+533:     // success.
+534:     auto logVaExhaustion = [&](const char* err_str) {
+535:       LOG(ERROR)
+536:           << "[ExpandableSegmentVA] Failed to reserve " << reserve_bytes
+537:           << " bytes (~" << (reserve_bytes >> 30)
+538:           << " GiB) of virtual address space for an expandable CUDA segment on device "
+539:           << static_cast<int>(device_) << " (driver reported: " << err_str
+540:           << "). This process already holds " << getExpandableSegmentsCount()
+541:           << " live expandable segment(s) reserving "
+542:           << getExpandableSegmentsReservedBytes()
+543:           << " bytes of virtual address space. This is virtual-address-space "
+544:              "(VSZ) exhaustion from expandable segments, not physical GPU OOM. "
+545:              "Reduce it via PYTORCH_CUDA_ALLOC_CONF expandable_segments_reserve / "
+546:              "expandable_segments_reserve_by_class, or by using fewer CUDA streams.";
+547:     };
+548: #ifdef USE_ROCM
+549:     TORCH_CHECK(
+550:         !requested_addr.has_value(),
+551:         "reserving an expandable segment at a requested address is not supported on ROCm");
+552:     hipError_t reserve_err =
+553:         hipMemAddressReserve(&ptr_, reserve_bytes, 0ULL, 0, 0ULL);
+554:     if (reserve_err != hipSuccess) [[unlikely]] {
+555:       const char* err_str = hipGetErrorString(reserve_err);
+556:       logVaExhaustion(err_str ? err_str : "unknown error");
+557:     }
+558:     C10_CUDA_CHECK(reserve_err);
+559: #else
+560:     CUresult reserve_err = DriverAPI::get()->cuMemAddressReserve_(
+561:         &ptr_, reserve_bytes, 0ULL, requested_addr.value_or(0), 0ULL);
+562:     if (reserve_err != CUDA_SUCCESS) [[unlikely]] {
+563:       const char* err_str = nullptr;
+564:       DriverAPI::get()->cuGetErrorString_(reserve_err, &err_str);
+565:       logVaExhaustion(err_str ? err_str : "unknown error");
+566:     }
+567:     C10_CUDA_DRIVER_CHECK(reserve_err);
+568:     // A hint is advisory: the driver reports success having placed the
+569:     // reservation elsewhere, so the caller only got its address if this
+570:     // matches. Throwing skips the destructor, so free the stray range here.
+571:     if (requested_addr.has_value() && ptr_ != *requested_addr) {
+572:       const CUdeviceptr placed = ptr_;
+573:       C10_CUDA_DRIVER_CHECK(
+574:           DriverAPI::get()->cuMemAddressFree_(placed, reserve_bytes));
+575:       TORCH_CHECK(
+576:           false,
+577:           "could not reserve the recorded expandable segment address ",
+578:           *requested_addr,
+579:           "; the driver placed the reservation at ",
+580:           placed,
+581:           " instead");
+582:     }
+583: #endif
+584:     // Reservation succeeded (a failure would have thrown above): publish
+585:     // gauges.
+586:     g_expandable_segments_reserved_bytes.fetch_add(
+587:         reserve_bytes, std::memory_order_relaxed);
+588:     g_expandable_segments_count.fetch_add(1, std::memory_order_relaxed);
+589:   }
+590:   ExpandableSegment(const ExpandableSegment&) = delete;
+591:   ExpandableSegment(ExpandableSegment&&) = delete;
+592:   ExpandableSegment operator=(const ExpandableSegment&) = delete;
+593:   ExpandableSegment operator=(ExpandableSegment&&) = delete;
+594: 
+595:   // begin must be aligned to segment_size_.
+596:   // returns the actual range mapped, which may be
+597:   // greater than requested if size is not aligned to segment_size_.
+598:   // return size of 0 indicates OOM
+599:   SegmentRange map(SegmentRange range) {
+600:     auto begin = segmentLeft(range.ptr);
+601:     auto end = segmentRight(range.ptr + range.size);
+602:     TORCH_INTERNAL_ASSERT(ptr() + begin * segment_size_ == range.ptr);
+603:     if (begin == end) {
+604:       return rangeFromHandles(begin, end);
+605:     }
+606: 
+607:     if (end > handles_.size()) {
+608:       handles_.resize(end);
+609:     }
+610:     for (auto i : c10::irange(begin, end)) {
+611:       TORCH_INTERNAL_ASSERT(!handles_.at(i));
+612:       CUmemGenericAllocationHandle handle = 0;
+613:       CUmemAllocationProp prop = {};
+614:       prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
+615:       if (ipcEnabled()) {
+616:         if (cuda::get_fabric_access(device_)) {
+617: #if defined(USE_ROCM) && ROCM_VERSION >= 100000
+618:           prop.requestedHandleType = hipMemHandleTypeFabric;
+619: #elif !defined(USE_ROCM)
+620:           prop.requestedHandleTypes = CU_MEM_HANDLE_TYPE_FABRIC;
+621: #endif
+622:         } else {
+623: #ifdef USE_ROCM
+624:           prop.requestedHandleType = hipMemHandleTypePosixFileDescriptor;
+625: #else
+626:           prop.requestedHandleTypes = CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR;
+627: #endif
+628:         }
+629:       }
+630:       int flag = 0;
+631: #ifndef USE_ROCM
+632:       C10_CUDA_DRIVER_CHECK(DriverAPI::get()->cuDeviceGetAttribute_(
+633:           &flag,
+634:           CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WITH_CUDA_VMM_SUPPORTED,
+635:           device_));
+636: #endif
+637:       if (flag)
+638:         prop.allocFlags.gpuDirectRDMACapable = 1;
+639:       prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+640:       // NOLINTNEXTLINE(bugprone-signed-char-misuse)
+641:       prop.location.id = static_cast<int>(device_);
+642: #ifdef USE_ROCM
+643:       auto status = hipMemCreate(&handle, segment_size_, &prop, 0);
+644: #else
+645:       auto status =
+646:           DriverAPI::get()->cuMemCreate_(&handle, segment_size_, &prop, 0);
+647: #endif
+648:       if (status != CUDA_SUCCESS) {
+649:         if (status == CUDA_ERROR_OUT_OF_MEMORY) {
+650:           {
+651:             size_t device_free = 0;
+652:             size_t device_total = 0;
+653:             (void)cudaMemGetInfo(&device_free, &device_total);
+654:             LOG(WARNING)
+655:                 << "expandable_segments: memory mapping failed with OOM on device "
+656:                 << static_cast<int>(device_) << " while trying to map "
+657:                 << segment_size_ << " bytes (free: " << device_free
+658:                 << ", total: " << device_total << ").";
+659:           }
+660: #ifdef USE_ROCM
+661:           // hipMemCreate above returned hipErrorOutOfMemory and treated it
+662:           // like a sticky runtime error. Which means we need to clear it.
+663:           // Unlike the corresponding CUDA Driver API.
+664:           (void)hipGetLastError();
+665: #endif
+666:           for (auto j : c10::irange(begin, i)) {
+667:             auto& maybe_handle = handles_.at(j);
+668:             TORCH_INTERNAL_ASSERT(maybe_handle.has_value());
+669:             auto h = *maybe_handle;
+670:             maybe_handle = std::nullopt;
+671: #ifdef USE_ROCM
+672:             C10_CUDA_CHECK(hipMemRelease(h.handle));
+673: #else
+674:             C10_CUDA_DRIVER_CHECK(DriverAPI::get()->cuMemRelease_(h.handle));
+675: #endif
+676:           }
+677:           trimHandles();
+678:           return rangeFromHandles(begin, begin);
+679:         }
+680: #ifdef USE_ROCM
+681:         C10_CUDA_CHECK(status);
+682: #else
+683:         C10_CUDA_DRIVER_CHECK(status);
+684: #endif
+685:       }
+686:       handles_.at(i) = Handle{.handle = handle};
+687:     }
+688:     mapAndSetAccess(begin, end);
+689:     return rangeFromHandles(begin, end);
+690:   }
+691: 
+692:   // unmaps all the completely empty segment_size_ segments between
+693:   // [begin, begin + size), returns the offset where the range begin,
+694:   // and the actual size unmapped (multiple of segment_size_)
+695:   SegmentRange unmap(SegmentRange range) {
+696:     auto begin = segmentRight(range.ptr);
+697:     auto end = segmentLeft(range.ptr + range.size);
+698:     if (begin >= end) {
+699:       return SegmentRange{range.ptr, 0};
+700:     }
+701:     unmapHandles(begin, end);
+702:     mapped_size_ -= (end - begin) * segment_size_;
+703:     return rangeFromHandles(begin, end);
+704:   }
+705: 
+706:   size_t unmappableBytes(SegmentRange range) const {
+707:     auto begin = segmentRight(range.ptr);
+708:     auto end = segmentLeft(range.ptr + range.size);
+709:     return begin >= end ? 0 : (end - begin) * segment_size_;
+710:   }
+
+### lines 3976-4100
+3976:   // returns the smallest possible address in any segment
+3977:   // where there is enough free address space to fit size
+3978:   // may be composed of free and unmapped segments
+3979:   // returns nullptr if no segment can ever be large enough to fit size, i.e.
+3980:   // size exceeds the per-stream expandable-segment reserve
+3981:   Block* find_expandable_block(
+3982:       c10::DeviceIndex device,
+3983:       cudaStream_t stream,
+3984:       BlockPool* pool,
+3985:       size_t size) {
+3986:     Block key(device, stream, 0);
+3987: 
+3988:     auto allocatable = [](Block* b) {
+3989:       return b && !b->allocated && b->event_count == 0 &&
+3990:           b->stream_uses.empty();
+3991:     };
+3992:     auto has_available_address_space = [&](Block* b) {
+3993:       size_t bytes = 0;
+3994:       while (bytes < size && allocatable(b)) {
+3995:         bytes += b->size;
+3996:         b = b->next;
+3997:       }
+3998:       return bytes >= size;
+3999:     };
+4000:     for (auto it = pool->unmapped.lower_bound(&key);
+4001:          it != pool->unmapped.end() && (*it)->stream == stream;
+4002:          ++it) {
+4003:       Block* c = *it;
+4004:       // we found the lowest address of an unmapped segment
+4005:       // but there might be a free segment we can also use
+4006:       // right before it
+4007:       if (allocatable(c->prev)) {
+4008:         c = c->prev;
+4009:       }
+4010:       if (has_available_address_space(c)) {
+4011:         return c;
+4012:       }
+4013:     }
+4014:     auto segment_size = pool->is_small
+4015:         ? kSmallBuffer
+4016:         : AcceleratorAllocatorConfig::large_segment_size();
+4017:     expandable_segments_.emplace_back(new ExpandableSegment(
+4018:         device, stream, segment_size, devices_with_peer_access_));
+4019: 
+4020:     ExpandableSegment* es = expandable_segments_.back();
+4021:     // A single allocation cannot span expandable segments, so if even a fresh
+4022:     // segment is smaller than `size` no segment can ever satisfy the request.
+4023:     // Report "no block" rather than returning a candidate that violates the
+4024:     // contract above: the caller then fails the allocation through the normal
+4025:     // OOM path, which notifies out-of-memory observers, counts the OOM, and
+4026:     // retries after releasing cached blocks.
+4027:     if (es->size() < size) {
+4028:       expandable_segments_.pop_back();
+4029:       delete es;
+4030:       return nullptr;
+4031:     }
+4032:     Block* candidate = new Block(device, stream, es->size(), pool, es->ptr());
+4033:     candidate->mapped = false;
+4034:     candidate->expandable_segment_ = es;
+4035:     candidate->registration_counter =
+4036:         registration_counter_global.fetch_add(1, std::memory_order_relaxed) + 1;
+4037:     pool->unmapped.insert(candidate);
+4038:     return candidate;
+4039:   }
+4040: 
+4041:   bool map_block(
+4042:       Block* to_map,
+4043:       size_t size,
+4044:       const std::shared_ptr<GatheredContext>& ctx) {
+4045:     TORCH_INTERNAL_ASSERT(!to_map->mapped && size <= to_map->size);
+4046:     TORCH_INTERNAL_ASSERT(
+4047:         !to_map->context_when_allocated); // unmapped blocks should not keep
+4048:                                           // history
+4049:     auto mapped_range =
+4050:         to_map->expandable_segment_->map(SegmentRange{to_map->ptr, size});
+4051:     // failed to map the memory
+4052:     if (mapped_range.size == 0) {
+4053:       return false;
+4054:     }
+4055:     TORCH_INTERNAL_ASSERT(
+4056:         mapped_range.ptr == to_map->ptr && mapped_range.size >= size);
+4057: 
+4058:     BlockPool& pool = *to_map->pool;
+4059:     pool.unmapped.erase(to_map);
+4060:     to_map->mapped = true;
+4061: 
+4062:     if (mapped_range.size < to_map->size) {
+4063:       // to_map -> remaining -> to_map->next(?)
+4064:       Block* remaining = new Block(
+4065:           to_map->device,
+4066:           to_map->stream,
+4067:           to_map->size - mapped_range.size,
+4068:           &pool,
+4069:           static_cast<char*>(to_map->ptr) + mapped_range.size);
+4070:       remaining->mapped = false;
+4071:       remaining->expandable_segment_ = to_map->expandable_segment_;
+4072:       remaining->registration_counter = to_map->registration_counter;
+4073:       remaining->splice(to_map, to_map->next);
+4074:       pool.unmapped.insert(remaining);
+4075:       to_map->size = mapped_range.size;
+4076:     }
+4077: 
+4078:     try_merge_blocks(to_map, to_map->prev, pool);
+4079:     try_merge_blocks(to_map, to_map->next, pool);
+4080: 
+4081:     pool.insert_into_blocks(to_map);
+4082: 
+4083:     // update statistics
+4084:     total_allocated_memory += mapped_range.size;
+4085:     StatTypes stat_types = get_stat_types_for_pool(*to_map->pool);
+4086:     for_each_selected_stat_type(stat_types, [&](size_t stat_type) {
+4087:       stats.reserved_bytes[stat_type].increase(mapped_range.size);
+4088:       if (to_map->pool->owner_PrivatePool) {
+4089:         auto _mempool_id = to_map->pool->owner_MempoolId();
+4090:         stats.reserved_bytes_by_private_pools[_mempool_id][stat_type].increase(
+4091:             mapped_range.size);
+4092:       }
+4093:     });
+4094:     auto reserved_bytes_gauge =
+4095:         STATIC_GAUGE(pytorch.CUDACachingAllocator.reserved_bytes);
+4096:     reserved_bytes_gauge.record(
+4097:         stats.reserved_bytes[static_cast<int64_t>(StatType::AGGREGATE)]
+4098:             .current);
+4099: 
+4100:     stats.num_device_alloc++;
+
+### lines 4998-5100
+4998:   void unmap_block(
+4999:       Block* block,
+5000:       const std::shared_ptr<GatheredContext>& context) {
+5001:     auto unmapped = block->expandable_segment_->unmap(
+5002:         SegmentRange{block->ptr, block->size});
+5003:     if (unmapped.size == 0) {
+5004:       return;
+5005:     }
+5006:     block->pool->erase_from_blocks(block);
+5007: 
+5008:     ptrdiff_t before_size = unmapped.ptr - static_cast<char*>(block->ptr);
+5009:     if (before_size > 0) {
+5010:       // prev? -> before_free -> block
+5011:       Block* before_free = new Block(
+5012:           block->device, block->stream, before_size, block->pool, block->ptr);
+5013:       before_free->expandable_segment_ = block->expandable_segment_;
+5014:       before_free->registration_counter = block->registration_counter;
+5015:       before_free->splice(block->prev, block);
+5016:       block->pool->insert_into_blocks(before_free);
+5017:     }
+5018: 
+5019:     auto after_size = block->size - (before_size + unmapped.size);
+5020:     if (after_size > 0) {
+5021:       // block -> after_free -> next?
+5022:       Block* after_free = new Block(
+5023:           block->device,
+5024:           block->stream,
+5025:           after_size,
+5026:           block->pool,
+5027:           unmapped.ptr + unmapped.size);
+5028:       after_free->expandable_segment_ = block->expandable_segment_;
+5029:       after_free->registration_counter = block->registration_counter;
+5030:       after_free->splice(block, block->next);
+5031:       block->pool->insert_into_blocks(after_free);
+5032:     }
+5033: 
+5034:     block->ptr = unmapped.ptr;
+5035:     block->size = unmapped.size;
+5036:     block->mapped = false;
+5037: 
+5038:     try_merge_blocks(block, block->prev, *block->pool);
+5039:     try_merge_blocks(block, block->next, *block->pool);
+5040:     block->pool->unmapped.insert(block);
+5041: 
+5042:     // update statistics
+5043:     total_allocated_memory -= unmapped.size;
+5044:     StatTypes stat_types = get_stat_types_for_pool(*block->pool);
+5045:     for_each_selected_stat_type(stat_types, [&](size_t stat_type) {
+5046:       stats.reserved_bytes[stat_type].decrease(unmapped.size);
+5047:       if (block->pool->owner_PrivatePool) {
+5048:         auto _mempool_id = block->pool->owner_MempoolId();
+5049:         stats.reserved_bytes_by_private_pools[_mempool_id][stat_type].decrease(
+5050:             unmapped.size);
+5051:       }
+5052:     });
+5053:     auto reserved_bytes_gauge =
+5054:         STATIC_GAUGE(pytorch.CUDACachingAllocator.reserved_bytes);
+5055:     reserved_bytes_gauge.record(
+5056:         stats.reserved_bytes[static_cast<int64_t>(StatType::AGGREGATE)]
+5057:             .current);
+5058: 
+5059:     if (block->pool->owner_PrivatePool) {
+5060:       // The cudaFreed block belonged to a CUDA graph's PrivatePool.
+5061:       TORCH_INTERNAL_ASSERT(
+5062:           block->pool->owner_PrivatePool->cudaMalloc_count > 0);
+5063:       block->pool->owner_PrivatePool->cudaMalloc_count--;
+5064:     }
+5065: 
+5066:     stats.num_device_free++;
+5067:     record_trace(
+5068:         TraceEntry::SEGMENT_UNMAP,
+5069:         int64_t(unmapped.ptr),
+5070:         unmapped.size,
+5071:         block->stream,
+5072:         block->device,
+5073:         block->pool->owner_MempoolId(),
+5074:         context ? context : block->context_when_segment_allocated);
+5075:   }
+5076:   void release_blocks(
+5077:       BlockPool& pool,
+5078:       const std::shared_ptr<GatheredContext>& context) {
+5079:     std::vector<Block*> to_unmap;
+5080:     // Frees all non-split blocks
+5081:     auto it = pool.blocks.begin();
+5082:     while (it != pool.blocks.end()) {
+5083:       Block* block = *it;
+5084:       ++it;
+5085:       if (block->expandable_segment_) {
+5086:         // unmapping will mutate the free pool
+5087:         // so just gather what needs to be freed
+5088:         // to avoid invalidating the iterator
+5089:         to_unmap.push_back(block);
+5090:       } else if (!block->prev && !block->next) {
+5091:         release_block(block, context);
+5092:       }
+5093:     }
+5094:     for (Block* block : to_unmap) {
+5095:       unmap_block(block, context);
+5096:       if (!block->prev && !block->next) {
+5097:         release_expandable_segment(block);
+5098:       }
+5099:     }
+5100:   }
+

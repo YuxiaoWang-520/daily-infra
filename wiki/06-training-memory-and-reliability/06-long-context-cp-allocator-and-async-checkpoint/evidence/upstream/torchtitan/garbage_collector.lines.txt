@@ -1,0 +1,69 @@
+# TorchTitan main@e57a7673ce03815fcf08097672f6d70590c522dc garbage_collector.py
+# Source: .cache/upstream/torchtitan/torchtitan/tools/garbage_collector.py
+
+### lines 21-84
+21: # used to avoid stragglers in garbage collection
+22: class GarbageCollector(Configurable):
+23:     @dataclass(kw_only=True, slots=True)
+24:     class Config(Configurable.Config):
+25:         gc_freq: int = 50
+26:         """Python garbage control scheduling interval, in steps"""
+27: 
+28:         debug: bool = False
+29:         """
+30:         Enable GC debugging mode. This will perform gc.collect() at every step to
+31:         detect if there is a reference cycle that includes a CUDA Tensor.
+32:         Note that you may want to lower the training steps to avoid generating too
+33:         many temporary files.
+34:         """
+35: 
+36:         def __post_init__(self) -> None:
+37:             if self.gc_freq <= 0:
+38:                 raise ValueError(
+39:                     "garbage_collector.gc_freq must be a positive integer, "
+40:                     f"got {self.gc_freq}"
+41:                 )
+42: 
+43:     def __init__(self, config: Config) -> None:
+44:         self.gc_freq = config.gc_freq
+45:         self.debug = config.debug
+46:         gc.disable()
+47:         self.collect("Initial GC collection")
+48:         if self.debug:
+49:             from torch.utils.viz._cycles import warn_tensor_cycles
+50: 
+51:             if torch.distributed.get_rank() == 0:
+52:                 warn_tensor_cycles()
+53: 
+54:     @sl.log_trace_span("gc_collect")
+55:     def run(self, step_count: int) -> bool:
+56:         """Run a GC cycle if this step should collect. Returns True when a
+57:         collection actually ran, False otherwise."""
+58:         if self.debug:
+59:             self.collect(
+60:                 "Force GC to perform collection to obtain debug information",
+61:                 generation=2,
+62:             )
+63:             sl.add_step_tag("gc")
+64:             return True
+65:         if step_count > 1 and step_count % self.gc_freq == 0:
+66:             self.collect("Performing periodic GC collection")
+67:             sl.add_step_tag("gc")
+68:             return True
+69:         return False
+70: 
+71:     @staticmethod
+72:     def collect(reason: str, generation: int = 1):
+73:         begin = time.monotonic()
+74:         gc.collect(generation)
+75:         logger.info("[GC] %s took %.2f seconds", reason, time.monotonic() - begin)
+76: 
+77:     @staticmethod
+78:     def freeze(reason: str) -> None:
+79:         """Run a full collection, then move the survivors to the permanent generation.
+80: 
+81:         Later collections skip frozen objects, so call it when everything alive lives until exit.
+82:         """
+83:         GarbageCollector.collect(reason, generation=2)
+84:         gc.freeze()
+

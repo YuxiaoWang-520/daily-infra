@@ -1,0 +1,227 @@
+# TorchTitan main@e57a7673ce03815fcf08097672f6d70590c522dc cp_attention.py
+# Source: .cache/upstream/torchtitan/torchtitan/models/common/attention/cp_attention.py
+
+### lines 87-234
+87: class AllGatherKVFlex(CPInnerAttention[FlexAttentionMetadata, FlexAttentionMetadata]):
+88:     """Base for K/V all-gather CP attention using FlexAttention masks."""
+89: 
+90:     @dataclass(kw_only=True, slots=True)
+91:     class Config(CPInnerAttention.Config):
+92:         pass
+93: 
+94:     @staticmethod
+95:     def prepare_cp_metadata(
+96:         attention_metadata: FlexAttentionMetadata,
+97:         *,
+98:         permutation: torch.Tensor | None,
+99:     ) -> FlexAttentionMetadata:
+100:         """Prepare a rank-local BlockMask for K/V all-gather CP.
+101: 
+102:         The returned mask covers the current rank's Q shard and the global K/V
+103:         sequence. Its mask function maps local Q and global K/V positions from
+104:         the permuted sequence back to their original global indices before
+105:         applying the input mask function. The input block size and full-block
+106:         representation are preserved.
+107: 
+108:         Args:
+109:             attention_metadata: BlockMask for the unsharded global sequence.
+110:             permutation: Global token permutation applied before CP sharding,
+111:                 with shape ``[1, seq_len]`` or ``[batch, seq_len]``. ``None``
+112:                 selects contiguous sharding without token reordering.
+113: 
+114:         Returns:
+115:             A local-Q/global-KV BlockMask for the current CP rank.
+116: 
+117:         Raises:
+118:             NotImplementedError: If the global Q length cannot be evenly
+119:                 divided into complete Q blocks across CP ranks.
+120:             ValueError: If ``permutation`` has an invalid shape or sequence
+121:                 length.
+122:         """
+123:         block_mask = attention_metadata
+124:         global_q_len, global_kv_len = block_mask.seq_lengths
+125:         cp_group = spmd_mesh_group(MeshAxisName.CP)
+126:         if cp_group is None:
+127:             raise RuntimeError(
+128:                 "CP metadata preparation requires an active multi-rank CP mesh axis."
+129:             )
+130:         cp_size = cp_group.size()
+131:         cp_rank = dist.get_rank(cp_group)
+132:         q_block_size, _ = block_mask.BLOCK_SIZE
+133:         if global_q_len % (cp_size * q_block_size) != 0:
+134:             raise NotImplementedError(
+135:                 f"Global Q length ({global_q_len}) must be divisible by CP size "
+136:                 f"({cp_size}) * Q block size ({q_block_size})."
+137:             )
+138: 
+139:         if permutation is not None:
+140:             if permutation.ndim != 2:
+141:                 raise ValueError(
+142:                     "CP permutation must have shape [1, seq_len] or "
+143:                     f"[batch, seq_len], but got {tuple(permutation.shape)}."
+144:                 )
+145:             if permutation.shape[1] != global_q_len:
+146:                 raise ValueError(
+147:                     f"CP permutation length ({permutation.shape[1]}) must match "
+148:                     f"global Q length ({global_q_len})."
+149:                 )
+150: 
+151:         local_q_len = global_q_len // cp_size
+152:         mask_mod = block_mask.mask_mod
+153: 
+154:         def _unpermute_idx(
+155:             batch_idx: torch.Tensor, post_permutation_idx: torch.Tensor
+156:         ) -> torch.Tensor:
+157:             if permutation is None:
+158:                 return post_permutation_idx
+159:             if permutation.shape[0] == 1:
+160:                 return permutation[0][post_permutation_idx]
+161:             return permutation[batch_idx][post_permutation_idx]
+162: 
+163:         def _local_q_idx_to_global_q_idx(local_q_idx: torch.Tensor) -> torch.Tensor:
+164:             local_block_idx, local_block_offset = (
+165:                 local_q_idx // q_block_size,
+166:                 local_q_idx % q_block_size,
+167:             )
+168:             num_local_blocks = local_q_len // q_block_size
+169:             global_block_idx = num_local_blocks * cp_rank + local_block_idx
+170:             return global_block_idx * q_block_size + local_block_offset
+171: 
+172:         def _local_mask_mod(
+173:             batch_idx: torch.Tensor,
+174:             head_idx: torch.Tensor,
+175:             local_q_idx: torch.Tensor,
+176:             global_kv_idx: torch.Tensor,
+177:         ) -> torch.Tensor:
+178:             # The original mask_mod expects indices in the pre-permutation order.
+179:             return mask_mod(
+180:                 batch_idx,
+181:                 head_idx,
+182:                 _unpermute_idx(
+183:                     batch_idx,
+184:                     _local_q_idx_to_global_q_idx(local_q_idx),
+185:                 ),
+186:                 _unpermute_idx(batch_idx, global_kv_idx),
+187:             )
+188: 
+189:         return create_attention_mask(
+190:             _local_mask_mod,
+191:             block_mask.kv_num_blocks.shape[0],
+192:             block_mask.kv_num_blocks.shape[1],
+193:             local_q_len,
+194:             global_kv_len,
+195:             device=block_mask.kv_num_blocks.device,
+196:             BLOCK_SIZE=block_mask.BLOCK_SIZE,
+197:             # Preserve whether the global mask stores full blocks separately.
+198:             separate_full_blocks=block_mask.full_kv_num_blocks is not None,
+199:             # Preserve the dQ write-order metadata of the deterministic FLASH backward.
+200:             compute_dq_write_order=block_mask.dq_write_order is not None,
+201:         )
+202: 
+203: 
+204: class AllGatherKVFlexInnerAttention(
+205:     AllGatherKVFlex,
+206:     FlexInnerAttention,
+207: ):
+208:     """FlexInnerAttention with sharded Q and all-gathered K/V."""
+209: 
+210:     @dataclass(kw_only=True, slots=True)
+211:     class Config(
+212:         AllGatherKVFlex.Config,
+213:         FlexInnerAttention.Config,
+214:     ):
+215:         reduce_dtype: Literal["float32", "bfloat16"] = "float32"
+216:         """Dtype of the backward reduce-scatter."""
+217: 
+218:     def __init__(self, config: Config) -> None:
+219:         super().__init__(config)
+220:         self.reduce_dtype = TORCH_DTYPE_MAP[config.reduce_dtype]
+221: 
+222:     def forward(
+223:         self,
+224:         q_THK: torch.Tensor,
+225:         k_THK: torch.Tensor,
+226:         v_THV: torch.Tensor,
+227:         **kwargs,
+228:     ) -> torch.Tensor:
+229:         k_THK, v_THV = cp_all_gather_tensors(
+230:             (k_THK, v_THV), reduce_dtype=self.reduce_dtype
+231:         )
+232:         return super().forward(q_THK, k_THK, v_THV, **kwargs)
+233: 
+234: 
+
+### lines 474-545
+474: class Ulysses(CPInnerAttention[_GlobalAttentionMetadataT, _GlobalAttentionMetadataT]):
+475:     """Base for Ulysses CP attention with global attention metadata."""
+476: 
+477:     @dataclass(kw_only=True, slots=True)
+478:     class Config(CPInnerAttention.Config):
+479:         pass
+480: 
+481:     @staticmethod
+482:     def prepare_cp_metadata(
+483:         attention_metadata: _GlobalAttentionMetadataT,
+484:         *,
+485:         permutation: torch.Tensor | None,
+486:     ) -> _GlobalAttentionMetadataT:
+487:         if permutation is not None:
+488:             raise ValueError(
+489:                 "Ulysses CP requires contiguous token shards without a permutation."
+490:             )
+491:         return attention_metadata
+492: 
+493: 
+494: class UlyssesInnerAttention(Ulysses[_GlobalAttentionMetadataT]):
+495:     """Move CP sharding from tokens to heads while keeping metadata global.
+496: 
+497:     ``n_heads`` must be divisible by TP * CP. ``n_kv_heads`` must be divisible by
+498:     TP * CP, or divide TP * CP and be divisible by TP. In the second case, each KV
+499:     head is copied before the all-to-all.
+500:     """
+501: 
+502:     @dataclass(kw_only=True, slots=True)
+503:     class Config(Ulysses.Config):
+504:         pass
+505: 
+506:     def forward(
+507:         self,
+508:         q_THK: torch.Tensor,
+509:         k_THK: torch.Tensor,
+510:         v_THV: torch.Tensor,
+511:         **kwargs,
+512:     ) -> torch.Tensor:
+513:         cp_group = spmd_mesh_group(MeshAxisName.CP)
+514:         if cp_group is None:
+515:             raise RuntimeError(
+516:                 "CP attention requires an active multi-rank CP mesh axis."
+517:             )
+518:         num_kv_heads = k_THK.shape[_HEAD_DIM]
+519:         if num_kv_heads < cp_group.size():
+520:             # Copy each KV head to adjacent slots, so after the all-to-all each
+521:             # rank holds the single KV head that its GQA query heads use.
+522:             num_copies = cp_group.size() // num_kv_heads
+523:             k_THK = k_THK.repeat_interleave(num_copies, dim=_HEAD_DIM)
+524:             v_THV = v_THV.repeat_interleave(num_copies, dim=_HEAD_DIM)
+525:         # Shard heads instead of tokens: (T/cp, H, *) -> (T, H/cp, *).
+526:         q_THK, k_THK, v_THV = (
+527:             spmd.redistribute(
+528:                 x,
+529:                 cp_group,
+530:                 src=spmd.S(_TOKEN_DIM),
+531:                 dst=spmd.S(_HEAD_DIM),
+532:             )
+533:             for x in (q_THK, k_THK, v_THV)
+534:         )
+535:         # super() follows the concrete class MRO to its inner attention.
+536:         out_THV = super().forward(q_THK, k_THK, v_THV, **kwargs)
+537:         # Back to sharded tokens: (T, H/cp, V) -> (T/cp, H, V).
+538:         return spmd.redistribute(
+539:             out_THV,
+540:             cp_group,
+541:             src=spmd.S(_HEAD_DIM),
+542:             dst=spmd.S(_TOKEN_DIM),
+543:         )
+544: 
+545: 
+

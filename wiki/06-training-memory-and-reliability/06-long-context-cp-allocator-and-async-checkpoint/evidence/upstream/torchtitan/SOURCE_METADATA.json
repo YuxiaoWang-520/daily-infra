@@ -1,0 +1,8 @@
+{
+  "repo": "https://github.com/pytorch/torchtitan.git",
+  "branch": "main",
+  "commit": "e57a7673ce03815fcf08097672f6d70590c522dc",
+  "latest_tag": "v0.5.0 (cfd0d6e12a137fd36175b5fa3a69d240705894da)",
+  "checked_at": "2026-12-28T11:05:00+08:00",
+  "license": "BSD-3-Clause (see LICENSE)"
+}

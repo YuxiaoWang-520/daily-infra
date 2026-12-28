@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-25` 共 80 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-28` 共 81 篇已发布）
 
-截至 `2026-12-25`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、`04.12`、第 3 章扩展 `03.04`、第 11 章扩展 `11.05`、`11.06` 与第 13 章扩展 `13.05`（`80` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
+截至 `2026-12-28`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、`04.12`、第 3 章扩展 `03.04`、第 6 章扩展 `06.06`、第 11 章扩展 `11.05`、`11.06` 与第 13 章扩展 `13.05`（`81` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@
 | 第 3 章 | [编译、运行时与显存管理](wiki/03-compiler-runtime-and-memory/README.md) | 4／4 | CUDA Graph → `torch.compile` guards → CUDA caching allocator → Symbolic Shapes／Inductor 融合与 `ModularIndexing`／`CUDAGraphTrees`（衔接[训练代码到芯片全景](knowledge/2026/11/2026-11-16-training-code-to-silicon/README.md)） |
 | 第 4 章 | [大模型推理引擎与服务调度](wiki/04-inference-serving/README.md) | 12／12 | Prefill／Decode → KV 容量与 GQA → Paged KV → Continuous Batching → Chunked Prefill → Prefix Caching → 在线压测 Goodput → PD 分离 → 投机解码 → 树状校验与异步 Agentic 调度 → Agent 沙箱隔离、TTL 保留与局部失效复用 → 量化 KV 与投机采样协同调度 |
 | 第 5 章 | [分布式并行与集合通信](wiki/05-distributed-parallelism/README.md) | 8／8 | DDP → AllReduce 环／树与拓扑 → FSDP／ZeRO → TP → PP → CP → MoE／EP AllToAll → DeepEP／DualPipe 重叠 |
-| 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 5／5 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 |
+| 第 6 章 | [训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) | 6／6 | 训练显存账本 → 激活重算 → Checkpoint 恢复 → 异步 Checkpoint → Profiler 时间轴 → 长上下文 CP／VMM／异步落盘联合调优 |
 | 第 7 章 | [训练数据流、混合精度与优化动力学](wiki/07-training-data-and-optimization/README.md) | 7／7 | DataLoader → 分片 Shuffle → Sequence Packing → AMP 跳步 → AdamW → 全局梯度裁剪 → LR 时钟 |
 | 第 8 章 | [模型量化原理、算法与工程落地](wiki/08-quantization/README.md) | 7／7 | 量化基础与粒度 → 离群值与 SmoothQuant／旋转 → W4A16（GPTQ／AWQ）→ FP8 与缩放 → 量化 GEMM 布局 → KV Cache 量化 → Blackwell FP4 微缩放 |
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](wiki/09-networking-and-rdma/README.md) | 4／4 | 机内 PCIe／NVLink／NVSwitch → RDMA Verbs 与 GPUDirect → RoCEv2 无损拥塞控制 → NCCL 算法选型与掉速排障 |
@@ -33,13 +33,13 @@
 
 ## 当前活跃连载章与下一篇候选
 
-- **当前章进度**：[第 11 章：自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) 已完成 `11.06` 进阶扩展（全书已发布 `80` 篇）；第 1—14 章全书主干已全部闭环。
-- **下一工作日候选**：`06.06` — 训练长上下文通信、显存碎片与异步 Checkpoint 联合调优（Ulysses／Ring CP 与 `expandable_segments`、异步落盘内存峰值协同优化）。
+- **当前章进度**：[第 6 章：训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) 已完成 `06.06` 进阶扩展（全书已发布 `81` 篇）；第 1—14 章全书主干已全部闭环。
+- **下一工作日候选**：`14.05` — 多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同（EPD 分离下图像/视频解码队列、Encoder Cache 与前缀 KV 协同驱逐与 SLO 保障）。
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 训练长上下文通信、显存碎片与异步 Checkpoint 联合调优 | 第 6 章 `06.06`（优先候选） | Ulysses／Ring CP 与 `expandable_segments`、异步落盘内存峰值协同优化 | `03.03`、`05.06`、`06.04` |
-| 多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同 | 第 14 章 `14.05` | EPD 分离下图像/视频解码队列、Encoder Cache 与前缀 KV 协同驱逐与 SLO 保障 | `04.06`、`14.01`、`14.04` |
+| 多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同 | 第 14 章 `14.05`（优先候选） | EPD 分离下图像/视频解码队列、Encoder Cache 与前缀 KV 协同驱逐与 SLO 保障 | `04.06`、`14.01`、`14.04` |
+| 训练动态容错与自适应 Checkpoint 节拍协同 | 第 12 章 `12.05` | 大规模集群节点漂移／故障率上升时 Young-Daly 周期、热备池与异步 Checkpoint 速率动态联动 | `06.04`、`12.02`、`12.03` |
 
 ---
 

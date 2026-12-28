@@ -1,0 +1,182 @@
+# PyTorch main@89bd66b2421a0b09c2278b281da9b8e84cfa9aa0 state_dict_saver.py
+# Source: .cache/upstream/pytorch/torch/distributed/checkpoint/state_dict_saver.py
+
+### lines 220-396
+220: @_dcp_method_logger(log_exceptions=True)
+221: def async_save(
+222:     state_dict: STATE_DICT_TYPE,
+223:     *,
+224:     checkpoint_id: str | os.PathLike | None = None,
+225:     storage_writer: StorageWriter | None = None,
+226:     planner: SavePlanner | None = None,
+227:     process_group: dist.ProcessGroup | None = None,
+228:     async_checkpointer_type: AsyncCheckpointerType = AsyncCheckpointerType.THREAD,
+229:     async_stager: AsyncStager | None = None,
+230:     no_dist: bool = False,
+231:     use_collectives: bool = True,
+232: ) -> Future | AsyncSaveResponse:
+233:     """Asynchronous version of ``save``. This code first de-stages the state_dict on to the
+234:     staging storage (defaults to CPU memory), and then calls the `save` in a separate thread.
+235: 
+236:     .. warning::
+237:         This feature is experimental and subject to change.
+238:         If you provide an ``async_stager``, call ``close()`` after the last
+239:         checkpoint is saved. Internally created default stagers are closed
+240:         automatically.
+241: 
+242:     Args:
+243:         state_dict (Dict[str, Any]): The state_dict to save.
+244:         checkpoint_id (Union[str, os.PathLike, None]):
+245:             The ID of this checkpoint instance. The meaning of the checkpoint_id
+246:             depends on the storage. It can be a path to a folder or to a file.
+247:             It can also be a key if the storage is a key-value store.
+248:             (Default: ``None``)
+249:         storage_writer (Optional[StorageWriter]):
+250:             Instance of StorageWriter used to perform 'stage' and  'save'. If
+251:             this is not specified, DCP will automatically infer the writer based on the
+252:             checkpoint_id. If checkpoint_id is also None, an exception will
+253:             be raised. (Default: ``None``)
+254:         planner (Optional[SavePlanner]):
+255:             Instance of SavePlanner. If this is not specified, the default
+256:             planner will be used. (Default: ``None``)
+257:         process_group (Optional[ProcessGroup]):
+258:             ProcessGroup to be used for cross-rank synchronization.
+259:             (Default: ``None``)
+260:         async_checkpointer_type (AsyncCheckpointerType):
+261:             whether to do checkpoint in separate thread or process
+262:             (Default: ``AsyncCheckpointerType.THREAD``)
+263:         async_stager (AsyncStager):
+264:             provides staging implementation. If ``storage_writer`` implements
+265:             ``AsyncStager`` and ``async_stager`` is not provided, ``storage_writer``
+266:             will be used for staging. User-provided stagers remain owned by the
+267:             caller and should be closed after the last checkpoint is saved.
+268:         no_dist (bool):
+269:             If ``True``, this function will assume the intent is to save
+270:             a checkpoint on a single rank/process.
+271:             (Default: ``False``)
+272:         use_collectives: If False, Save the checkpoint without rank coordination. (Default: ``True``)
+273:             This configuration is experimental and should be used with caution.
+274:             It will change the format of the saved checkpoint and may not be backward compatible.
+275: 
+276:     Returns:
+277:         Future: A future holding the resultant Metadata object from `save`.
+278: 
+279:     Example:
+280:         >>> # xdoctest: +SKIP
+281:         >>> my_model = MyModule()
+282: 
+283:         >>> state_dict = {"model": my_model}
+284: 
+285:         >>> fs_storage_writer = torch.distributed.checkpoint.FileSystemWriter(
+286:         ...     "/checkpoint/1"
+287:         ... )
+288:         >>> checkpoint_future = torch.distributed.checkpoint.async_save(
+289:         >>>     state_dict=state_dict,
+290:         >>>     storage_writer=fs_storage_writer,
+291:         >>> )
+292:         >>>
+293:         >>> # ... do some work ...
+294:         >>>
+295:         >>> checkpoint_future.result()
+296: 
+297:     """
+298:     torch._C._log_api_usage_once("torch.distributed.checkpoint.async_save")
+299: 
+300:     if dist.is_available() and dist.is_initialized():
+301:         pg = process_group or _get_default_group()
+302:         if torch.device("cpu") not in pg._device_types:
+303:             raise AssertionError(
+304:                 "A CPU backend must be enabled for async save; try initializing process group with 'cpu:gloo,cuda:nccl'"
+305:             )
+306: 
+307:     owned_async_stager: AsyncStager | None = None
+308:     if async_stager is None:
+309:         if storage_writer is not None and isinstance(storage_writer, AsyncStager):
+310:             # bwc with old storage_writers
+311:             async_stager = storage_writer
+312:         else:
+313:             async_stager = DefaultStager(
+314:                 StagingOptions(
+315:                     False,
+316:                     False,
+317:                     False,
+318:                     False,
+319:                 )
+320:             )
+321:             owned_async_stager = async_stager
+322: 
+323:     state_dict = _stateful_to_state_dict(state_dict)
+324: 
+325:     owned_async_stager_closed = False
+326: 
+327:     def maybe_close_owned_async_stager() -> None:
+328:         nonlocal owned_async_stager_closed
+329:         if owned_async_stager is not None and not owned_async_stager_closed:
+330:             owned_async_stager_closed = True
+331:             owned_async_stager.close()
+332: 
+333:     @_dcp_method_logger(log_exceptions=True)
+334:     def stage_state_dict() -> Future[STATE_DICT_TYPE] | STATE_DICT_TYPE:
+335:         return async_stager.stage(state_dict)
+336: 
+337:     with contextlib.ExitStack() as stack:
+338:         if owned_async_stager is not None:
+339:             stack.callback(maybe_close_owned_async_stager)
+340: 
+341:         staging_future_or_state_dict = stage_state_dict()
+342: 
+343:         upload_executor: _AsyncCheckpointExecutor = (
+344:             _ProcessBasedAsyncCheckpointExecutor()
+345:             if async_checkpointer_type == AsyncCheckpointerType.PROCESS
+346:             else _ThreadBasedAsyncCheckpointExecutor()
+347:         )
+348: 
+349:         upload_future: Future = upload_executor.execute_save(
+350:             staging_future_or_state_dict,
+351:             checkpoint_id=checkpoint_id,
+352:             storage_writer=storage_writer,
+353:             planner=planner,
+354:             process_group=process_group,
+355:             no_dist=no_dist,
+356:             use_collectives=use_collectives,
+357:         )
+358: 
+359:         if owned_async_stager is not None:
+360:             upload_future.add_done_callback(lambda _: maybe_close_owned_async_stager())
+361:             # in the success path transfer cleanup ownership to the upload future
+362:             stack.pop_all()
+363: 
+364:     if isinstance(staging_future_or_state_dict, Future):
+365:         staging_future = staging_future_or_state_dict
+366:         return_staging_future: Future[None] = Future()
+367: 
+368:         def callback(
+369:             original_staging_future: Future[STATE_DICT_TYPE],
+370:             return_staging_future: Future[None] = return_staging_future,
+371:         ):
+372:             try:
+373:                 original_staging_future.result()
+374:                 return_staging_future.set_result(None)
+375:             except Exception as e:
+376:                 return_staging_future.set_exception(e)
+377: 
+378:         if not staging_future.done():
+379:             staging_future.add_done_callback(callback)
+380:         else:
+381:             return_staging_future.set_result(None)
+382: 
+383:         # return new AsyncSaveResponse for users using new ZOC implementation
+384:         return AsyncSaveResponse(
+385:             staging_completion=return_staging_future, upload_completion=upload_future
+386:         )
+387:     else:
+388: 
+389:         @_dcp_method_logger(log_exceptions=True)
+390:         def maybe_synchronize_staging():
+391:             if async_stager.should_synchronize_after_execute:
+392:                 async_stager.synchronize_staging()
+393: 
+394:         maybe_synchronize_staging()
+395:         return upload_future
+396: 
+

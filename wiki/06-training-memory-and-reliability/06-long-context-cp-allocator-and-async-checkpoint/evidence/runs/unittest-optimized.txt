@@ -1,0 +1,13 @@
+test_cli_probe_fallback_and_symlink_safety (test_answers.TestSection0606.test_cli_probe_fallback_and_symlink_safety) ... W1228 11:11:52.389000 32388 site-packages/torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+ok
+test_expandable_pool_sliver_pinning_and_va_limits (test_answers.TestSection0606.test_expandable_pool_sliver_pinning_and_va_limits) ... ok
+test_host_pinned_rounding_and_joint_schedule (test_answers.TestSection0606.test_host_pinned_rounding_and_joint_schedule) ... ok
+test_usp_parallelism_and_kv_replication (test_answers.TestSection0606.test_usp_parallelism_and_kv_replication) ... ok
+test_validation_guards_and_py39_type_hints (test_answers.TestSection0606.test_validation_guards_and_py39_type_hints) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.015s
+
+OK
+Wrote /private/var/folders/p8/mmqst5cd44b1_qqggms3w5th0000gn/T/tmp4jz_4fv8/nested/out/results.json
+CPU probes OK: torch=2.15.0 ulysses_max_diff=0.000e+00 ring_headtail_max_diff=4.768e-07 stager_isolated=True
