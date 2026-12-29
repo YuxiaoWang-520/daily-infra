@@ -1,0 +1,131 @@
+{
+  "exercise_1": {
+    "batching": {
+      "coupled_fcfs": {
+        "policy_name": "coupled_fcfs",
+        "total_requests": 16,
+        "slo_met_requests": 0,
+        "slo_attainment": 0.0,
+        "goodput_rps": 0.0,
+        "p99_ttft_ms": 465.34000000000003,
+        "p99_tpot_ms": 99.49000000000001,
+        "max_tpot_ms": 99.49000000000001,
+        "tpot_violation_steps": 4
+      },
+      "stage_level": {
+        "policy_name": "stage_level",
+        "total_requests": 16,
+        "slo_met_requests": 14,
+        "slo_attainment": 0.875,
+        "goodput_rps": 13.844936708860757,
+        "p99_ttft_ms": 655.1475,
+        "p99_tpot_ms": 39.5,
+        "max_tpot_ms": 39.5,
+        "tpot_violation_steps": 0
+      },
+      "epd_disagg": {
+        "policy_name": "epd_disagg",
+        "total_requests": 16,
+        "slo_met_requests": 16,
+        "slo_attainment": 1.0,
+        "goodput_rps": 26.007802340702206,
+        "p99_ttft_ms": 217.25000000000009,
+        "p99_tpot_ms": 24.24000000000001,
+        "max_tpot_ms": 24.24000000000001,
+        "tpot_violation_steps": 0
+      }
+    },
+    "vit_dp_partition": {
+      "chunks": [
+        [
+          0,
+          4
+        ],
+        [
+          4,
+          6
+        ]
+      ],
+      "chunk_peak_loads": [
+        [
+          1280,
+          768
+        ],
+        [
+          768,
+          512
+        ]
+      ],
+      "used_fast_bound": false
+    },
+    "elastic_burst_allocation": {
+      "assigned_instances": {
+        "text_only": 5,
+        "multimodal": 7
+      },
+      "burst_tolerances": {
+        "text_only": 1.6666666666666667,
+        "multimodal": 1.4
+      },
+      "min_burst_tolerance": 1.4
+    }
+  },
+  "exercise_2": {
+    "dual_cache_step": {
+      "admitted_req_ids": [
+        "req_ok"
+      ],
+      "skipped_partial_hit_req_ids": [
+        "req_partial_hit"
+      ],
+      "failed_kv_oom_req_ids": [
+        "req_kv_oom"
+      ],
+      "metadata_missing_req_ids": [],
+      "ec_evicted_hashes": [
+        "img_old_0"
+      ],
+      "ec_restored_hashes": [
+        "img_old_0"
+      ],
+      "ec_free_slots": 40,
+      "ec_freeable_queue": [
+        "img_old_1"
+      ],
+      "kv_free_blocks": 8
+    },
+    "ec_cpu_admission_reclamation": {
+      "w_blocked_initial": true,
+      "r_ready_reclaimed": true,
+      "restored_waiter_head": "w_blocked",
+      "free_blocks_after": 2
+    },
+    "epd_routing": {
+      "naive_e_first": {
+        "selected_pd_replica": "pd_0",
+        "covered_by_kv_hashes": [],
+        "dispatched_to_e": {
+          "img_turn1_cached": "e_1",
+          "img_turn2_new": "e_0"
+        },
+        "ec_cache_hit_hashes": [
+          "img_turn2_new"
+        ],
+        "estimated_encode_ms": 35.0
+      },
+      "joint_kv_first": {
+        "selected_pd_replica": "pd_0",
+        "covered_by_kv_hashes": [
+          "img_turn1_cached"
+        ],
+        "dispatched_to_e": {
+          "img_turn2_new": "e_0"
+        },
+        "ec_cache_hit_hashes": [
+          "img_turn2_new"
+        ],
+        "estimated_encode_ms": 0.0
+      }
+    }
+  }
+}

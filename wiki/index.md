@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**81 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**82 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：第 1—14 章核心主干已全部成形闭环，后续将按需求扩展高阶专题与勘误演进（详见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -37,7 +37,7 @@ flowchart TB
   C7 -. "训练数据集缓存" .-> C13
   C6 -. "Checkpoint 并行落盘" .-> C13
   C12 -. "多机路由与存储经济性" .-> C13
-  C4 -. "VLM 动态打包与 EPD" .-> C14["第 14 章：多模态与长视频 VLM 系统<br/>14.01—14.04（4 节）"]
+  C4 -. "VLM 动态打包与 EPD" .-> C14["第 14 章：多模态与长视频 VLM 系统<br/>14.01—14.05（5 节）"]
   C7 -. "多模态训练与 Packing" .-> C14
   C13 -. "长视频 KV 与介质扩展" .-> C14
 ```
@@ -66,11 +66,11 @@ flowchart TB
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](11-kernel-engineering-and-triton/README.md) | 已成形 | 6／6 | Triton Block 编程与 IR、RMSNorm／RoPE／Fused CrossEntropy、软件流水线／TMA／Warp 分工、数值验收与 NCU 剖析、Inductor 模板／Mix-Order／多架构调优、MoE 低延迟 EP 与 FP8 缩放融合 |
 | 第 12 章 | [大规模集群调度、故障自愈与可靠性](12-cluster-reliability-and-scheduling/README.md) | 已成形 | 4／4 | 集群筛卡与静默计算错误 SDC、慢卡与 NCCL Hang（Flight Recorder）、弹性容错与 ETTR／Goodput、KV 路由／扩缩容与成本建模 |
 | 第 13 章 | [AI 存储系统与分级 KV Offload](13-storage-and-kv-offload/README.md) | 已成形 | 5／5 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）、分布式 KV 池、训练数据分布式缓存、并行文件系统 Checkpoint I/O 与多租户沙箱全局编排 |
-| 第 14 章 | [多模态与长视频 VLM 推理与训练系统](14-multimodal-and-vlm-systems/README.md) | 已成形 | 4／4 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式 KV、异构分布式训练／Packing 与服务化媒体 I/O 排障 |
+| 第 14 章 | [多模态与长视频 VLM 推理与训练系统](14-multimodal-and-vlm-systems/README.md) | 已成形 | 5／5 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式 KV、异构分布式训练／Packing、媒体 I/O 排障与异构批处理／双级弹性缓存协同 |
 
 ---
 
-## 全书已发布小节清单（共 81 篇）
+## 全书已发布小节清单（共 82 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -222,6 +222,7 @@ flowchart TB
 | `14.02` | 2026-12-14 | [长视频与高帧率流式 VLM 怎样通过时间采样、M-RoPE、Token 剪枝与多模态 KV Cache 突破显存墙？](14-multimodal-and-vlm-systems/02-long-video-and-streaming-vlm/README.md) | 动态 FPS 采样、`Conv3d` Tube、物理时间／交错 M-RoPE、`EVS`/`VidCom2`、`MultiModalPruner`、`StreamingVLM`、`ReKV` | `14.01`、`13.01` |
 | `14.03` | 2026-12-15 | [多模态 VLM 分布式训练怎样解决视觉塔与语言塔异构、样本模态不均与变长序列 Packing 问题？](14-multimodal-and-vlm-systems/03-vlm-distributed-training-and-packing/README.md) | `DistTrain` 异构编排、`MimoModel`、`Cornstarch` 冻结感知 PP、LPT／1F1B 尾部重排、双空间 `cu_seqlens`、部分参与梯度同步 | `05.05`、`07.03`、`14.01` |
 | `14.04` | 2026-12-16 | [多模态推理服务上线时，怎样定位和消除图像／视频解码 CPU 瓶颈、P0/P1 缓存漂移与突发编码 OOM？](14-multimodal-and-vlm-systems/04-vlm-serving-media-io-and-oom/README.md) | `MediaConnector`、`opencv`/`torchcodec`/`pynvvideocodec`、P0/P1 镜像缓存漂移、`ShmTensorArena`、`EncoderCacheManager`、六段 TTFT 诊断 | `07.01`、`12.04`、`14.01` |
+| `14.05` | 2026-12-29 | [多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同：EPD 分离下混合请求队列、双级缓存一致性与 SLO 保障怎样设计？](14-multimodal-and-vlm-systems/05-vlm-heterogeneous-batching-and-dual-cache-coordination/README.md) | 阶段级批处理、ViT DP 分块、ElasticMM $bt(i)$、`DecodeAdmitCap`、`plan_evictions` 回滚、`ECCPUConnector`/`ECTiering` 预留回收与双事件联合路由 | `04.06`、`14.01`、`14.04` |
 
 ---
 

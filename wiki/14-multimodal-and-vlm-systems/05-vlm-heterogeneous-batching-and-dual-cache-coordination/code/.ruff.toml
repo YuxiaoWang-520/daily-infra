@@ -1,0 +1,7 @@
+target-version = "py39"
+
+[lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[lint.isort]
+known-first-party = ["answers", "exercises"]

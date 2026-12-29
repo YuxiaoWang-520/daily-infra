@@ -15,7 +15,7 @@ source_checked_at: "2026-12-16T11:01:00+08:00，固定 vLLM main (56fd4fe2，最
 
 <!-- textbook-nav -->
 > 所属章节：[第 14 章：多模态与长视频 VLM 推理与训练系统](../README.md) ｜ 本节编号：`14.04` ｜ 发布日期：`2026-12-16`
-> 上一节：[14.03 多模态 VLM 分布式训练与 Packing](../03-vlm-distributed-training-and-packing/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[14.03 多模态 VLM 分布式训练与 Packing](../03-vlm-distributed-training-and-packing/README.md) ｜ 下一节：[14.05 多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同](../05-vlm-heterogeneous-batching-and-dual-cache-coordination/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：多模态 VLM 上线压测时，GPU 往往并没有跑满，TTFT 抖动与深夜 OOM 绝大多数来自“进模型之前”和“多进程交界处”的四类隐形耦合：**① 解码与单线程预处理队头阻塞**——默认 OpenCV 每请求通过 `spawn` 子进程池隔离 FFmpeg 崩溃、且 `BaseRenderer._mm_executor` 为保证缓存时序和 `numba` 线程安全强制 `max_workers=1`，把重度视频解码与归一化的 CPU 算力／PCIe 流量全堵在前端；**② P0/P1 跨进程缓存翻倍或幽灵漂移**——开多 API Server 或多 DP（非外部 LB）时系统自动退回独立 `processor_only` 缓存（主机内存按 `A + DP` 倍放大），而在镜像 LRU 模式下 P0 影子与 P1 接收端因驱逐顺序差异发生漂移时，必须靠 `EngineCore` 汇总全部 `mm_cache_miss_hashes` 触发前端批量失效才能避免反复重试甚至乒乓活锁；**③ 突发解码与 NVDEC 跨进程抢占 VRAM**——畸形视频帧会在分配前被 `VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES` 拦截，但切换到 `pynvvideocodec` 硬件解码时，每个 API Server 都会在引擎 KV 池之外另占约 `1.8 GiB` CUDA 上下文与解码表面，且单次解码需要 `3×` 原始帧容量的 `MultiModalGPUMemoryPool` 租约；**④ 编码预算与剖析失配 OOM**——跳过启动剖析（`--skip-mm-profiling`）或放任超长多图突发同时入批，会击穿 `EncoderCacheManager` 与预留显存边界。本文基于固定版本 `vllm` `main`（`56fd4fe2`）逐段拆解六段式 TTFT 归因与全链路排障护栏。
 

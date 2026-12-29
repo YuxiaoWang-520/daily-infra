@@ -1,0 +1,1001 @@
+=== python/sglang/srt/mem_cache/multimodal_cache.py L76-218 ===
+  76: class _HostTier:
+  77:     """Pinned host copies of the embeddings the device LRU evicts.
+  78: 
+  79:     One pinned buffer, allocated at boot, is filled in ring order. A spill copies
+  80:     an embedding there on a side stream after the caller's stream. It is a byte
+  81:     copy, so each copy is bitwise equal to the evicted embedding
+  82:     (test_mm_embedding_host_tier.py).
+  83:     """
+  84: 
+  85:     def __init__(self, nbytes: int):
+  86:         pin = torch.cuda.is_available()
+  87:         self.buf = torch.empty(nbytes, dtype=torch.uint8, pin_memory=pin)
+  88:         self.stream: Optional[torch.cuda.Stream] = None
+  89:         self.head = 0
+  90:         # key -> (offset, nbytes, dtype, shape, device, spill event)
+  91:         self.index: OrderedDict[Hashable, tuple] = OrderedDict()
+  92: 
+  93:     def _claim(self, n: int) -> int:
+  94:         """Ring offset for an n-byte copy; drops the copies it overlaps."""
+  95:         start = self.head if self.head + n <= self.buf.numel() else 0
+  96:         for k, e in list(self.index.items()):
+  97:             if e[0] < start + n and start < e[0] + e[1]:
+  98:                 del self.index[k]
+  99:         self.head = -(-(start + n) // 512) * 512
+ 100:         return start
+ 101: 
+ 102:     def _copyable(self, entry: EmbeddingResult, n: int) -> bool:
+ 103:         """Copy only a plain EmbeddingResult whose contiguous CUDA tensor fits."""
+ 104:         if type(entry) is not EmbeddingResult or not entry.embedding.is_cuda:
+ 105:             return False
+ 106:         return entry.embedding.is_contiguous() and 0 < n <= self.buf.numel()
+ 107: 
+ 108:     def spill(self, key: Hashable, entry: EmbeddingResult) -> None:
+ 109:         t = entry.embedding
+ 110:         n = t.numel() * t.element_size()
+ 111:         if not self._copyable(entry, n):
+ 112:             return
+ 113:         start = self._claim(n)
+ 114:         if self.stream is None:
+ 115:             self.stream = torch.cuda.Stream(t.device)
+ 116:         self.stream.wait_stream(torch.cuda.current_stream(t.device))
+ 117:         with torch.cuda.stream(self.stream):
+ 118:             dst = self.buf[start : start + n].view(t.dtype).view(t.shape)
+ 119:             dst.copy_(t, non_blocking=True)
+ 120:         event = self.stream.record_event()
+ 121:         t.record_stream(self.stream)
+ 122:         self.index[key] = (start, n, t.dtype, t.shape, t.device, event)
+ 123: 
+ 124: 
+ 125: class MultiModalStaticCache(MultimodalCache):
+ 126:     """
+ 127:     A server-level cache for multimodal embedding.
+ 128:     Embeddings are computed prior, and this cache does not really pre-alloc
+ 129:     """
+ 130: 
+ 131:     def __init__(
+ 132:         self,
+ 133:         max_size: int,
+ 134:         host_size: int = 0,
+ 135:     ):
+ 136:         super().__init__()
+ 137:         self.max_size = max_size
+ 138:         self.mm_cache: OrderedDict[Hashable, EmbeddingResult] = OrderedDict()
+ 139:         self.current_size = 0
+ 140:         # SGLANG_VLM_HOST_CACHE_SIZE_MB; a 0-size LRU never evicts, so it gets none.
+ 141:         self.host_tier = _HostTier(host_size) if min(host_size, max_size) > 0 else None
+ 142: 
+ 143:     def get(
+ 144:         self, mm_hashes: List[Hashable], combined_hash: Optional[tuple] = None
+ 145:     ) -> Optional[EmbeddingResult]:
+ 146:         if combined_hash is None:
+ 147:             combined_hash = self.combine_hashes(mm_hashes)
+ 148:         # MultiModalStaticCache does not fallback to individual item lookup
+ 149: 
+ 150:         embedding = self.mm_cache.get(combined_hash)
+ 151:         if embedding is not None:
+ 152:             self.mm_cache.move_to_end(combined_hash)
+ 153:         return embedding
+ 154: 
+ 155:     def set(
+ 156:         self,
+ 157:         mm_hash: Hashable,
+ 158:         embedding: EmbeddingResult,
+ 159:         loc: Optional[torch.Tensor] = None,
+ 160:     ) -> bool:
+ 161:         assert isinstance(embedding, EmbeddingResult), embedding
+ 162:         if mm_hash in self.mm_cache:
+ 163:             self.mm_cache.move_to_end(mm_hash)
+ 164:             return True
+ 165:         tensor = embedding.embedding
+ 166:         storage_size = _get_tensor_size(tensor)
+ 167:         data_size = min(storage_size, tensor.element_size() * tensor.numel())
+ 168:         # An uncacheable video must not evict useful entries on every chunk.
+ 169:         if data_size > self.max_size:
+ 170:             return False
+ 171:         while self.current_size + data_size > self.max_size:
+ 172:             if not self.mm_cache:
+ 173:                 return False
+ 174:             lru_hash, lru_embedding = self.mm_cache.popitem(last=False)
+ 175:             self.current_size -= _get_tensor_size(lru_embedding.embedding)
+ 176:             if self.host_tier is not None:
+ 177:                 self.host_tier.spill(lru_hash, lru_embedding)
+ 178: 
+ 179:         if storage_size > data_size:
+ 180:             # Clone admitted slices so one cached item cannot retain a whole batch.
+ 181:             embedding = replace(embedding, embedding=tensor.clone())
+ 182:         data_size = _get_tensor_size(embedding.embedding)
+ 183:         self.mm_cache[mm_hash] = embedding
+ 184:         self.current_size += data_size
+ 185:         return True
+ 186: 
+ 187:     def get_single(self, mm_hash: Hashable) -> Optional[EmbeddingResult]:
+ 188:         """Get a single cached embedding by its hash (no combine_hashes)."""
+ 189:         embedding = self.mm_cache.get(mm_hash)
+ 190:         if embedding is not None:
+ 191:             self.mm_cache.move_to_end(mm_hash)
+ 192:         return embedding
+ 193: 
+ 194:     def peek(self, mm_hash: Hashable) -> Optional[EmbeddingResult]:
+ 195:         """Return the entry without changing the LRU order."""
+ 196:         return self.mm_cache.get(mm_hash)
+ 197: 
+ 198:     def has(self, mm_hash: Hashable) -> bool:
+ 199:         return mm_hash in self.mm_cache
+ 200: 
+ 201:     def free(
+ 202:         self, mm_hash: Hashable, mm_embedding_allocator: BaseTokenToKVPoolAllocator
+ 203:     ) -> bool:
+ 204:         if mm_hash not in self.mm_cache:
+ 205:             return False
+ 206:         old_embedding = self.mm_cache.pop(mm_hash)
+ 207:         self.current_size -= _get_tensor_size(old_embedding.embedding)
+ 208:         return True
+ 209: 
+ 210:     def clear(self):
+ 211:         self.mm_cache.clear()
+ 212:         self.current_size = 0
+ 213: 
+ 214:     def __len__(self):
+ 215:         return len(self.mm_cache)
+ 216: 
+ 217:     def available_size(self):
+ 218:         return self.__len__()
+
+=== python/sglang/srt/multimodal/cache/prefix_identity.py L13-127 ===
+  13: def supports_causal_media_architectures(
+  14:     architectures, *, processor_models=None
+  15: ) -> bool:
+  16:     """Only verified native decoders can reuse KV before an appended image."""
+  17:     if not architectures or len(architectures) != 1:
+  18:         return False
+  19:     architecture = architectures[0]
+  20:     return architecture in (
+  21:         "KimiK3ForConditionalGeneration",
+  22:         "PixtralForConditionalGeneration",
+  23:         "Qwen2_5_VLForConditionalGeneration",
+  24:     ) and (
+  25:         processor_models is None
+  26:         or any(model.__name__ == architecture for model in processor_models)
+  27:     )
+  28: 
+  29: 
+  30: @dataclass(frozen=True)
+  31: class MediaCacheSpan:
+  32:     """A half-open padded-token span and its full, typed feature identity."""
+  33: 
+  34:     start: int
+  35:     end: int
+  36:     identity: bytes
+  37: 
+  38: 
+  39: @dataclass(frozen=True)
+  40: class MediaPrefixIdentity:
+  41:     """Sparse changes to the full media history visible at each raw token.
+  42: 
+  43:     Only causal model paths may use this representation. Noncausal attention
+  44:     must retain whole-request isolation, since future media can affect past KV.
+  45:     """
+  46: 
+  47:     boundaries: tuple[tuple[int, bytes], ...] = ()
+  48: 
+  49:     def __post_init__(self):
+  50:         # slices share this snapshot; don't retain caller-owned mutable lists
+  51:         boundaries = tuple((start, identity) for start, identity in self.boundaries)
+  52:         previous = -1
+  53:         for start, identity in boundaries:
+  54:             if (
+  55:                 start <= previous
+  56:                 or not isinstance(identity, bytes)
+  57:                 or len(identity) != 32
+  58:             ):
+  59:                 raise ValueError(
+  60:                     "Media identity boundaries require increasing offsets and 32-byte digests"
+  61:                 )
+  62:             previous = start
+  63:         object.__setattr__(self, "boundaries", boundaries)
+  64: 
+  65:     @classmethod
+  66:     def from_spans(cls, spans: list[MediaCacheSpan]):
+  67:         boundaries = []
+  68:         previous_end = 0
+  69:         prior = bytes(32)
+  70:         for span in sorted(spans, key=lambda span: span.start):
+  71:             if span.start < previous_end or span.end <= span.start:
+  72:                 raise ValueError(
+  73:                     "Media cache spans must be nonempty, nonnegative and disjoint"
+  74:                 )
+  75:             if not isinstance(span.identity, bytes) or len(span.identity) != 32:
+  76:                 raise ValueError("Media cache spans require a full 32-byte identity")
+  77:             # length and absolute position also affect the encoded media coordinates
+  78:             prior = hashlib.sha256(
+  79:                 b"sglang-mm-prefix-v1\0"
+  80:                 + prior
+  81:                 + span.start.to_bytes(8, "little")
+  82:                 + span.end.to_bytes(8, "little")
+  83:                 + span.identity
+  84:             ).digest()
+  85:             boundaries.append((span.start, prior))
+  86:             previous_end = span.end
+  87:         return cls(tuple(boundaries))
+  88: 
+  89:     def at(self, offset: int) -> bytes | None:
+  90:         index = bisect_right(self.boundaries, offset, key=lambda entry: entry[0]) - 1
+  91:         return self.boundaries[index][1] if index >= 0 else None
+  92: 
+  93:     def slice(self, start: int, stop: int):
+  94:         if not 0 <= start <= stop:
+  95:             raise ValueError("Invalid media identity slice")
+  96:         if not self.boundaries:
+  97:             return self
+  98:         if start == stop or stop <= self.boundaries[0][0]:
+  99:             return EMPTY_MEDIA_PREFIX
+ 100:         if start == 0 and stop > self.boundaries[-1][0]:
+ 101:             return self
+ 102:         active = self.at(start)
+ 103:         result = [(0, active)] if active is not None else []
+ 104:         result.extend(
+ 105:             (offset - start, identity)
+ 106:             for offset, identity in self.boundaries
+ 107:             if start < offset < stop
+ 108:         )
+ 109:         return MediaPrefixIdentity(tuple(result))
+ 110: 
+ 111:     def common_prefix(self, other, offset: int, length: int) -> int:
+ 112:         """First identity mismatch against another key's tail, without token loops."""
+ 113:         if self.at(0) != other.at(offset):
+ 114:             return 0
+ 115:         changes = {start for start, _ in self.boundaries if 0 < start < length}
+ 116:         changes.update(
+ 117:             start - offset
+ 118:             for start, _ in other.boundaries
+ 119:             if offset < start < offset + length
+ 120:         )
+ 121:         for start in sorted(changes):
+ 122:             if self.at(start) != other.at(offset + start):
+ 123:                 return start
+ 124:         return length
+ 125: 
+ 126: 
+ 127: EMPTY_MEDIA_PREFIX = MediaPrefixIdentity()
+
+=== python/sglang/srt/managers/mm_prefix_key.py L19-91 ===
+  19: def media_prefix_for_prompt(
+  20:     input_ids: Sequence[int], mm_items: Sequence[MultimodalDataItem]
+  21: ) -> Optional[MediaPrefixIdentity]:
+  22:     """Bind complete identities at their first token; isolate an uncertain suffix."""
+  23:     if input_ids is None or any(not item.offsets for item in mm_items):
+  24:         return None
+  25:     ids = (
+  26:         np.frombuffer(input_ids, dtype=np.int64)
+  27:         if isinstance(input_ids, array) and input_ids.typecode == "q"
+  28:         else np.asarray(input_ids, dtype=np.int64)
+  29:     )
+  30:     spans = []
+  31:     cursor = 0
+  32:     unsafe = len(ids)
+  33:     # A processor can yield many patch rows for the same image.
+  34:     keys = [item.cache_key for item in mm_items]
+  35:     canonical_pads = [_compute_pad_values(key) for key in keys]
+  36:     layout = []
+  37:     for i, item in enumerate(mm_items):
+  38:         for offset in item.offsets:
+  39:             if not isinstance(offset, (tuple, list)) or len(offset) != 2:
+  40:                 return None
+  41:             start, end = offset
+  42:             if type(start) is not int or type(end) is not int:
+  43:                 return None
+  44:             layout.append((start, end, i))
+  45:     for start, end, index in sorted(layout):
+  46:         if start < 0 or end < start:
+  47:             return None  # no trustworthy position for this item
+  48:         if start < cursor:
+  49:             unsafe = min(start, spans[-1].start)
+  50:             break
+  51:         gap = ids[cursor:start] >= MM_PAD_SHIFT_VALUE
+  52:         if gap.any():
+  53:             unsafe = cursor + int(gap.argmax())
+  54:             break
+  55:         if end >= len(ids):
+  56:             unsafe = min(start, len(ids))
+  57:             break
+  58:         if mm_items[index].modality != Modality.IMAGE:
+  59:             unsafe = start
+  60:             break
+  61:         tokens = ids[start : end + 1]
+  62:         canonical = canonical_pads[index]
+  63:         # both legacy scalar placement and repeated wide padding have a
+  64:         # full identity in the sidecar, even for a single token
+  65:         if not (
+  66:             all(
+  67:                 (tokens[j :: len(canonical)] == value).all()
+  68:                 for j, value in enumerate(canonical[: len(tokens)])
+  69:             )
+  70:             or (tokens == canonical[0]).all()
+  71:         ):
+  72:             unsafe = start
+  73:             break
+  74:         spans.append(MediaCacheSpan(start, end + 1, keys[index]))
+  75:         cursor = end + 1
+  76:     else:
+  77:         gap = ids[cursor:] >= MM_PAD_SHIFT_VALUE
+  78:         if gap.any():
+  79:             unsafe = cursor + int(gap.argmax())
+  80: 
+  81:     if unsafe < len(ids):
+  82:         # use whole-layout isolation only from the first uncertain token
+  83:         spans = [span for span in spans if span.end <= unsafe]
+  84:         suffix_key = structured_digest(
+  85:             (
+  86:                 "sglang-mm-opaque-suffix-v1",
+  87:                 tuple((key, tuple(item.offsets)) for key, item in zip(keys, mm_items)),
+  88:             )
+  89:         )
+  90:         spans.append(MediaCacheSpan(unsafe, unsafe + 1, suffix_key))
+  91:     return MediaPrefixIdentity.from_spans(spans)
+
+=== python/sglang/srt/managers/mm_cache_proof.py L1-98 ===
+   1: """Cache-only image identity words for whole-page radix comparisons."""
+   2: 
+   3: import hashlib
+   4: from array import array
+   5: from dataclasses import dataclass
+   6: from typing import Sequence
+   7: 
+   8: import numpy as np
+   9: 
+  10: from sglang.srt.managers.req_types import (
+  11:     MM_PAD_SHIFT_VALUE,
+  12:     MultimodalDataItem,
+  13:     _compute_pad_values,
+  14: )
+  15: from sglang.srt.multimodal.modality import Modality, MultimodalInputFormat
+  16: 
+  17: # high signed-int64 range disjoint from both vocabulary IDs and canonical pads
+  18: _PROOF_TAG = 3 << 61
+  19: _WORD_BYTES = 7
+  20: _WORD_COUNT = 5  # 32 bytes split into 7 + 7 + 7 + 7 + 4
+  21: MM_PAGE_NAMESPACE = "sglang-mm-page-v1:"
+  22: MM_PAGE_PROOF_NAMESPACE = MM_PAGE_NAMESPACE + "pages:"
+  23: 
+  24: 
+  25: def is_mm_page_proof_namespace(salt: str | None) -> bool:
+  26:     return isinstance(salt, str) and salt.startswith(MM_PAGE_PROOF_NAMESPACE)
+  27: 
+  28: 
+  29: @dataclass(frozen=True, slots=True)
+  30: class MediaCacheProof:
+  31:     words_by_start: tuple[tuple[int, tuple[int, ...]], ...]
+  32: 
+  33:     @classmethod
+  34:     def build(
+  35:         cls, ids: Sequence[int], items: Sequence[MultimodalDataItem], page_size: int
+  36:     ) -> "MediaCacheProof | None":
+  37:         """Require each complete proof to fit in its media span's first cache page."""
+  38:         if page_size < _WORD_COUNT or ids is None or not items:
+  39:             return None
+  40:         tokens = np.asarray(ids)
+  41:         if tokens.ndim != 1 or tokens.dtype.kind not in "iu":
+  42:             return None
+  43:         cursor = 0
+  44:         proofs = []
+  45:         for item in items:
+  46:             if (
+  47:                 item.modality != Modality.IMAGE
+  48:                 or item.format != MultimodalInputFormat.NORMAL
+  49:                 or not item.offsets
+  50:                 or len(item.offsets) != 1
+  51:                 or not isinstance(item.identity, bytes)
+  52:                 or len(item.identity) != 32
+  53:             ):
+  54:                 return None
+  55:             offset = item.offsets[0]
+  56:             if not isinstance(offset, (tuple, list)) or len(offset) != 2:
+  57:                 return None
+  58:             start, end = offset
+  59:             if type(start) is not int or type(end) is not int:
+  60:                 return None
+  61:             length = end - start + 1
+  62:             if (
+  63:                 start < cursor
+  64:                 or end >= len(tokens)
+  65:                 or length < _WORD_COUNT
+  66:                 or start % page_size + _WORD_COUNT > page_size
+  67:                 or (tokens[cursor:start] >= MM_PAD_SHIFT_VALUE).any()
+  68:             ):
+  69:                 return None
+  70:             canonical = _compute_pad_values(item.identity)
+  71:             span = tokens[start : end + 1]
+  72:             if not all(
+  73:                 (span[i :: len(canonical)] == pad).all()
+  74:                 for i, pad in enumerate(canonical)
+  75:             ):
+  76:                 return None
+  77:             digest = hashlib.sha256(
+  78:                 b"sglang-mm-cache-page-v1\0" + length.to_bytes(8, "big") + item.identity
+  79:             ).digest()
+  80:             words = tuple(
+  81:                 _PROOF_TAG | int.from_bytes(digest[i : i + _WORD_BYTES], "big")
+  82:                 for i in range(0, len(digest), _WORD_BYTES)
+  83:             )
+  84:             proofs.append((start, words))
+  85:             cursor = end + 1
+  86:         if (tokens[cursor:] >= MM_PAD_SHIFT_VALUE).any():
+  87:             return None
+  88:         return cls(tuple(proofs))
+  89: 
+  90:     def apply(self, token_ids: array) -> array:
+  91:         """Project an absolute request prefix, never a suffix or model input in place."""
+  92:         projected = array("q", token_ids)
+  93:         for start, words in self.words_by_start:
+  94:             if start >= len(projected):
+  95:                 break
+  96:             for offset, word in enumerate(words[: len(projected) - start], start):
+  97:                 projected[offset] = word
+  98:         return projected
+
+=== python/sglang/srt/managers/mm_schedule.py L600-860 ===
+ 600: def _image_vit_max_patches_per_rank() -> Optional[int]:
+ 601:     """Per-rank patch ceiling for per-image ViT batches, or None when disabled."""
+ 602:     configured = envs.SGLANG_MM_VIT_MAX_PATCHES_PER_CALL.get()
+ 603:     if configured is None:
+ 604:         return _DEFAULT_IMAGE_VIT_MAX_PATCHES_PER_CALL
+ 605:     if configured <= 0:
+ 606:         return None
+ 607:     return configured
+ 608: 
+ 609: 
+ 610: def _image_vit_dp_shards(data_embedding_func: DataEmbeddingFunc) -> int:
+ 611:     """Return active DP encoder shard count for encoders that shard image items."""
+ 612:     owner = getattr(data_embedding_func, "__self__", None)
+ 613:     if (
+ 614:         owner is None
+ 615:         or getattr(data_embedding_func, "__name__", None) != "get_image_feature"
+ 616:         or not bool(getattr(owner, "use_data_parallel", False))
+ 617:     ):
+ 618:         return 1
+ 619:     return max(1, get_parallel().attn_tp_size)
+ 620: 
+ 621: 
+ 622: def _grid_patch_count(grid: Any) -> Optional[int]:
+ 623:     """Sum patch products across rows of a tensor, NumPy array, or sequence grid."""
+ 624:     if isinstance(grid, torch.Tensor):
+ 625:         if grid.ndim >= 1 and grid.numel() > 0:
+ 626:             return max(1, int(grid.prod(dim=-1).sum().item()))
+ 627:         return None
+ 628:     if isinstance(grid, np.ndarray):
+ 629:         if grid.ndim >= 1 and grid.size > 0:
+ 630:             return max(1, int(np.prod(grid, axis=-1).sum()))
+ 631:         return None
+ 632:     if not isinstance(grid, (list, tuple)) or not grid:
+ 633:         return None
+ 634:     # Match mm_utils.get_new_expanded_mm_items row-product handling for nested
+ 635:     # sequences of lists, tuples, NumPy arrays, or tensors, plus flat 1D grids.
+ 636:     first = grid[0]
+ 637:     if isinstance(first, (int, np.integer)):
+ 638:         return max(1, int(np.prod(grid)))
+ 639:     total = 0
+ 640:     for row in grid:
+ 641:         if isinstance(row, torch.Tensor):
+ 642:             if row.numel() > 0:
+ 643:                 total += int(row.prod().item())
+ 644:         else:
+ 645:             total += int(np.prod(row))
+ 646:     return total if total > 0 else None
+ 647: 
+ 648: 
+ 649: def _item_vision_patches(
+ 650:     item: MultimodalDataItem, expected_token_count: int
+ 651: ) -> Optional[int]:
+ 652:     """Estimate vision patches from replicated host metadata only.
+ 653: 
+ 654:     Never reads ``item.feature`` so every TP/DP-encoder rank computes identical
+ 655:     chunk boundaries even when features are deferred on some ranks.
+ 656:     """
+ 657:     if not item.is_image():
+ 658:         return None
+ 659:     data = item.model_specific_data
+ 660:     if data:
+ 661:         for key in ("image_grid_thw", "grid_thws", "image_grid_hws"):
+ 662:             grid = data.get(key)
+ 663:             if grid is None:
+ 664:                 continue
+ 665:             count = _grid_patch_count(grid)
+ 666:             if count is not None:
+ 667:                 return count
+ 668:     # Non-grid vision models (e.g. InternVL, Gemma, DeepSeek-V4.1, MuseSpark):
+ 669:     # assume standard 2x2 spatial merge when only placeholder count is known.
+ 670:     return max(1, expected_token_count * 4)
+ 671: 
+ 672: 
+ 673: def _dp_chunk_peak_rank_load(
+ 674:     costs: List[int],
+ 675:     pinned_ranks: Optional[List[Optional[int]]],
+ 676:     dp_shards: int,
+ 677: ) -> int:
+ 678:     _, _, loads_per_gpu = get_dp_encoder_lb_assignment(
+ 679:         costs, dp_shards, pinned_ranks=pinned_ranks
+ 680:     )
+ 681:     return max(loads_per_gpu)
+ 682: 
+ 683: 
+ 684: def _dp_unpinned_fits_without_lb(
+ 685:     total: int, max_cost: int, max_patches_per_rank: int, dp_shards: int
+ 686: ) -> bool:
+ 687:     """Upper bound on greedy least-loaded rank load when no item is pinned.
+ 688: 
+ 689:     Before placing any item ``c``, the least-loaded rank holds at most
+ 690:     ``(total - c) // dp_shards``, so after placing ``c <= max_cost`` every rank
+ 691:     stays within ``(total + (dp_shards - 1) * max_cost) // dp_shards``.
+ 692:     """
+ 693:     return (total + (dp_shards - 1) * max_cost) // dp_shards <= max_patches_per_rank
+ 694: 
+ 695: 
+ 696: def _partition_dp_image_miss_chunks(
+ 697:     patches: List[int],
+ 698:     pinned: Optional[List[Optional[int]]],
+ 699:     total_patches: int,
+ 700:     max_patches_per_rank: int,
+ 701:     dp_shards: int,
+ 702: ) -> List[Tuple[int, int]]:
+ 703:     """Partition image patches across DP encoder shards with per-rank load checks."""
+ 704:     n = len(patches)
+ 705:     max_aggregate = max_patches_per_rank * dp_shards
+ 706:     chunks: List[Tuple[int, int]] = []
+ 707:     start = 0
+ 708:     remaining_patches = total_patches
+ 709: 
+ 710:     def _slice_fits(end_idx: int, slice_sum: int, slice_max: int) -> bool:
+ 711:         if slice_sum <= max_patches_per_rank:
+ 712:             return True
+ 713:         if slice_sum > max_aggregate:
+ 714:             return False
+ 715:         if pinned is None and _dp_unpinned_fits_without_lb(
+ 716:             slice_sum, slice_max, max_patches_per_rank, dp_shards
+ 717:         ):
+ 718:             return True
+ 719:         cand_pinned = pinned[start:end_idx] if pinned is not None else None
+ 720:         return (
+ 721:             _dp_chunk_peak_rank_load(patches[start:end_idx], cand_pinned, dp_shards)
+ 722:             <= max_patches_per_rank
+ 723:         )
+ 724: 
+ 725:     while start < n:
+ 726:         if start == n - 1 or remaining_patches <= max_patches_per_rank:
+ 727:             chunks.append((start, n))
+ 728:             break
+ 729:         if remaining_patches <= max_aggregate and _slice_fits(
+ 730:             n, remaining_patches, max(patches[start:n]) if pinned is None else 0
+ 731:         ):
+ 732:             chunks.append((start, n))
+ 733:             break
+ 734: 
+ 735:         # Full remaining suffix exceeds the per-rank cap: advance to the longest
+ 736:         # prefix [start:end] (end < n) whose peak rank load stays within cap.
+ 737:         end = start + 1
+ 738:         prefix_sum = patches[start]
+ 739:         prefix_max = patches[start]
+ 740:         while end < n - 1:
+ 741:             next_end = end + 1
+ 742:             cost = patches[end]
+ 743:             next_sum = prefix_sum + cost
+ 744:             next_max = cost if cost > prefix_max else prefix_max
+ 745:             if _slice_fits(next_end, next_sum, next_max):
+ 746:                 end = next_end
+ 747:                 prefix_sum = next_sum
+ 748:                 prefix_max = next_max
+ 749:             else:
+ 750:                 break
+ 751:         chunks.append((start, end))
+ 752:         remaining_patches -= prefix_sum
+ 753:         start = end
+ 754:     return chunks
+ 755: 
+ 756: 
+ 757: def _partition_image_miss_chunks(
+ 758:     miss_items: List[MultimodalDataItem],
+ 759:     token_counts: List[int],
+ 760:     max_patches_per_rank: Optional[int],
+ 761:     *,
+ 762:     dp_shards: int = 1,
+ 763: ) -> List[Tuple[int, int]]:
+ 764:     """Return contiguous (start, end) slices whose per-rank image patches stay within cap."""
+ 765:     n = len(miss_items)
+ 766:     if n <= 1 or max_patches_per_rank is None:
+ 767:         return [(0, n)] if n > 0 else []
+ 768: 
+ 769:     patches = [
+ 770:         _item_vision_patches(item, tok_count) or 0
+ 771:         for item, tok_count in zip(miss_items, token_counts)
+ 772:     ]
+ 773:     total_patches = sum(patches)
+ 774:     if total_patches <= max_patches_per_rank:
+ 775:         return [(0, n)]
+ 776: 
+ 777:     if dp_shards > 1:
+ 778:         pinned = [
+ 779:             item.model_specific_data.get(DP_ENCODER_RANK_KEY) for item in miss_items
+ 780:         ]
+ 781:         return _partition_dp_image_miss_chunks(
+ 782:             patches,
+ 783:             pinned if any(rank is not None for rank in pinned) else None,
+ 784:             total_patches,
+ 785:             max_patches_per_rank,
+ 786:             dp_shards,
+ 787:         )
+ 788: 
+ 789:     chunks: List[Tuple[int, int]] = []
+ 790:     start = 0
+ 791:     acc = 0
+ 792:     for idx, cost in enumerate(patches):
+ 793:         if idx > start and acc + cost > max_patches_per_rank:
+ 794:             chunks.append((start, idx))
+ 795:             start = idx
+ 796:             acc = cost
+ 797:         else:
+ 798:             acc += cost
+ 799:     chunks.append((start, n))
+ 800:     return chunks
+ 801: 
+ 802: 
+ 803: def _encode_miss_chunk(
+ 804:     data_embedding_func: DataEmbeddingFunc,
+ 805:     chunk_items: List[MultimodalDataItem],
+ 806:     chunk_token_counts: List[int],
+ 807:     device: torch.device,
+ 808: ) -> List[torch.Tensor]:
+ 809:     """Encode one bounded miss chunk and return one [tokens, hidden] tensor per item."""
+ 810:     _move_items_to_device(chunk_items, device, data_embedding_func)
+ 811:     chunk_embedding = data_embedding_func(chunk_items)
+ 812: 
+ 813:     if isinstance(chunk_embedding, list):
+ 814:         # Per-item embeddings: no split needed, and each cache entry owns
+ 815:         # its storage (a torch.split view would pin the whole concatenated
+ 816:         # buffer for as long as any single item stays cached).
+ 817:         assert len(chunk_embedding) == len(chunk_items), (
+ 818:             f"per-item embedding count {len(chunk_embedding)} != "
+ 819:             f"cache-miss item count {len(chunk_items)}"
+ 820:         )
+ 821:         return [emb.reshape(-1, emb.shape[-1]) for emb in chunk_embedding]
+ 822: 
+ 823:     chunk_embedding = chunk_embedding.reshape(-1, chunk_embedding.shape[-1])
+ 824:     return list(torch.split(chunk_embedding, chunk_token_counts, dim=0))
+ 825: 
+ 826: 
+ 827: def _encode_image_misses_in_chunks(
+ 828:     data_embedding_func: DataEmbeddingFunc,
+ 829:     miss_items: List[MultimodalDataItem],
+ 830:     token_counts: List[int],
+ 831:     device: torch.device,
+ 832: ) -> List[torch.Tensor]:
+ 833:     """Encode image misses in patch-bounded ViT chunks, preserving item order."""
+ 834:     # Skip the planner up front for single misses and non-image modalities.
+ 835:     # Callers group misses by modality, so inspecting miss_items[0] suffices.
+ 836:     if len(miss_items) <= 1 or not miss_items[0].is_image():
+ 837:         return _encode_miss_chunk(data_embedding_func, miss_items, token_counts, device)
+ 838: 
+ 839:     chunks = _partition_image_miss_chunks(
+ 840:         miss_items,
+ 841:         token_counts,
+ 842:         _image_vit_max_patches_per_rank(),
+ 843:         dp_shards=_image_vit_dp_shards(data_embedding_func),
+ 844:     )
+ 845:     if len(chunks) == 1:
+ 846:         return _encode_miss_chunk(data_embedding_func, miss_items, token_counts, device)
+ 847: 
+ 848:     split_embeddings: List[torch.Tensor] = []
+ 849:     for start, end in chunks:
+ 850:         split_embeddings.extend(
+ 851:             _encode_miss_chunk(
+ 852:                 data_embedding_func,
+ 853:                 miss_items[start:end],
+ 854:                 token_counts[start:end],
+ 855:                 device,
+ 856:             )
+ 857:         )
+ 858:     return split_embeddings
+ 859: 
+ 860: 
+
+=== python/sglang/srt/disaggregation/admit_cap.py L1-202 ===
+   1: """PD decode admission cap with a max-wait guard.
+   2: 
+   3: A transferred request normally joins the running decode batch at the next
+   4: scheduler iteration whenever fewer than ``max_running_requests`` run. Every
+   5: extra co-runner raises the per-token cost of every co-runner, while the time a
+   6: request waits before it is admitted is not part of its inter-token latency: its
+   7: first token is streamed with its first decode output, after admission.
+   8: 
+   9: With ``--disaggregation-decode-admission-cap k`` on a PD decode server:
+  10: 
+  11: * a waiting request is admitted at once only while fewer than ``k`` unfinished
+  12:   requests run, and never past ``max_running_requests``;
+  13: * ``--disaggregation-decode-admission-max-wait-ms W`` admits the queue head
+  14:   anyway once it has waited ``W`` ms (unset: no guard);
+  15: * health-check requests at the head of the queue are never held;
+  16: * a request resumed after a retraction is never held: it has already streamed
+  17:   tokens, so a wait would add to its inter-token latency. ``front_resumed``
+  18:   moves resumed requests to the head of the queue, ahead of new arrivals.
+  19: 
+  20: Every rank of a decode engine must admit the same requests. The queue order and
+  21: the running set are the same on all ranks, but the guard's clock is not, so the
+  22: number of expired head requests is MAX-reduced over the attention TP and
+  23: attention CP CPU groups. That reduction runs only while the cap holds a request
+  24: back and a guard is set. Server-arg validation refuses the cap under pipeline
+  25: parallelism, where a collective at batch selection could deadlock. It also
+  26: refuses decode host receive: there the admission loop skips requests still
+  27: restoring from host memory, so the number of queue positions the cap allows
+  28: would not match the requests admitted.
+  29: """
+  30: 
+  31: from __future__ import annotations
+  32: 
+  33: import itertools
+  34: import logging
+  35: import math
+  36: import time
+  37: from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence
+  38: 
+  39: import torch
+  40: import torch.distributed as dist
+  41: 
+  42: from sglang.srt.disaggregation.checksum import is_health_check_req
+  43: 
+  44: if TYPE_CHECKING:
+  45:     from sglang.srt.managers.req import Req
+  46:     from sglang.srt.managers.scheduler_components.request_list import IndexedReqList
+  47: 
+  48: logger = logging.getLogger(__name__)
+  49: 
+  50: _STATS_LOG_INTERVAL_S = 30.0
+  51: # Arbitrary; a request admitted within this long of first being seen was not held.
+  52: _HELD_MIN_WAIT_S = 0.002
+  53: 
+  54: 
+  55: def _percentile(sorted_vals: Sequence[float], q: float) -> float:
+  56:     if not sorted_vals:
+  57:         return 0.0
+  58:     pos = (len(sorted_vals) - 1) * q
+  59:     lo = int(math.floor(pos))
+  60:     hi = min(lo + 1, len(sorted_vals) - 1)
+  61:     return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+  62: 
+  63: 
+  64: def _format_ms(seconds: float) -> str:
+  65:     return "inf" if math.isinf(seconds) else f"{seconds * 1e3:g}"
+  66: 
+  67: 
+  68: class _AdmitCapStats:
+  69:     def __init__(self, *, now: float) -> None:
+  70:         self.last_log = now
+  71:         self._reset()
+  72: 
+  73:     def _reset(self) -> None:
+  74:         self.admitted = 0
+  75:         self.held_admitted = 0
+  76:         self.guard_admitted = 0
+  77:         self.held_iters = 0
+  78:         self.reductions = 0
+  79:         self.waits_s: List[float] = []
+  80: 
+  81:     def maybe_log(self, *, now: float, k: int, max_wait_s: float, emit: bool) -> None:
+  82:         """Every interval, log the stats when ``emit`` is set, then reset them.
+  83:         Ranks that do not log still reset, so ``waits_s`` stays bounded."""
+  84:         if now - self.last_log < _STATS_LOG_INTERVAL_S:
+  85:             return
+  86:         self.last_log = now
+  87:         if emit and (self.admitted or self.held_iters):
+  88:             waits = sorted(self.waits_s)
+  89:             logger.info(
+  90:                 "PD decode admit cap: k=%d max_wait_ms=%s admitted=%d held=%d "
+  91:                 "guard=%d held_iters=%d reductions=%d wait_ms p50=%.1f p90=%.1f "
+  92:                 "max=%.1f",
+  93:                 k,
+  94:                 _format_ms(max_wait_s),
+  95:                 self.admitted,
+  96:                 self.held_admitted,
+  97:                 self.guard_admitted,
+  98:                 self.held_iters,
+  99:                 self.reductions,
+ 100:                 _percentile(waits, 0.5) * 1e3,
+ 101:                 _percentile(waits, 0.9) * 1e3,
+ 102:                 (waits[-1] if waits else 0.0) * 1e3,
+ 103:             )
+ 104:         self._reset()
+ 105: 
+ 106: 
+ 107: class DecodeAdmitCap:
+ 108:     def __init__(
+ 109:         self,
+ 110:         *,
+ 111:         k: int,
+ 112:         max_wait_s: float,
+ 113:         sync_groups: Sequence[dist.ProcessGroup],
+ 114:         log_stats: bool,
+ 115:         clock: Callable[[], float] = time.monotonic,
+ 116:     ) -> None:
+ 117:         self.k = k
+ 118:         self.max_wait_s = max_wait_s
+ 119:         self._sync_groups = list(sync_groups)
+ 120:         self._log_stats = log_stats
+ 121:         self._clock = clock
+ 122:         self._stats = _AdmitCapStats(now=clock())
+ 123:         # rid -> time the request was first seen in the waiting queue.
+ 124:         self._waiting_since: Dict[str, float] = {}
+ 125:         # Requests the last allowance() let past the cap (guard, health check,
+ 126:         # or resumed request).
+ 127:         self._guarded = 0
+ 128: 
+ 129:     def front_resumed(self, waiting_queue: IndexedReqList) -> None:
+ 130:         """Move requests resumed after a retraction to the head of
+ 131:         ``waiting_queue``, keeping the order within each group, so that
+ 132:         ``allowance`` lets them in ahead of new arrivals."""
+ 133:         if not any(req.retracted_stain for req in waiting_queue):
+ 134:             return
+ 135:         waiting_queue.reorder(
+ 136:             [req for req in waiting_queue if req.retracted_stain]
+ 137:             + [req for req in waiting_queue if not req.retracted_stain]
+ 138:         )
+ 139: 
+ 140:     def allowance(
+ 141:         self,
+ 142:         *,
+ 143:         waiting_queue: Sequence[Req],
+ 144:         running_reqs: Sequence[Req],
+ 145:         free_slots: int,
+ 146:     ) -> int:
+ 147:         """How many requests from the head of ``waiting_queue`` may join this
+ 148:         iteration; ``free_slots`` is max_running_requests minus the running batch."""
+ 149:         now = self._clock()
+ 150:         # Rebuilt each call so requests that left the queue unadmitted drop out.
+ 151:         self._waiting_since = {
+ 152:             req.rid: self._waiting_since.get(req.rid, now) for req in waiting_queue
+ 153:         }
+ 154:         num_running = sum(1 for req in running_reqs if not req.finished())
+ 155:         under_cap = max(0, self.k - num_running)
+ 156:         self._guarded = 0
+ 157:         if len(waiting_queue) <= under_cap or free_slots <= under_cap:
+ 158:             return free_slots
+ 159: 
+ 160:         extra = self._num_exempt_after(waiting_queue, start=under_cap, now=now)
+ 161:         allowed = min(free_slots, under_cap + extra)
+ 162:         if allowed < min(len(waiting_queue), free_slots):
+ 163:             self._stats.held_iters += 1
+ 164:         self._guarded = allowed - under_cap
+ 165:         return allowed
+ 166: 
+ 167:     def _num_exempt_after(
+ 168:         self, waiting_queue: Sequence[Req], *, start: int, now: float
+ 169:     ) -> int:
+ 170:         """Leading requests from ``start`` that skip the cap: health checks,
+ 171:         resumed requests, or requests past the max wait. Rank-uniform when a
+ 172:         guard is set."""
+ 173:         extra = 0
+ 174:         for req in itertools.islice(waiting_queue, start, None):
+ 175:             if is_health_check_req(req) or req.retracted_stain:
+ 176:                 extra += 1
+ 177:             elif now - self._waiting_since[req.rid] >= self.max_wait_s:
+ 178:                 extra += 1
+ 179:             else:
+ 180:                 break
+ 181:         if self._sync_groups and not math.isinf(self.max_wait_s):
+ 182:             flag = torch.tensor([extra], dtype=torch.int32)
+ 183:             for group in self._sync_groups:
+ 184:                 dist.all_reduce(flag, op=dist.ReduceOp.MAX, group=group)
+ 185:             extra = int(flag.item())
+ 186:             self._stats.reductions += 1
+ 187:         return extra
+ 188: 
+ 189:     def on_admitted(self, admitted: Sequence[Req]) -> None:
+ 190:         now = self._clock()
+ 191:         guarded, self._guarded = self._guarded, 0
+ 192:         for req in admitted:
+ 193:             since = self._waiting_since.pop(req.rid, None)
+ 194:             self._stats.admitted += 1
+ 195:             if since is not None and now - since > _HELD_MIN_WAIT_S:
+ 196:                 self._stats.held_admitted += 1
+ 197:                 self._stats.waits_s.append(now - since)
+ 198:         self._stats.guard_admitted += guarded
+ 199:         self._stats.maybe_log(
+ 200:             now=now, k=self.k, max_wait_s=self.max_wait_s, emit=self._log_stats
+ 201:         )
+ 202: 
+
+=== python/sglang/srt/disaggregation/encoder/server.py L1711-1806 ===
+1711:     async def _compute_direct_embedding(
+1712:         self,
+1713:         ctx: EncodeContext,
+1714:         *,
+1715:         keep_on_gpu: bool,
+1716:     ) -> torch.Tensor:
+1717:         """Compute without global cache, optionally using the prefix MM cache."""
+1718:         modality = ctx.modality
+1719:         modality_str = modality.name.lower()
+1720:         try:
+1721:             mm_embedding = None
+1722:             mm_hash = None
+1723: 
+1724:             mm_items = self._build_model_mm_items(
+1725:                 ctx.mm_feature,
+1726:                 ctx.preprocess_result,
+1727:                 list(range(ctx.num_items)),
+1728:                 modality,
+1729:             )
+1730: 
+1731:             cache_hit = False
+1732:             # The prefix cache hashes the whole request; a fused multi-request
+1733:             # batch has no per-request key, so only N=1 contexts use it.
+1734:             use_mm_cache = (
+1735:                 get_mm().enable_prefix_mm_cache
+1736:                 and not ctx.is_health_check
+1737:                 and not keep_on_gpu
+1738:                 and len(ctx.items_per_req) == 1
+1739:             )
+1740:             if use_mm_cache:
+1741:                 for mm_item in mm_items:
+1742:                     mm_item.set_pad_value()
+1743:                 mm_hashes = [mm_item.cache_key for mm_item in mm_items]
+1744:                 mm_hash = MultiModalStaticCache.combine_hashes(mm_hashes)
+1745:                 async with self.mm_cache_lock:
+1746:                     mm_cache = self.mm_cache.get(mm_hashes, combined_hash=mm_hash)
+1747:                     if mm_cache is not None:
+1748:                         mm_embedding = mm_cache.embedding
+1749:                         cache_hit = True
+1750: 
+1751:             if mm_embedding is None:
+1752:                 forward_start = time.perf_counter()
+1753:                 with torch.inference_mode():
+1754:                     mm_embedding: torch.Tensor = ctx.get_feature_fn(mm_items)
+1755:                     if not keep_on_gpu:
+1756:                         mm_embedding = mm_embedding.cpu()
+1757:                 if len(mm_embedding.shape) != 2:
+1758:                     mm_embedding = mm_embedding.reshape(-1, mm_embedding.shape[-1])
+1759:                 if encoder_metrics_collector is not None and not ctx.is_health_check:
+1760:                     encoder_metrics_collector.observe_model_forward(
+1761:                         time.perf_counter() - forward_start, modality=modality_str
+1762:                     )
+1763: 
+1764:             try:
+1765:                 self._validate_embedding_token_count(ctx, mm_embedding)
+1766:             except InternalError:
+1767:                 # Old releases could cache a malformed result before the
+1768:                 # outer validation ran. Do not make that entry permanently
+1769:                 # poison every request for the same media.
+1770:                 if cache_hit:
+1771:                     async with self.mm_cache_lock:
+1772:                         self.mm_cache.free(mm_hash, None)
+1773:                 raise
+1774: 
+1775:             # Per-request cache hit metrics: tokens = embedding rows.
+1776:             if use_mm_cache and encoder_metrics_collector is not None:
+1777:                 total_tokens = int(mm_embedding.shape[0])
+1778:                 hit_tokens = total_tokens if cache_hit else 0
+1779:                 encoder_metrics_collector.record_cache_tokens(
+1780:                     hit_tokens, total_tokens, modality=modality_str
+1781:                 )
+1782:                 encoder_metrics_collector.record_cache_files(
+1783:                     len(mm_items) if cache_hit else 0,
+1784:                     len(mm_items),
+1785:                     modality=modality_str,
+1786:                 )
+1787: 
+1788:             if use_mm_cache:
+1789:                 async with self.mm_cache_lock:
+1790:                     entries_before = len(self.mm_cache)
+1791:                     already_present = self.mm_cache.has(mm_hash)
+1792:                     inserted = self.mm_cache.set(
+1793:                         mm_hash, EmbeddingResult(embedding=mm_embedding)
+1794:                     )
+1795:                     entries_after = len(self.mm_cache)
+1796:                     if encoder_metrics_collector is not None:
+1797:                         added = 0 if already_present else (1 if inserted else 0)
+1798:                         evictions = max(0, added - (entries_after - entries_before))
+1799:                         if evictions > 0:
+1800:                             encoder_metrics_collector.inc_cache_evictions(
+1801:                                 modality=modality_str, count=evictions
+1802:                             )
+1803:                         encoder_metrics_collector.set_cache_state(
+1804:                             self.mm_cache.current_size, entries_after
+1805:                         )
+1806: 

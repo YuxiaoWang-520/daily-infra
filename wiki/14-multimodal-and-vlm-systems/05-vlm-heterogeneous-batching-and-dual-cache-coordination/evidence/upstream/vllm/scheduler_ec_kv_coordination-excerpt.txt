@@ -1,0 +1,1024 @@
+=== vllm/v1/core/encoder_cache_manager.py L132-222 ===
+ 132:     def _has_other_references(self, request: Request, mm_hash: str) -> bool:
+ 133:         return bool(self._load_holds.get(mm_hash)) or any(
+ 134:             req_id != request.request_id for req_id in self.cached[mm_hash]
+ 135:         )
+ 136: 
+ 137:     def try_rollback_allocations(
+ 138:         self, request: Request, input_ids: list[int], *, invalidate: bool = True
+ 139:     ) -> bool:
+ 140:         """Undo unexecuted allocations if no other request depends on them."""
+ 141:         cancelled = dict.fromkeys(request.mm_features[i].identifier for i in input_ids)
+ 142:         if any(self._has_other_references(request, mm_hash) for mm_hash in cancelled):
+ 143:             return False
+ 144: 
+ 145:         for input_id in list(self.get_cached_input_ids(request)):
+ 146:             if request.mm_features[input_id].identifier in cancelled:
+ 147:                 self.free_encoder_input(request, input_id)
+ 148:         for mm_hash in cancelled:
+ 149:             self.num_free_slots += self.freeable.pop(mm_hash)
+ 150:             del self.cached[mm_hash]
+ 151:             del self.num_embeds_by_hash[mm_hash]
+ 152:             self._pending.discard(mm_hash)
+ 153:             # Also invalidate any connector state created by the allocation.
+ 154:             if invalidate and mm_hash not in self.freed:
+ 155:                 self.freed.append(mm_hash)
+ 156: 
+ 157:         self._discard_events(ECStored, cancelled.keys())
+ 158:         return True
+ 159: 
+ 160:     def rollback_pending_loads(
+ 161:         self, request: Request, cancel_pending_load: Callable[[str], bool]
+ 162:     ) -> None:
+ 163:         """Cancel this step's connector loads that have no surviving references."""
+ 164:         cancelled = []
+ 165:         for input_id in self.get_cached_input_ids(request):
+ 166:             mm_hash = request.mm_features[input_id].identifier
+ 167:             if not self._has_other_references(request, mm_hash) and cancel_pending_load(
+ 168:                 mm_hash
+ 169:             ):
+ 170:                 cancelled.append(input_id)
+ 171:         if cancelled:
+ 172:             rolled_back = self.try_rollback_allocations(
+ 173:                 request, cancelled, invalidate=False
+ 174:             )
+ 175:             assert rolled_back
+ 176: 
+ 177:     def _discard_events(
+ 178:         self, event_type: type[ECStored] | type[ECRemoved], hashes: Collection[str]
+ 179:     ) -> None:
+ 180:         if self.enable_events:
+ 181:             self.events = [
+ 182:                 event
+ 183:                 for event in self.events
+ 184:                 if not (
+ 185:                     isinstance(event, event_type)
+ 186:                     and event.medium == MEDIUM_GPU
+ 187:                     and len(event.mm_hashes) == 1
+ 188:                     and event.mm_hashes[0] in hashes
+ 189:                 )
+ 190:             ]
+ 191: 
+ 192:     def take_events(self) -> list[ECCacheEvent]:
+ 193:         """Take the encoder cache events collected since the last call.
+ 194: 
+ 195:         Returns:
+ 196:             A list of encoder cache events.
+ 197: 
+ 198:         """
+ 199:         events = self.events
+ 200:         self.events = []
+ 201:         return events
+ 202: 
+ 203:     def reset(self) -> None:
+ 204:         """Reset the encoder cache to its initial state.
+ 205: 
+ 206:         This clears all cached encoder outputs and resets capacity tracking.
+ 207:         Called when model weights are updated to invalidate stale embeddings.
+ 208:         """
+ 209:         self.cached.clear()
+ 210:         self.num_embeds_by_hash.clear()
+ 211:         self._pending.clear()
+ 212:         self._load_holds.clear()
+ 213:         self._load_requests.clear()
+ 214:         self.request_cached_ids.clear()
+ 215:         self.request_hash_refs.clear()
+ 216:         self.freeable.clear()
+ 217:         self.freed.clear()
+ 218:         self.events.clear()
+ 219:         self.num_free_slots = self.cache_size
+ 220:         self.num_freeable_slots = self.cache_size
+ 221:         self._record_event(AllECCleared())
+ 222: 
+
+=== vllm/v1/core/encoder_cache_manager.py L262-383 ===
+ 262:     def can_allocate(
+ 263:         self,
+ 264:         request: Request,
+ 265:         input_id: int,
+ 266:         encoder_compute_budget: int,
+ 267:         num_embeds_to_schedule: int,
+ 268:         *,
+ 269:         pending_evictions: list[tuple[str, int]] | None = None,
+ 270:     ) -> bool:
+ 271:         """Check if there's sufficient cache space for a multimodal input.
+ 272:         If there is, return True and update EncoderCacheManager state.
+ 273: 
+ 274:         If there is not enough free space in `num_free_slots` but there is
+ 275:         enough reclaimable space in `num_freeable_slots`, entries will be
+ 276:         evicted from `freeable` until enough space is available, and then
+ 277:         this method returns True.
+ 278:         Older entries are evicted first.
+ 279: 
+ 280:         Returns False only if the requested number of tokens exceeds both
+ 281:         the free and reclaimable capacities combined.
+ 282: 
+ 283:         Args:
+ 284:             request: The request containing the multimodal input.
+ 285:             input_id: Index of the multimodal input within the request.
+ 286:             encoder_compute_budget: Number of encoder embeddings allowed to be
+ 287:                 computed when this method is invoked.
+ 288:             num_embeds_to_schedule: Number of encoder embeddings already scheduled to be
+ 289:                 allocated with cache space when this method is invoked.
+ 290:             pending_evictions: If provided by `plan_evictions`, stage evictions
+ 291:                 without reporting them to the runner.
+ 292: 
+ 293:         Returns:
+ 294:             True if there's enough capacity to hold the encoder output for this
+ 295:             input (possibly after reclaiming `freeable` entries); otherwise
+ 296:             False.
+ 297: 
+ 298:         Note: This method does not allocate physical memory for the encoder
+ 299:         output but only the state of EncoderCacheManager.
+ 300: 
+ 301:         """
+ 302:         if request.mm_features[input_id].identifier in self._pending:
+ 303:             return False
+ 304:         num_embeds = request.get_num_encoder_embeds(input_id)
+ 305: 
+ 306:         # Not enough compute budget
+ 307:         if num_embeds > encoder_compute_budget:
+ 308:             return False
+ 309: 
+ 310:         num_embeds += num_embeds_to_schedule
+ 311: 
+ 312:         # Enough free slots
+ 313:         if num_embeds <= self.num_free_slots:
+ 314:             return True
+ 315: 
+ 316:         # Not enough reclaimable slots
+ 317:         if num_embeds > self.num_freeable_slots:
+ 318:             return False
+ 319: 
+ 320:         while num_embeds > self.num_free_slots:
+ 321:             mm_hash = next(iter(self.freeable))
+ 322:             num_free_embeds = self._evict(mm_hash, report=pending_evictions is None)
+ 323:             if pending_evictions is not None:
+ 324:                 pending_evictions.append((mm_hash, num_free_embeds))
+ 325:         return True
+ 326: 
+ 327:     def _evict(self, mm_hash: str, *, report: bool) -> int:
+ 328:         num_embeds = self.freeable.pop(mm_hash)
+ 329:         del self.cached[mm_hash]
+ 330:         del self.num_embeds_by_hash[mm_hash]
+ 331:         self._pending.discard(mm_hash)
+ 332:         self.num_free_slots += num_embeds
+ 333:         if report:
+ 334:             self.freed.append(mm_hash)
+ 335:             self._record_event(ECRemoved([mm_hash], MEDIUM_GPU))
+ 336:         return num_embeds
+ 337: 
+ 338:     def evict_unreferenced(self, mm_hashes: Iterable[str]) -> None:
+ 339:         for mm_hash in mm_hashes:
+ 340:             if mm_hash in self.freeable:
+ 341:                 self._evict(mm_hash, report=True)
+ 342: 
+ 343:     @contextmanager
+ 344:     def plan_evictions(self) -> Generator[list[tuple[str, int]]]:
+ 345:         """Temporarily hide eviction candidates during encoder input planning."""
+ 346:         evictions: list[tuple[str, int]] = []
+ 347:         try:
+ 348:             yield evictions
+ 349:         finally:
+ 350:             # Put the speculative victims back at the head in FIFO order.
+ 351:             for mm_hash, num_embeds in reversed(evictions):
+ 352:                 self._restore_evicted_entry(mm_hash, num_embeds)
+ 353: 
+ 354:     def _restore_evicted_entry(self, mm_hash: str, num_embeds: int) -> None:
+ 355:         self.freeable[mm_hash] = num_embeds
+ 356:         self.freeable.move_to_end(mm_hash, last=False)
+ 357:         self.cached[mm_hash] = set()
+ 358:         self.num_embeds_by_hash[mm_hash] = num_embeds
+ 359:         self.num_free_slots -= num_embeds
+ 360: 
+ 361:     def commit_evictions(self, evictions: list[tuple[str, int]]) -> None:
+ 362:         """Evict the planned entries when the encoder allocations are committed."""
+ 363:         for mm_hash, _ in evictions:
+ 364:             self._evict(mm_hash, report=True)
+ 365: 
+ 366:     def restore_unused_evictions(self, evictions: dict[str, int]) -> None:
+ 367:         """Restore victims of rolled-back allocations if the final batch has room."""
+ 368:         if not evictions:
+ 369:             return
+ 370:         restored: set[str] = set()
+ 371:         for mm_hash in reversed(self.freed):
+ 372:             num_embeds = evictions.get(mm_hash)
+ 373:             if (
+ 374:                 num_embeds is not None
+ 375:                 and mm_hash not in self.cached
+ 376:                 and num_embeds <= self.num_free_slots
+ 377:             ):
+ 378:                 self._restore_evicted_entry(mm_hash, num_embeds)
+ 379:                 restored.add(mm_hash)
+ 380:         if restored:
+ 381:             self.freed = [mm_hash for mm_hash in self.freed if mm_hash not in restored]
+ 382:             self._discard_events(ECRemoved, restored)
+ 383: 
+
+=== vllm/v1/core/encoder_cache_manager.py L398-474 ===
+ 398:     def reserve_loads(
+ 399:         self, request: Request, input_ids: list[int]
+ 400:     ) -> dict[str, Callable[[bool], None]] | None:
+ 401:         """Pin selected load targets until every sibling transfer has settled.
+ 402: 
+ 403:         Return one completion callback per identifier. A callback receives True
+ 404:         only after the worker's GPU output is ready; False permits local fallback.
+ 405:         Request cancellation releases user references, but not in-flight I/O holds.
+ 406:         """
+ 407:         inputs = {request.mm_features[i].identifier: i for i in input_ids}
+ 408:         if not inputs:
+ 409:             return {}
+ 410:         sizes = {key: request.get_num_encoder_embeds(i) for key, i in inputs.items()}
+ 411:         if any(
+ 412:             key in self.num_embeds_by_hash and self.num_embeds_by_hash[key] != size
+ 413:             for key, size in sizes.items()
+ 414:         ):
+ 415:             return None
+ 416:         required = sum(size for key, size in sizes.items() if key not in self.cached)
+ 417:         if required + sum(self.freeable.get(key, 0) for key in inputs) > (
+ 418:             self.num_freeable_slots
+ 419:         ):
+ 420:             return None
+ 421:         for key in inputs:
+ 422:             if key in self.freeable:
+ 423:                 self.num_freeable_slots -= self.freeable.pop(key)
+ 424:             self._load_holds[key] = self._load_holds.get(key, 0) + 1
+ 425:         for key, i in inputs.items():
+ 426:             if key not in self.cached:
+ 427:                 available = self.can_allocate(request, i, sizes[key], 0)
+ 428:                 assert available
+ 429:                 self.cached[key] = set()
+ 430:                 self.num_embeds_by_hash[key] = sizes[key]
+ 431:                 self.num_free_slots -= sizes[key]
+ 432:                 self.num_freeable_slots -= sizes[key]
+ 433:                 self._pending.add(key)
+ 434:         reservation = _EncoderLoadReservation(request, inputs, set(inputs))
+ 435:         self._load_requests.setdefault(request.request_id, []).append(reservation)
+ 436:         return {key: partial(self._complete_load, reservation, key) for key in inputs}
+ 437: 
+ 438:     def _complete_load(
+ 439:         self, reservation: _EncoderLoadReservation, key: str, success: bool
+ 440:     ) -> None:
+ 441:         request = reservation.request
+ 442:         reservations = self._load_requests.get(request.request_id, [])
+ 443:         if reservation not in reservations:
+ 444:             return
+ 445:         reservation.remaining.remove(key)
+ 446:         if success:
+ 447:             if key in self._pending:
+ 448:                 self._pending.remove(key)
+ 449:                 self._record_event(ECStored([key], MEDIUM_GPU))
+ 450:             if reservation.active and not request.is_finished():
+ 451:                 self.check_and_update_cache(request, reservation.inputs[key])
+ 452:         if reservation.remaining:
+ 453:             return
+ 454:         reservations.remove(reservation)
+ 455:         if not reservations:
+ 456:             del self._load_requests[request.request_id]
+ 457:         for key in reservation.inputs:
+ 458:             self._load_holds[key] -= 1
+ 459:             if self._load_holds[key]:
+ 460:                 continue
+ 461:             del self._load_holds[key]
+ 462:             if self.cached[key]:
+ 463:                 continue
+ 464:             size = self.num_embeds_by_hash[key]
+ 465:             self.num_freeable_slots += size
+ 466:             if key in self._pending:
+ 467:                 self._pending.remove(key)
+ 468:                 del self.cached[key]
+ 469:                 del self.num_embeds_by_hash[key]
+ 470:                 self.num_free_slots += size
+ 471:             else:
+ 472:                 self.freeable[key] = size
+ 473: 
+ 474:     def reserve(self, request: Request, input_id: int) -> None:
+
+=== vllm/v1/core/sched/scheduler.py L935-1089 ===
+ 935:             # Schedule encoder inputs.
+ 936:             encoder_inputs_to_schedule = None
+ 937:             external_load_encoder_input: list[int] = []
+ 938:             duplicate_encoder_inputs: list[int] = []
+ 939:             publication_inputs: list[int] | None = (
+ 940:                 [] if self.is_mm_encoder_only else None
+ 941:             )
+ 942:             evictions: list[tuple[str, int]] = []
+ 943:             encoder_compute_cost = 0
+ 944:             new_cache_hits: list[int] | None = None
+ 945:             if request.has_encoder_inputs:
+ 946:                 new_cache_hits = []
+ 947:                 (
+ 948:                     encoder_inputs_to_schedule,
+ 949:                     num_new_tokens,
+ 950:                     new_encoder_compute_budget,
+ 951:                     external_load_encoder_input,
+ 952:                     duplicate_encoder_inputs,
+ 953:                     evictions,
+ 954:                 ) = self._plan_encoder_inputs(
+ 955:                     request,
+ 956:                     request.num_computed_tokens,
+ 957:                     num_new_tokens,
+ 958:                     encoder_compute_budget,
+ 959:                     shift_computed_tokens=self.num_prefill_lookahead,
+ 960:                     publication_inputs=publication_inputs,
+ 961:                     new_cache_hits=new_cache_hits,
+ 962:                 )
+ 963:                 encoder_compute_cost = (
+ 964:                     encoder_compute_budget - new_encoder_compute_budget
+ 965:                 )
+ 966: 
+ 967:             num_new_tokens = self._clip_prefill_chunk_end(
+ 968:                 request, request.num_computed_tokens, num_new_tokens
+ 969:             )
+ 970: 
+ 971:             if num_new_tokens == 0:
+ 972:                 for input_id in new_cache_hits or ():
+ 973:                     self.encoder_cache_manager.free_encoder_input(request, input_id)
+ 974:                 # The request cannot be scheduled because one of the following
+ 975:                 # reasons:
+ 976:                 # 1. No new tokens to schedule. This may happen when
+ 977:                 #    (1) PP>1 and we have already scheduled all prompt tokens
+ 978:                 #    but they are not finished yet.
+ 979:                 #    (2) Async scheduling and the request has reached to either
+ 980:                 #    its max_total_tokens or max_model_len.
+ 981:                 # 2. The encoder budget is exhausted.
+ 982:                 # 3. The encoder cache is exhausted.
+ 983:                 # 4. Insufficient budget for a block-aligned chunk in hybrid
+ 984:                 #    models with Mamba prefix caching.
+ 985:                 # 5. Insufficient budget to keep a multi-module MTP prefill
+ 986:                 #    chunk out of the prefill-lookahead window.
+ 987:                 # NOTE(woosuk): Here, by doing `continue` instead of `break`,
+ 988:                 # we do not strictly follow the FCFS scheduling policy and
+ 989:                 # allow the lower-priority requests to be scheduled.
+ 990:                 req_index += 1
+ 991:                 continue
+ 992: 
+ 993:             # Schedule newly needed KV blocks for the request.
+ 994:             with record_function_or_nullcontext("schedule: allocate_slots"):
+ 995:                 while True:
+ 996:                     new_blocks = self.kv_cache_manager.allocate_slots(
+ 997:                         request,
+ 998:                         num_new_tokens,
+ 999:                         num_lookahead_tokens=self.num_lookahead_tokens,
+1000:                     )
+1001: 
+1002:                     if new_blocks is not None:
+1003:                         # The request can be scheduled.
+1004:                         break
+1005: 
+1006:                     if (
+1007:                         self.connector is not None
+1008:                         and self.connector.has_pending_block_frees()
+1009:                     ):
+1010:                         break
+1011: 
+1012:                     # The request cannot be scheduled.
+1013:                     # Preempt the lowest-priority request.
+1014:                     if self.policy == SchedulingPolicy.PRIORITY:
+1015:                         preempted_req = max(
+1016:                             self.running,
+1017:                             key=lambda r: (r.priority, r.arrival_time),
+1018:                         )
+1019:                     else:
+1020:                         preempted_req = self.running[-1]
+1021: 
+1022:                     if not self._request_blocks_can_be_freed(
+1023:                         preempted_req
+1024:                     ) or not self._connector_allows_preemption(preempted_req):
+1025:                         break
+1026: 
+1027:                     if self.policy == SchedulingPolicy.PRIORITY:
+1028:                         preempted_encoder_inputs = scheduled_encoder_inputs.get(
+1029:                             preempted_req.request_id
+1030:                         )
+1031:                         if (
+1032:                             preempted_encoder_inputs
+1033:                             and not self.is_encoder_decoder
+1034:                             and not self.encoder_cache_manager.try_rollback_allocations(
+1035:                                 preempted_req, preempted_encoder_inputs
+1036:                             )
+1037:                         ):
+1038:                             # Let the scheduled encode run if another request
+1039:                             # in this step is relying on its output.
+1040:                             break
+1041:                         victim_index = self.running.index(preempted_req)
+1042:                         del self.running[victim_index]
+1043:                         if victim_index < req_index:
+1044:                             req_index -= 1
+1045: 
+1046:                         if preempted_req in scheduled_running_reqs:
+1047:                             preempted_req_id = preempted_req.request_id
+1048:                             if (
+1049:                                 self.ec_connector is not None
+1050:                                 and not self.is_encoder_decoder
+1051:                             ):
+1052:                                 self.encoder_cache_manager.rollback_pending_loads(
+1053:                                     preempted_req, self.ec_connector.cancel_pending_load
+1054:                                 )
+1055:                             scheduled_running_reqs.remove(preempted_req)
+1056:                             restored = num_scheduled_tokens.pop(preempted_req_id)
+1057:                             token_budget += restored
+1058:                             input_budget += restored + draft_slots
+1059:                             req_to_new_blocks.pop(preempted_req_id)
+1060:                             scheduled_spec_decode_tokens.pop(preempted_req_id, None)
+1061:                             self.kv_cache_manager.evict_uncomputed_blocks(
+1062:                                 preempted_req_id, preempted_req.num_computed_tokens
+1063:                             )
+1064:                             if preempted_encoder_inputs:
+1065:                                 del scheduled_encoder_inputs[preempted_req_id]
+1066:                                 # Restore encoder compute budget if the preempted
+1067:                                 # request had encoder inputs scheduled in this step.
+1068:                                 num_embeds_to_restore = sum(
+1069:                                     preempted_req.get_num_encoder_embeds(i)
+1070:                                     for i in preempted_encoder_inputs
+1071:                                 )
+1072:                                 encoder_compute_budget += num_embeds_to_restore
+1073:                                 if iteration_details is not None:
+1074:                                     num_scheduled_encoder_inputs -= len(
+1075:                                         preempted_encoder_inputs
+1076:                                     )
+1077:                     else:
+1078:                         preempted_req = self.running.pop()
+1079: 
+1080:                     self._preempt_request(
+1081:                         preempted_req,
+1082:                         scheduled_timestamp,
+1083:                         drop_stale_output=self.requires_kv_delivery,
+1084:                     )
+1085:                     preempted_reqs.append(preempted_req)
+1086:                     if preempted_req == request:
+1087:                         # No more request to preempt. Cannot schedule this request.
+1088:                         break
+1089: 
+
+=== vllm/v1/core/sched/scheduler.py L1197-1209 ===
+1197:             def skip_request(from_queue: RequestQueue) -> None:
+1198:                 request_to_skip = from_queue.pop_request()
+1199:                 self.deferred_waiting.add(request_to_skip)
+1200:                 holds_blocks = self._holds_kv_blocks(request_to_skip)
+1201:                 if holds_blocks and from_queue is not self.kv_holding_waiting:
+1202:                     step_started_kv_loads.append(request_to_skip)
+1203:                 elif holds_blocks:
+1204:                     step_skipped_kv_holding.appendleft(request_to_skip)
+1205:                 elif from_queue is self.async_kv_waiting:
+1206:                     step_skipped_async_kv.appendleft(request_to_skip)
+1207:                 else:
+1208:                     step_skipped_waiting.appendleft(request_to_skip)
+1209: 
+
+=== vllm/v1/core/sched/scheduler.py L1319-1332 ===
+1319:                         if request.skip_reading_external_kv:
+1320:                             ext_tokens, load_kv_async = 0, False
+1321: 
+1322:                         if self.ec_connector is not None and request.mm_features:
+1323:                             self.ec_connector.set_waiting_kv_lookup_blocked(
+1324:                                 request, ext_tokens is None
+1325:                             )
+1326:                         if ext_tokens is None:
+1327:                             # The request cannot be scheduled because
+1328:                             # the KVConnector couldn't determine
+1329:                             # the number of matched tokens.
+1330:                             skip_request(request_queue)
+1331:                             continue
+1332: 
+
+=== vllm/v1/core/sched/scheduler.py L1430-1468 ===
+1430:                     if not window_loaded:
+1431:                         effective_computed_tokens = max(
+1432:                             0, num_computed_tokens - self.prefix_replay_tokens
+1433:                         )
+1434:                     if (
+1435:                         num_new_local_computed_tokens > 0
+1436:                         and self.kv_cache_manager.defers_hit(new_computed_blocks)
+1437:                     ):
+1438:                         skip_request(request_queue)
+1439:                         continue
+1440:                     if self._ec_transfer_pending(request, effective_computed_tokens):
+1441:                         skip_request(request_queue)
+1442:                         continue
+1443: 
+1444:                     # Track first scheduled prefill, not post-preemption repeat prefills
+1445:                     if request.prefill_stats and request.num_preemptions <= 0:
+1446:                         assert num_computed_tokens <= request.num_prompt_tokens
+1447:                         request.prefill_stats.set(
+1448:                             num_prompt_tokens=request.num_prompt_tokens,
+1449:                             num_local_cached_tokens=num_new_local_computed_tokens,
+1450:                             num_external_cached_tokens=num_external_computed_tokens,
+1451:                         )
+1452:                     self._set_kv_fetch_stage(
+1453:                         request, KV_FETCH_WAITING_TO_START if load_kv_async else None
+1454:                     )
+1455:                 else:
+1456:                     # KVTransfer: WAITING reqs have num_computed_tokens > 0
+1457:                     # after async KV recvs are completed. A streaming-input
+1458:                     # session resumes here too, carrying whatever media its
+1459:                     # latest chunk added, so this branch needs the same gate.
+1460:                     new_computed_blocks = self.kv_cache_manager.empty_kv_cache_blocks
+1461:                     num_new_local_computed_tokens = 0
+1462:                     num_computed_tokens = request.num_computed_tokens
+1463:                     effective_computed_tokens = num_computed_tokens
+1464: 
+1465:                     if self._ec_transfer_pending(request, effective_computed_tokens):
+1466:                         skip_request(request_queue)
+1467:                         continue
+1468: 
+
+=== vllm/v1/core/sched/scheduler.py L1585-1705 ===
+1585:                     # Schedule encoder inputs.
+1586:                     if request.has_encoder_inputs:
+1587:                         (
+1588:                             encoder_inputs_to_schedule,
+1589:                             num_new_tokens,
+1590:                             new_encoder_compute_budget,
+1591:                             external_load_encoder_input,
+1592:                             duplicate_encoder_inputs,
+1593:                             evictions,
+1594:                         ) = self._plan_encoder_inputs(
+1595:                             request,
+1596:                             num_computed_tokens,
+1597:                             num_new_tokens,
+1598:                             encoder_compute_budget,
+1599:                             shift_computed_tokens=self.num_prefill_lookahead,
+1600:                             publication_inputs=publication_inputs,
+1601:                         )
+1602: 
+1603:                     num_new_tokens = self._clip_prefill_chunk_end(
+1604:                         request, num_computed_tokens, num_new_tokens
+1605:                     )
+1606: 
+1607:                     if (
+1608:                         request.has_encoder_inputs
+1609:                         and not self.scheduler_config.enable_chunked_prefill
+1610:                         and not self.is_mm_encoder_only
+1611:                         and num_new_tokens > 0
+1612:                         and num_new_tokens < request.num_tokens - num_computed_tokens
+1613:                     ):
+1614:                         # Encoder cache pressure must not split a prompt that
+1615:                         # requires full prefill.
+1616:                         num_new_tokens = 0
+1617: 
+1618:                     if num_new_tokens == 0:
+1619:                         # The request cannot be scheduled. Release any encoder
+1620:                         # cache hits pinned before num_new_tokens dropped to 0,
+1621:                         # unless queued for mismatch error cleanup.
+1622:                         # Encoder-decoder models skip check_and_update_cache and
+1623:                         # their free() unconditionally adds slots.
+1624:                         if (
+1625:                             request.has_encoder_inputs
+1626:                             and not self.is_encoder_decoder
+1627:                             and request_id not in self.encoder_cache_mismatch_reqs
+1628:                         ):
+1629:                             self.encoder_cache_manager.free(request)
+1630:                         # Requeue it so it does not stall the requests behind it.
+1631:                         skip_request(request_queue)
+1632:                         continue
+1633: 
+1634:                 # During async KV load, no forward pass is run yet.
+1635:                 # Allocate speculative lookahead slots later to avoid
+1636:                 # mismatching local and remote block counts.
+1637:                 limit_lookahead_tokens = load_kv_async and self.num_lookahead_tokens > 0
+1638:                 effective_lookahead_tokens = (
+1639:                     0 if limit_lookahead_tokens else self.num_lookahead_tokens
+1640:                 )
+1641: 
+1642:                 # Determine if we need to allocate cross-attention blocks.
+1643:                 num_encoder_tokens = 0
+1644:                 if (
+1645:                     self.is_encoder_decoder
+1646:                     and request.has_encoder_inputs
+1647:                     and encoder_inputs_to_schedule
+1648:                 ):
+1649:                     num_encoder_tokens = sum(
+1650:                         request.get_num_encoder_embeds(i)
+1651:                         for i in encoder_inputs_to_schedule
+1652:                     )
+1653: 
+1654:                 # Sharing blocks another request would recycle raises its
+1655:                 # remaining blocks.
+1656:                 num_recyclable_hit_blocks = (
+1657:                     self.kv_cache_manager.num_recyclable_hit_blocks(new_computed_blocks)
+1658:                 )
+1659:                 reserved_blocks = 0
+1660:                 if load_kv_async:
+1661:                     # An async load can't be preempted, so its full sequence
+1662:                     # must fit beside the other in-flight prefills' reservations.
+1663:                     reserved_blocks = (
+1664:                         self._inflight_prefill_reserved_blocks()
+1665:                         + num_recyclable_hit_blocks
+1666:                     )
+1667: 
+1668:                 # Replayed tokens are already counted in the adopted hit; a
+1669:                 # chunk that ends inside the replayed range needs no new slots.
+1670:                 num_tokens_past_hit = max(num_new_tokens - num_replay_tokens, 0)
+1671:                 new_blocks = self.kv_cache_manager.allocate_slots(
+1672:                     request,
+1673:                     num_tokens_past_hit,
+1674:                     num_new_computed_tokens=num_new_local_computed_tokens,
+1675:                     new_computed_blocks=new_computed_blocks,
+1676:                     num_lookahead_tokens=effective_lookahead_tokens,
+1677:                     num_external_computed_tokens=num_external_computed_tokens,
+1678:                     delay_cache_blocks=load_kv_async,
+1679:                     skip_zeroing_group_ids=(
+1680:                         self.connector.get_loaded_kv_cache_group_ids_for_prefix(
+1681:                             request, num_computed_tokens
+1682:                         )
+1683:                         if load_kv_async and self.connector is not None
+1684:                         else ()
+1685:                     ),
+1686:                     num_encoder_tokens=num_encoder_tokens,
+1687:                     full_sequence_must_fit=self.scheduler_reserve_full_isl
+1688:                     or load_kv_async,
+1689:                     reserved_blocks=reserved_blocks,
+1690:                     has_scheduled_reqs=bool(self.running),
+1691:                     num_decode_step_tokens=self._decode_step_tokens,
+1692:                 )
+1693: 
+1694:                 if new_blocks is None:
+1695:                     # The request cannot be scheduled.
+1696: 
+1697:                     # NOTE: we need to untouch the request from the encode cache
+1698:                     # manager. Encoder-decoder models allocate only after scheduling.
+1699:                     if request.has_encoder_inputs and not self.is_encoder_decoder:
+1700:                         self.encoder_cache_manager.free(request)
+1701:                     stopped_on_kv = True
+1702:                     break
+1703: 
+1704:                 if num_recyclable_hit_blocks:
+1705:                     for parked in self._parked_reservations:
+
+=== vllm/v1/core/sched/scheduler.py L1868-1892 ===
+1868:             for request in step_started_kv_loads:
+1869:                 self.kv_holding_waiting.add_request(request)
+1870:             if step_skipped_waiting:
+1871:                 self.waiting.prepend_requests(step_skipped_waiting)
+1872:             if step_skipped_async_kv:
+1873:                 self.async_kv_waiting.prepend_requests(step_skipped_async_kv)
+1874: 
+1875:             # DP prefill balancing: on a step that admitted prefills (release),
+1876:             # record whether it was capacity-bound.
+1877:             if not defer_prefills:
+1878:                 _, num_waiting = self.get_request_counts()
+1879:                 self.prefill_capacity_bound = num_waiting > len(self.deferred_waiting)
+1880:         if not defer_prefills:
+1881:             self.prefill_kv_stopped = stopped_on_kv
+1882: 
+1883:         self.encoder_cache_manager.restore_unused_evictions(
+1884:             {
+1885:                 mm_hash: size
+1886:                 for request in preempted_reqs
+1887:                 for mm_hash, size in running_encoder_evictions.get(
+1888:                     request.request_id, ()
+1889:                 )
+1890:             }
+1891:         )
+1892:         if self.ec_connector is not None:
+
+=== vllm/v1/core/sched/scheduler.py L2329-2417 ===
+2329:     def _reject_on_missing_encoder_input(self, request: Request, input_id: int) -> bool:
+2330:         """Fail a request whose item would be encoded here with no input.
+2331: 
+2332:         A metadata-only item (the consumer side of EPD) can only be served from
+2333:         the EC connector or from transferred KV. When neither covers it, such as
+2334:         an EC miss or a KV consumer recomputing a failed load, scheduling a
+2335:         local encode would hand the model no pixels and kill the engine core.
+2336:         """
+2337:         mm_config = self.vllm_config.model_config.multimodal_config
+2338:         if (
+2339:             mm_config is None
+2340:             or not mm_config.allow_missing_mm_embeddings
+2341:             or self.is_encoder_decoder
+2342:         ):
+2343:             return False
+2344:         if self._ec_metadata_resolver is None:
+2345:             self._ec_metadata_resolver = PlaceholderMetadataResolver(
+2346:                 self.vllm_config.model_config
+2347:             )
+2348:         feature = request.mm_features[input_id]
+2349:         if self._ec_metadata_resolver.has_encoder_input(feature):
+2350:             return False
+2351:         logger.warning(
+2352:             "Request %s input %d (identifier %r) has only placeholder metadata "
+2353:             "and neither the EC connector nor transferred KV covers it; failing "
+2354:             "the request instead of encoding it with no input.",
+2355:             request.request_id,
+2356:             input_id,
+2357:             feature.identifier,
+2358:         )
+2359:         self.encoder_cache_mismatch_reqs.add(request.request_id)
+2360:         return True
+2361: 
+2362:     def _allocate_encoder_inputs(
+2363:         self,
+2364:         request: Request,
+2365:         local_input_ids: list[int],
+2366:         external_load_ids: list[int],
+2367:         duplicate_input_ids: list[int],
+2368:         pending_evictions: list[tuple[str, int]],
+2369:     ) -> None:
+2370:         self.encoder_cache_manager.commit_evictions(pending_evictions)
+2371:         for input_ids, external_load in (
+2372:             (external_load_ids, True),
+2373:             (local_input_ids, False),
+2374:         ):
+2375:             for input_id in input_ids:
+2376:                 self.encoder_cache_manager.allocate(request, input_id)
+2377:                 if self.ec_connector is not None:
+2378:                     self.ec_connector.on_encoder_cache_allocated(
+2379:                         request, input_id, external_load=external_load
+2380:                     )
+2381: 
+2382:         for input_id in duplicate_input_ids:
+2383:             self.encoder_cache_manager.check_and_update_cache(request, input_id)
+2384: 
+2385:     def _plan_encoder_inputs(
+2386:         self,
+2387:         request: Request,
+2388:         num_computed_tokens: int,
+2389:         num_new_tokens: int,
+2390:         encoder_compute_budget: int,
+2391:         shift_computed_tokens: int,
+2392:         *,
+2393:         publication_inputs: list[int] | None = None,
+2394:         new_cache_hits: list[int] | None = None,
+2395:     ) -> tuple[list[int], int, int, list[int], list[int], list[tuple[str, int]]]:
+2396:         blocked_inputs: list[int] = []
+2397:         with self.encoder_cache_manager.plan_evictions() as evictions:
+2398:             inputs = self._try_schedule_encoder_inputs(
+2399:                 request,
+2400:                 num_computed_tokens,
+2401:                 num_new_tokens,
+2402:                 encoder_compute_budget,
+2403:                 shift_computed_tokens=shift_computed_tokens,
+2404:                 pending_evictions=evictions,
+2405:                 publication_inputs=publication_inputs,
+2406:                 new_cache_hits=new_cache_hits,
+2407:                 blocked_inputs=blocked_inputs,
+2408:             )
+2409:         if (
+2410:             self.ec_connector is not None
+2411:             and not self.ec_connector.prepare_encoder_inputs(
+2412:                 request, inputs[0], blocked_inputs[0] if blocked_inputs else None
+2413:             )
+2414:         ):
+2415:             return [], 0, encoder_compute_budget, [], [], []
+2416:         return (*inputs, evictions)
+2417: 
+
+=== vllm/v1/core/sched/scheduler.py L2513-2673 ===
+2513:             # If no encoder input chunking is allowed, we do not want to
+2514:             # partially schedule a multimodal item. If the scheduled range would
+2515:             # only cover part of the mm input, roll back to before the mm item.
+2516:             if (
+2517:                 self.scheduler_config.disable_chunked_mm_input
+2518:                 and not self.is_encoder_decoder
+2519:                 and (num_computed_tokens + num_new_tokens)
+2520:                 < (start_pos + num_encoder_tokens)
+2521:             ):
+2522:                 if num_computed_tokens < start_pos:
+2523:                     # Account for EAGLE shift when rolling back to avoid
+2524:                     # encoder cache miss. This ensures the scheduled range
+2525:                     # stops before start_pos even with the shift.
+2526:                     num_new_tokens = max(
+2527:                         0, start_pos - (num_computed_tokens + shift_computed_tokens)
+2528:                     )
+2529:                 else:
+2530:                     # The chunk starts on or inside the item (a prefix cache hit
+2531:                     # can end inside it), so there is nothing to roll back to.
+2532:                     # Schedule nothing until the rest of the item fits.
+2533:                     num_new_tokens = 0
+2534:                 break
+2535: 
+2536:             if not self.is_encoder_decoder:
+2537:                 # We are not using the encoder cache for encoder-decoder models,
+2538:                 # yet.
+2539:                 if item_identifier in mm_hashes_to_schedule:
+2540:                     scheduled_num_encoder_embeds = mm_hashes_to_schedule[
+2541:                         item_identifier
+2542:                     ]
+2543:                     if self._reject_on_encoder_cache_embed_mismatch(
+2544:                         request,
+2545:                         i,
+2546:                         item_identifier,
+2547:                         scheduled_num_encoder_embeds,
+2548:                         num_encoder_embeds,
+2549:                     ):
+2550:                         return [], 0, encoder_compute_budget, [], []
+2551:                     # The same encoder input has already been scheduled in the
+2552:                     # current step.
+2553:                     duplicate_encoder_inputs.append(i)
+2554:                     continue
+2555: 
+2556:                 cached_num_encoder_embeds = (
+2557:                     self.encoder_cache_manager.get_cached_num_encoder_embeds(
+2558:                         request, i, include_pending=True
+2559:                     )
+2560:                 )
+2561:                 if cached_num_encoder_embeds is not None and (
+2562:                     self._reject_on_encoder_cache_embed_mismatch(
+2563:                         request,
+2564:                         i,
+2565:                         item_identifier,
+2566:                         cached_num_encoder_embeds,
+2567:                         num_encoder_embeds,
+2568:                     )
+2569:                 ):
+2570:                     return [], 0, encoder_compute_budget, [], []
+2571: 
+2572:                 already_referenced = (
+2573:                     new_cache_hits is None
+2574:                     or i in self.encoder_cache_manager.get_cached_input_ids(request)
+2575:                 )
+2576:                 if self.encoder_cache_manager.check_and_update_cache(request, i):
+2577:                     if new_cache_hits is not None and not already_referenced:
+2578:                         new_cache_hits.append(i)
+2579:                     # The encoder input is already computed and cached from a
+2580:                     # previous step.
+2581:                     continue
+2582: 
+2583:             start_idx_rel = max(0, num_computed_tokens - start_pos)
+2584:             end_idx_rel = min(num_encoder_tokens, encoder_window_end - start_pos)
+2585:             curr_embeds_start, curr_embeds_end = (
+2586:                 mm_feature.mm_position.get_embeds_indices_in_range(
+2587:                     start_idx_rel, end_idx_rel
+2588:                 )
+2589:             )
+2590:             if curr_embeds_start == curr_embeds_end:
+2591:                 continue
+2592: 
+2593:             if publication_inputs is not None and self.ec_connector is not None:
+2594:                 publication_num_embeds = self.ec_connector.get_cache_publication_rows(
+2595:                     request, i
+2596:                 )
+2597:                 if publication_num_embeds is not None:
+2598:                     if self._reject_on_encoder_cache_embed_mismatch(
+2599:                         request,
+2600:                         i,
+2601:                         item_identifier,
+2602:                         publication_num_embeds,
+2603:                         num_encoder_embeds,
+2604:                     ):
+2605:                         return [], 0, encoder_compute_budget, [], []
+2606:                     publication_inputs.append(i)
+2607:                     mm_hashes_to_schedule[item_identifier] = num_encoder_embeds
+2608:                     continue
+2609: 
+2610:             # Earlier allocations may evict a runner hit. If the connector
+2611:             # still needs to fetch it, retry admission on the next step.
+2612:             defer = (
+2613:                 i in cached_inputs
+2614:                 and self.ec_connector is not None
+2615:                 and self.ec_connector.requires_encoder_cache_readmission(request, i)
+2616:             )
+2617:             load_from_connector = False
+2618:             if self.ec_connector is not None and not defer:
+2619:                 result = self.ec_connector.lookup_cache_item(item_identifier)
+2620:                 load_from_connector = result is ECLookupResult.HIT
+2621:                 defer = result is ECLookupResult.HIT_PENDING
+2622: 
+2623:             # External loads need cache space but consume no encoder compute.
+2624:             if defer or not self.encoder_cache_manager.can_allocate(
+2625:                 request,
+2626:                 i,
+2627:                 num_encoder_embeds if load_from_connector else encoder_compute_budget,
+2628:                 num_embeds_to_schedule,
+2629:                 pending_evictions=pending_evictions,
+2630:             ):
+2631:                 # The input is pending or there is insufficient cache or compute.
+2632:                 if blocked_inputs is not None:
+2633:                     blocked_inputs.append(i)
+2634:                 # NOTE(woosuk): We assume that the encoder input tokens should
+2635:                 # be processed altogether, as the encoder usually uses
+2636:                 # bidirectional attention.
+2637:                 if num_computed_tokens < start_pos:
+2638:                     # We only schedule the decoder tokens just before the
+2639:                     # encoder input. No drafter shift here: its read-ahead into
+2640:                     # this unencoded input falls back to token embeddings.
+2641:                     num_new_tokens = min(
+2642:                         num_new_tokens, start_pos - num_computed_tokens
+2643:                     )
+2644:                 else:
+2645:                     # Because of prefix caching, num_computed_tokens is greater
+2646:                     # than start_pos even though its encoder input is not
+2647:                     # available. In this case, we can't schedule any token for
+2648:                     # the request in this step.
+2649:                     num_new_tokens = 0
+2650:                 break
+2651: 
+2652:             if load_from_connector:
+2653:                 mm_hashes_to_schedule[item_identifier] = num_encoder_embeds
+2654:                 external_load_encoder_input.append(i)
+2655:                 num_embeds_to_schedule += num_encoder_embeds
+2656:                 continue
+2657: 
+2658:             if self._reject_on_missing_encoder_input(request, i):
+2659:                 return [], 0, encoder_compute_budget, [], []
+2660: 
+2661:             num_embeds_to_schedule += num_encoder_embeds
+2662:             encoder_compute_budget -= num_encoder_embeds
+2663:             mm_hashes_to_schedule[item_identifier] = num_encoder_embeds
+2664:             encoder_inputs_to_schedule.append(i)
+2665: 
+2666:         return (
+2667:             encoder_inputs_to_schedule,
+2668:             num_new_tokens,
+2669:             encoder_compute_budget,
+2670:             external_load_encoder_input,
+2671:             duplicate_encoder_inputs,
+2672:         )
+2673: 
+
+=== vllm/v1/core/sched/scheduler.py L3229-3322 ===
+3229:     def _ec_transfer_pending(self, request: Request, num_computed_tokens: int) -> bool:
+3230:         """Whether an encoder input this request needs is still in transit."""
+3231:         return (
+3232:             self.ec_connector is not None
+3233:             and bool(request.mm_features)
+3234:             and not self.ec_connector.ensure_cache_available(
+3235:                 request, num_computed_tokens
+3236:             )
+3237:         )
+3238: 
+3239:     @staticmethod
+3240:     def _is_blocked_waiting_status(status: RequestStatus) -> bool:
+3241:         return status in (
+3242:             RequestStatus.WAITING_FOR_STRUCTURED_OUTPUT_GRAMMAR,
+3243:             RequestStatus.WAITING_FOR_REMOTE_KVS,
+3244:             RequestStatus.WAITING_FOR_STREAMING_REQ,
+3245:         )
+3246: 
+3247:     @staticmethod
+3248:     def _holds_kv_blocks(request: Request) -> bool:
+3249:         # Whether a request currently has kv blocks allocated.
+3250:         # While always the case when status is WAITING_FOR_REMOTE_KVS
+3251:         # or WAITING_FOR_STREAMING_REQ, there are such cases where it's
+3252:         # WAITING or PREEMPTED.
+3253:         return (
+3254:             request.num_computed_tokens > 0
+3255:             # num_computed_tokens is reset to 0 if kv transfer fails for requests in
+3256:             # WAITING_FOR_REMOTE_KVS state, before their allocated blocks are freed.
+3257:             or request.status == RequestStatus.WAITING_FOR_REMOTE_KVS
+3258:         )
+3259: 
+3260:     def _refresh_queued_workload(self, request: Request) -> None:
+3261:         """Recount a request whose status or token counts changed while it may
+3262:         be in a waiting queue. The queues count what enters and leaves them."""
+3263:         if self.queued_workload_tally is not None:
+3264:             self.queued_workload_tally.refresh(request)
+3265: 
+3266:     def _enqueue_waiting_request(self, request: Request) -> None:
+3267:         if self._is_blocked_waiting_status(request.status):
+3268:             self.deferred_waiting.add(request)
+3269:         if self._holds_kv_blocks(request):
+3270:             self.kv_holding_waiting.add_request(request)
+3271:         elif (
+3272:             self.connector is not None
+3273:             and (
+3274:                 self.scheduler_config.max_num_inflight_kv_loads
+3275:                 or self.scheduler_config.max_async_kv_loads_per_step
+3276:             )
+3277:             and self.connector.may_load_async(request)
+3278:         ):
+3279:             self.async_kv_waiting.add_request(request)
+3280:         else:
+3281:             self.waiting.add_request(request)
+3282: 
+3283:     def _reorder_waiting_by_cached_prefix(self) -> None:
+3284:         """Move waiting requests with a cached prefix to the front of the window.
+3285: 
+3286:         Reordering is confined to the slots held by plain waiting requests, so a
+3287:         request in a blocked status or one already partially computed keeps its
+3288:         exact position and nothing is moved past it. That keeps this a
+3289:         reordering among peers rather than a change in priority, and leaves the
+3290:         queue beyond the window untouched.
+3291:         """
+3292:         if len(self.waiting) < 2:
+3293:             return
+3294:         if self.kv_cache_manager.usage < self.cache_aware_threshold:
+3295:             return
+3296: 
+3297:         head = list(itertools.islice(self.waiting, self.cache_aware_window))
+3298:         slots = [
+3299:             i
+3300:             for i, request in enumerate(head)
+3301:             if request.status == RequestStatus.WAITING
+3302:             and not request.num_computed_tokens
+3303:         ]
+3304:         if len(slots) < 2:
+3305:             return
+3306: 
+3307:         # Deepest cached prefix first, arrival order breaking ties.
+3308:         get_num_cached = self.kv_cache_manager.get_num_cached_tokens
+3309:         cached = {i: get_num_cached(head[i]) for i in slots}
+3310:         order = sorted(slots, key=lambda i: (-cached[i], i))
+3311:         if order == slots:
+3312:             return
+3313: 
+3314:         reordered = list(head)
+3315:         for slot, source in zip(slots, order):
+3316:             reordered[slot] = head[source]
+3317:         # One pass to drop the whole window, then re-insert in the new order;
+3318:         # removing each request individually would be quadratic.
+3319:         self.waiting.remove_requests(head)
+3320:         for request in reversed(reordered):
+3321:             self.waiting.prepend_request(request)
+3322: 

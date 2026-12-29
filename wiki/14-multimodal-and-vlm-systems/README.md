@@ -2,7 +2,7 @@
 chapter: "14-multimodal-and-vlm-systems"
 title: "第 14 章：多模态与长视频 VLM 推理与训练系统"
 status: completed
-published_sections: 4
+published_sections: 5
 planned_sections: 0
 ---
 
@@ -27,6 +27,7 @@ flowchart LR
   S1["14.01 VLM 推理异构流水与 EPD<br/>动态分辨率打包、编码缓存与 ECConnector"] --> S2["14.02 长视频与流式 VLM<br/>帧采样、Token 压缩与多模态 KV 管理"]
   S2 --> S3["14.03 多模态分布式训练<br/>视觉/语言异构负载均衡与 Packing"]
   S3 --> S4["14.04 多模态服务化排障<br/>CPU 解码瓶颈、预处理缓存与 OOM 防护"]
+  S4 --> S5["14.05 异构批处理与双级缓存协同<br/>阶段预算、原子回滚与联合路由"]
 ```
 
 ## 本章小节
@@ -37,6 +38,7 @@ flowchart LR
 | `14.02` | 已发布 | [长视频与高帧率流式 VLM 怎样通过时间采样、M-RoPE、Token 剪枝与多模态 KV Cache 突破显存墙？](02-long-video-and-streaming-vlm/README.md) | 动态 FPS、3D Conv Tube、M-RoPE、`EVS`/`VidCom2`、`MultiModalPruner`、`StreamingVLM`、`ReKV` | `14.01`、`13.01` |
 | `14.03` | 已发布 | [多模态 VLM 分布式训练怎样解决视觉塔与语言塔异构、样本模态不均与变长序列 Packing 问题？](03-vlm-distributed-training-and-packing/README.md) | 异构 PP/TP 切分、DP 模态负载均衡、打包 `cu_seqlens`、冻结／解冻梯度同步 | `05.05`、`07.03`、`14.01` |
 | `14.04` | 已发布 | [多模态推理服务上线时，怎样定位和消除图像／视频解码 CPU 瓶颈、P0/P1 缓存漂移与突发编码 OOM？](04-vlm-serving-media-io-and-oom/README.md) | 媒体解码异步流水、`mm_processor_cache` P0/P1 漂移、`encoder_cache_size`／`mm_ipc_gpu_memory_gb` 限流、TTFT 拆解排障 | `07.01`、`12.04`、`14.01` |
+| `14.05` | 已发布 | [多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同：EPD 分离下混合请求队列、双级缓存一致性与 SLO 保障怎样设计？](05-vlm-heterogeneous-batching-and-dual-cache-coordination/README.md) | 阶段级批处理、ViT DP 分块、ElasticMM $bt(i)$、`DecodeAdmitCap`、`plan_evictions` 回滚、`ECCPUConnector`/`ECTiering` 预留回收与双事件联合路由 | `04.06`、`14.01`、`14.04` |
 
 ## 本章核心机制与取舍对照
 
@@ -52,6 +54,8 @@ flowchart LR
 | **双空间 `THD` Packing + 零锚点／部分参与补偿** | 兼顾 ViT 双向与 LLM 因果边界，防止纯文本微批引发 DDP 死锁或梯度缩水 | 截断后必须同步 `clamp+去重` `cu_seqlens` 并同步视觉留存长度；纯 `SUM/N_global` 下不叠加 $D_{\text{vis}}/k$ | 开启 `--mimo-encoder-ddp-overlap` 时仍要求所有编码器 rank 每微批执行反向 | `14.03` |
 | **GPU 融合归一化 + `ShmTensorArena` + `pynvvideocodec` 门控** | 缓解 `_mm_executor(1)` 序列化与解码 CPU/PCIe 瓶颈并隔离前端 VRAM 争抢 | `mm_device_do_normalize=True` 仅传 `uint8`；NVDEC 设 `--mm-ipc-gpu-memory-gb` 与 `3×` 租约 | `pynvvideocodec` 按 `A` 倍进程数占用 `~1.8 GiB` CUDA 上下文；`ShmTensorArena` 属实验性且仅限同机多 TP | `14.04` |
 | **镜像 LRU 批量失效 + 编码预算剖析** | 避免 P0/P1 多哈希漂移乒乓活锁，拦截多图突发 OOM | 单 API 或外部 LB 下启用镜像 LRU/SHM；保持开启 `profile_encoder_cache` 与 `--limit-mm-per-prompt` | 多 API / 内部 LB 多 DP 静默退化为 `processor_only`（内存 `×(A+DP)`）；`--skip-mm-profiling` 需手动调低 KV 水位 | `14.04` |
+| **阶段级批处理 + ViT DP 分块 + `DecodeAdmitCap`** | 消除 ViT 脉冲导致的 Decode Generation Stall 并稳住 TPOT | 按 Decode → Prefill($\tau_t$) → Encode($\tau_e$) 装批或拆出 E 池；D 端设 `k` 与 `max_wait_ms` | 单图耗时超 `tpot_slo_ms` 时共置无法单步隔离；`DecodeAdmitCap` 禁止与 PP 及 decode host receive 同开 | `14.05` |
+| **双级原子回滚 + CPU 预留回收 + 联合事件路由** | 防止部分前缀命中死锁、KV OOM 误驱逐 EC 及 EPD 双算浪费 | `plan_evictions` 与 `allocate_slots` 联动；`ECCPUScheduler` 回收 KV 阻塞者；订阅 `KVEvents` + `ECEvents` | 启用二级文件系统预取时必须关闭 P2P 准入预留（`enable_admission_reservations=fs_config is None`）；`SIGKILL` 需手工清理 `/dev/shm` | `14.05` |
 
 ## 跨章衔接
 

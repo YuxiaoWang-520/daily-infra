@@ -1,0 +1,15 @@
+test_ec_cpu_running_protection_reclaim_atomicity_and_heap (test_answers.TestDualCacheCoordinationAndRouting) ... ok
+test_ec_hit_rollback_preserves_fifo_and_multi_victim_restore (test_answers.TestDualCacheCoordinationAndRouting) ... ok
+test_joint_kv_first_routing_and_span_dedup (test_answers.TestDualCacheCoordinationAndRouting) ... ok
+test_metadata_only_covered_vs_uncovered (test_answers.TestDualCacheCoordinationAndRouting) ... ok
+test_partial_hit_skip_and_kv_oom_ec_restore (test_answers.TestDualCacheCoordinationAndRouting) ... ok
+test_validation_and_cli_smoke (test_answers.TestDualCacheCoordinationAndRouting) ... ok
+test_elastic_burst_allocation_beats_naive_split (test_answers.TestHeterogeneousBatchingAndElasticity) ... ok
+test_stage_level_and_epd_eliminate_decode_stall (test_answers.TestHeterogeneousBatchingAndElasticity) ... ok
+test_text_only_single_output_and_duplicate_req_id_rejected (test_answers.TestHeterogeneousBatchingAndElasticity) ... ok
+test_vit_dp_chunk_partition_boundaries (test_answers.TestHeterogeneousBatchingAndElasticity) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.001s
+
+OK

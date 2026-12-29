@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-28` 共 81 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-29` 共 82 篇已发布）
 
-截至 `2026-12-28`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、`04.12`、第 3 章扩展 `03.04`、第 6 章扩展 `06.06`、第 11 章扩展 `11.05`、`11.06` 与第 13 章扩展 `13.05`（`81` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
+截至 `2026-12-29`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、`04.12`、第 3 章扩展 `03.04`、第 6 章扩展 `06.06`、第 11 章扩展 `11.05`、`11.06`、第 13 章扩展 `13.05` 与第 14 章扩展 `14.05`（`82` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -27,19 +27,19 @@
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 6／6 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU → Inductor 模板、Mix-Order Reduction 与多架构调优 → MoE 低延迟 EP 与 FP8 块级缩放融合 |
 | 第 12 章 | [大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) | 4／4 | 集群筛卡与静默计算错误 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 路由、自动扩缩容与成本建模 |
 | 第 13 章 | [AI 存储系统与分级 KV Offload](wiki/13-storage-and-kv-offload/README.md) | 5／5 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）→ 分布式 KV 池（Mooncake Store／LMCache P2P）→ 训练数据分布式缓存（MDS／JuiceFS／CoorDL／Quiver）→ 并行存储 Checkpoint I/O（Lustre／3FS／S3）→ 多租户盐值命名空间、热点配额与长上下文回源隔离 |
-| 第 14 章 | [多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md) | 4／4 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式压缩／KV 管理、异构分布式训练／Packing 与服务化媒体 I/O 排障 |
+| 第 14 章 | [多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md) | 5／5 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式压缩／KV 管理、异构分布式训练／Packing、媒体 I/O 排障与异构批处理／双级弹性缓存协同 |
 
 ---
 
 ## 当前活跃连载章与下一篇候选
 
-- **当前章进度**：[第 6 章：训练显存、容错恢复与性能观测](wiki/06-training-memory-and-reliability/README.md) 已完成 `06.06` 进阶扩展（全书已发布 `81` 篇）；第 1—14 章全书主干已全部闭环。
-- **下一工作日候选**：`14.05` — 多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同（EPD 分离下图像/视频解码队列、Encoder Cache 与前缀 KV 协同驱逐与 SLO 保障）。
+- **当前章进度**：[第 14 章：多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md) 已完成 `14.05` 进阶扩展（全书已发布 `82` 篇）；第 1—14 章全书主干已全部闭环。
+- **下一工作日候选**：`12.05` — 训练动态容错与自适应 Checkpoint 节拍协同（大规模集群节点漂移／故障率上升时 Young-Daly 周期、热备池与异步 Checkpoint 速率动态联动）。
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同 | 第 14 章 `14.05`（优先候选） | EPD 分离下图像/视频解码队列、Encoder Cache 与前缀 KV 协同驱逐与 SLO 保障 | `04.06`、`14.01`、`14.04` |
-| 训练动态容错与自适应 Checkpoint 节拍协同 | 第 12 章 `12.05` | 大规模集群节点漂移／故障率上升时 Young-Daly 周期、热备池与异步 Checkpoint 速率动态联动 | `06.04`、`12.02`、`12.03` |
+| 训练动态容错与自适应 Checkpoint 节拍协同 | 第 12 章 `12.05`（优先候选） | 大规模集群节点漂移／故障率上升时 Young-Daly 周期、热备池与异步 Checkpoint 速率动态联动 | `06.04`、`12.02`、`12.03` |
+| 推理集群多租户弹性池与 SLO 混部调度 | 第 12 章 `12.06` | 在线交互与离线批推理混部下的 Prefill/Decode 抢占、KV 配额隔离与 Goodput 最优出价 | `04.07`、`04.08`、`12.04` |
 
 ---
 

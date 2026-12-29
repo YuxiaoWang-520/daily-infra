@@ -1,0 +1,26 @@
+flowchart LR
+  REQ["混合到达请求<br/>(纯文本 / 多图 / 多轮图文)"] --> RTR["双级缓存感知路由<br/>订阅 KVEvents(:5558) + ECEvents(:6558)"]
+
+  RTR -- "100% 命中 Prefix KV<br/>跳过编码池 E" --> PPOOL
+  RTR -- "存在未命中视觉 Span" --> EPOOL
+
+  subgraph EPOOL["Encoder 池 (E, 独立弹性扩缩)"]
+    direction TB
+    E1["SGLang Patch 分块均衡<br/>_partition_image_miss_chunks / DP 贪心"] --> E2["vLLM EC 计算预算<br/>max_num_encoder_input_tokens"]
+    E2 --> E3["多级 Encoder Cache<br/>GPU EC -> CPU mmap(ECCPUConnector) -> FS/Mooncake"]
+  end
+
+  EPOOL -- "NIXL/MoRI-IO READ 或 Mooncake PUSH<br/>(仅发 metadata + ec_transfer_params)" --> PPOOL
+
+  subgraph PPOOL["Prefill / PD 调度池 (阶段预算 + 双级准入)"]
+    direction TB
+    P1["阶段预算排序<br/>Decode 优先 -> Prefill(tau_t) -> Encode(tau_e)"] --> P2["双级一致性门控<br/>_plan_encoder_inputs + plan_evictions<br/>-> kv_cache_manager.allocate_slots"]
+    P2 --> P3["KV Prefix 协同对齐<br/>vLLM block_hashes('mm') / SGLang MediaPrefixIdentity"]
+  end
+
+  PPOOL -- "PD 迁移 KV Cache" --> DPOOL
+
+  subgraph DPOOL["Decode 池 (D, 大 Batch 带宽受限)"]
+    direction TB
+    D1["DecodeAdmitCap (k, max_wait_ms)<br/>front_resumed 优先 + 跨 TP/CP MAX-reduce"] --> D2["稳态自回归生成<br/>保障 TPOT SLO"]
+  end

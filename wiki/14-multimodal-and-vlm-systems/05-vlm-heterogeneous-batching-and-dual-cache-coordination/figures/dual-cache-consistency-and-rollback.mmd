@@ -1,0 +1,29 @@
+sequenceDiagram
+  autonumber
+  participant WaitQ as 等待队列 / 路由器
+  participant Sched as 调度器 (Scheduler)
+  participant ECM as EncoderCacheManager
+  participant ECC as ECCPU / Tiering 连接器
+  participant KVC as KVCacheManager
+
+  Note over WaitQ,KVC: 场景 A: 前缀 KV 命中落入图像内部而 EC 缺失 (死锁防护)
+  WaitQ->>Sched: 请求 R1 (prefix hit=k >= start_pos)
+  Sched->>ECM: check_and_update_cache(request, input_id) & _try_schedule_encoder_inputs
+  ECM-->>Sched: 缺失待编码项 / EC pending
+  Note right of Sched: num_computed_tokens >= start_pos<br/>无法回退到图像前 -> num_new_tokens=0
+  Sched->>ECM: free(R1) 释放已钉住的 EC 命中
+  Sched-->>WaitQ: skip_request(request_queue) 本步跳过并在步末放回 waiting 队首
+
+  Note over WaitQ,KVC: 场景 B: 推测 EC 驱逐遇 KV 分配失败 (原子回滚)
+  Sched->>ECM: plan_evictions() 暂隐 FIFO 受害者 E0
+  Sched->>KVC: allocate_slots(R2, num_new_tokens)
+  KVC-->>Sched: 返回 None (KV 块不足)
+  Sched->>ECM: 退出 plan_evictions 上下文 -> 恢复 E0 至 freeable 队首
+  Sched->>ECM: 若高优抢占已提交: try_rollback_allocations + restore_unused_evictions
+
+  Note over WaitQ,KVC: 场景 C: 被阻塞等待者占用 CPU EC 预留 (容量回收)
+  WaitQ->>ECC: W_wait 持有 CPU EC 预留，但 ext_tokens=None 阻塞于 KV 查找
+  Sched->>ECC: set_waiting_kv_lookup_blocked(W_wait, True)
+  WaitQ->>ECC: R_ready 请求 CPU EC 预留但容量不足
+  ECC->>ECC: _reclaim_waiting_admissions() 回收 W_wait 预留并入队保留原序号
+  ECC-->>WaitQ: W_wait 解锁后由最小堆 _restored_capacity_waiters 恢复原 FIFO 位置

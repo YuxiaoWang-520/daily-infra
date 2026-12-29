@@ -1,0 +1,1091 @@
+=== vllm/distributed/ec_transfer/ec_connector/base.py L52-72 ===
+  52: EncoderCacheReservation = Callable[
+  53:     ["Request", list[int]], dict[str, Callable[[bool], None]] | None
+  54: ]
+  55: 
+  56: 
+  57: class ECConnectorRole(enum.Enum):
+  58:     # Connector running in the scheduler process
+  59:     SCHEDULER = 0
+  60: 
+  61:     # Connector running in the worker process
+  62:     WORKER = 1
+  63: 
+  64: 
+  65: class ECLookupResult(enum.Enum):
+  66:     """Availability of an encoder embedding after a GPU cache miss."""
+  67: 
+  68:     MISS = enum.auto()
+  69:     HIT = enum.auto()
+  70:     HIT_PENDING = enum.auto()
+  71: 
+  72: 
+
+=== vllm/distributed/ec_transfer/ec_connector/async_loading.py L30-160 ===
+  30: class ECAsyncLoadScheduler:
+  31:     """Share pending loads and settle Manager reservations at safe completion.
+  32: 
+  33:     Connectors select load candidates and dispatch admitted loads through their
+  34:     own worker metadata. Report True only when the
+  35:     GPU output is usable, or False after a failed transfer has safely stopped.
+  36:     """
+  37: 
+  38:     def __init__(self) -> None:
+  39:         self._sequence = 0
+  40:         self._entries: dict[str, ECAsyncLoad] = {}
+  41:         self._tried: dict[str, set[str]] = {}
+  42:         self._query: Callable[[Request, int], int | None] = lambda request, i: None
+  43: 
+  44:     def select_loads(self, identifiers: list[str]) -> set[str]:
+  45:         """Select all candidates by default; override to filter before reservation."""
+  46:         return set(identifiers)
+  47: 
+  48:     def bind_encoder_cache_query(
+  49:         self, query: Callable[[Request, int], int | None]
+  50:     ) -> None:
+  51:         self._query = query
+  52: 
+  53:     def prepare(
+  54:         self,
+  55:         request: Request,
+  56:         input_ids: list[int],
+  57:         blocked_input_id: int | None = None,
+  58:         *,
+  59:         reserve: EncoderCacheReservation,
+  60:     ) -> bool:
+  61:         if any(request.request_id in entry.waiters for entry in self._entries.values()):
+  62:             return False
+  63:         if blocked_input_id is not None and (
+  64:             request.mm_features[blocked_input_id].identifier in self._entries
+  65:         ):
+  66:             input_ids = [*input_ids, blocked_input_id]
+  67:         inputs = {
+  68:             request.mm_features[i].identifier: i
+  69:             for i in input_ids
+  70:             if request.mm_features[i].identifier in self._entries
+  71:             or self._query(request, i) != request.get_num_encoder_embeds(i)
+  72:         }
+  73:         if not inputs:
+  74:             return True
+  75:         tried = self._tried.setdefault(request.request_id, set())
+  76:         candidates = [
+  77:             key for key in inputs if key not in tried and key not in self._entries
+  78:         ]
+  79:         if candidates:
+  80:             selected = self.select_loads(candidates)
+  81:             tried.update(set(candidates) - selected)
+  82:         shared = inputs.keys() & self._entries.keys()
+  83:         for key in shared:
+  84:             entry = self._entries[key]
+  85:             entry.waiters.add(request.request_id)
+  86:             tried.add(key)
+  87:         new = set()
+  88:         for key in inputs:
+  89:             if key in tried:
+  90:                 continue
+  91:             tried.add(key)
+  92:             load_id = str(self._sequence)
+  93:             self._sequence += 1
+  94:             self._entries[key] = ECAsyncLoad(
+  95:                 load_id, key, request.request_id, {request.request_id}
+  96:             )
+  97:             new.add(key)
+  98:         if new or shared:
+  99:             selected = new | shared
+ 100:             releases = reserve(
+ 101:                 request, [i for key, i in inputs.items() if key in selected]
+ 102:             )
+ 103:             if releases is None:
+ 104:                 for key in new:
+ 105:                     del self._entries[key]
+ 106:                 for key in shared:
+ 107:                     self._entries[key].waiters.discard(request.request_id)
+ 108:             else:
+ 109:                 for key, release in releases.items():
+ 110:                     self._entries[key].releases.setdefault(
+ 111:                         request.request_id, []
+ 112:                     ).append(release)
+ 113:         return not any(key in self._entries for key in inputs)
+ 114: 
+ 115:     def take_loads(self) -> list[ECAsyncLoad]:
+ 116:         """Dispatch queued loads; backends may restrict dispatch to fit staging."""
+ 117:         loads = [entry for entry in self._entries.values() if not entry.dispatched]
+ 118:         for entry in loads:
+ 119:             entry.dispatched = True
+ 120:         return loads
+ 121: 
+ 122:     def complete(self, results: Mapping[str, bool]) -> set[str]:
+ 123:         loaded = set()
+ 124:         for key, entry in tuple(self._entries.items()):
+ 125:             if entry.load_id in results:
+ 126:                 success = results[entry.load_id]
+ 127:                 self._drop(key, success)
+ 128:                 if success:
+ 129:                     loaded.add(key)
+ 130:         return loaded
+ 131: 
+ 132:     def discard_load(self, load: ECAsyncLoad) -> None:
+ 133:         """Release backend scheduling resources after safe completion/cancel."""
+ 134:         return None
+ 135: 
+ 136:     def _drop(self, key: str, success: bool = False) -> None:
+ 137:         entry = self._entries.pop(key)
+ 138:         self.discard_load(entry)
+ 139:         for releases in entry.releases.values():
+ 140:             for release in releases:
+ 141:                 release(success)
+ 142: 
+ 143:     def request_finished(self, request_id: str) -> None:
+ 144:         self._tried.pop(request_id, None)
+ 145:         for key, entry in tuple(self._entries.items()):
+ 146:             if entry.request_id != request_id:
+ 147:                 for release in entry.releases.pop(request_id, ()):
+ 148:                     release(False)
+ 149:             entry.waiters.discard(request_id)
+ 150:             if not entry.waiters and not entry.dispatched:
+ 151:                 self._drop(key)
+ 152: 
+ 153:     def has_pending(self) -> bool:
+ 154:         return bool(self._entries)
+ 155: 
+ 156:     def reset(self) -> None:
+ 157:         """Reset at a paused boundary after worker transfers have drained."""
+ 158:         self._entries.clear()
+ 159:         self._tried.clear()
+ 160: 
+
+=== vllm/distributed/ec_transfer/ec_connector/cpu/scheduler/__init__.py L575-785 ===
+ 575:                     required[mm_hash] = size // self._region.block_size_bytes
+ 576:             except _RemoteUnavailable as error:
+ 577:                 if not self._fail_or_fallback(request, feature, str(error)):
+ 578:                     self._release_admission(request)
+ 579:                     return False
+ 580: 
+ 581:         capacity = self._region.num_blocks
+ 582:         required_blocks = sum(required.values())
+ 583:         if required_blocks > capacity:
+ 584:             # The first remaining occurrence must be able to populate the
+ 585:             # encoder cache for any later occurrences of the same hash.
+ 586:             features: dict[str, MultiModalFeatureSpec] = {}
+ 587:             prior_ends: dict[str, int] = {}
+ 588:             later_needs_remote: set[str] = set()
+ 589:             for feature in request.mm_features:
+ 590:                 mm_hash = feature.identifier
+ 591:                 if mm_hash not in required:
+ 592:                     continue
+ 593:                 pos = feature.mm_position
+ 594:                 end = pos.offset + pos.length
+ 595:                 if end <= num_computed_tokens:
+ 596:                     prior_ends[mm_hash] = max(prior_ends.get(mm_hash, 0), end)
+ 597:                 elif mm_hash not in features:
+ 598:                     features[mm_hash] = feature
+ 599:                 elif required[mm_hash] <= capacity and (
+ 600:                     feature.encoder_input_is_fallback
+ 601:                     or not self._metadata_resolver.has_encoder_input(feature)
+ 602:                 ):
+ 603:                     later_needs_remote.add(mm_hash)
+ 604: 
+ 605:             reason = "its remote encodings exceed the CPU region"
+ 606:             remote_only = None
+ 607:             for mm_hash in sorted(required, key=required.__getitem__, reverse=True):
+ 608:                 if required_blocks <= capacity:
+ 609:                     break
+ 610:                 feature = features[mm_hash]
+ 611:                 if not self._metadata_resolver.has_encoder_input(feature):
+ 612:                     remote_only = feature
+ 613:                     continue
+ 614:                 if mm_hash in later_needs_remote:
+ 615:                     # Defer the READ until the local occurrence has been
+ 616:                     # processed. A rewind before a prior occurrence also
+ 617:                     # makes the hash eligible for remote admission again.
+ 618:                     pos = feature.mm_position
+ 619:                     self._record_fallback(request, mm_hash)
+ 620:                     self._capacity_fallbacks.setdefault(request, {})[mm_hash] = (
+ 621:                         prior_ends.get(mm_hash, 0),
+ 622:                         pos.offset + pos.length,
+ 623:                     )
+ 624:                     self._clear_remote_wait(request.request_id, mm_hash)
+ 625:                 else:
+ 626:                     self._fail_or_fallback(request, feature, reason)
+ 627:                 required_blocks -= required.pop(mm_hash)
+ 628:             if required_blocks > capacity:
+ 629:                 assert remote_only is not None
+ 630:                 self._release_admission(request)
+ 631:                 return self._fail_or_fallback(request, remote_only, reason)
+ 632:         return self._reserve_admission(request, required)
+ 633: 
+ 634:     def _reserve_admission(self, request: "Request", required: dict[str, int]) -> bool:
+ 635:         request_id = request.request_id
+ 636:         if not required:
+ 637:             self._release_admission(request)
+ 638:             return True
+ 639:         claims = self._admission_claims.get(request, set())
+ 640:         for key in claims.difference(required):
+ 641:             self._cache.release_reservation(key)
+ 642:             claims.remove(key)
+ 643:         extra = {key: blocks for key, blocks in required.items() if key not in claims}
+ 644:         running = request.status == RequestStatus.RUNNING
+ 645:         can_claim = (
+ 646:             bool(claims)
+ 647:             or running
+ 648:             or not extra
+ 649:             or self._first_capacity_waiter() in (None, request_id)
+ 650:         )
+ 651:         reserved = not extra or (can_claim and self._cache.reserve(extra))
+ 652:         if not reserved and can_claim:
+ 653:             if running:
+ 654:                 reserved = self._reclaim_waiting_admissions(extra)
+ 655:             elif (
+ 656:                 self._waiting_lora_blocked is not None
+ 657:                 or self._waiting_kv_lookup_blocked
+ 658:             ):
+ 659:                 reserved = self._reclaim_waiting_admissions(
+ 660:                     extra, blocked=self._waiting_admission_blocked
+ 661:                 )
+ 662:         if reserved:
+ 663:             claims.update(extra)
+ 664:             self._admission_claims[request] = claims
+ 665:             self._remove_capacity_waiter(request_id)
+ 666:             return True
+ 667: 
+ 668:         # A runner hit can disappear after admission. If the request cannot
+ 669:         # extend its claim, let existing owners drain before trying again.
+ 670:         self._release_admission(request, leave_queue=True)
+ 671:         # Running requests retry ahead of waiting requests after copies settle.
+ 672:         self._enqueue_capacity_waiter(request, first=running)
+ 673:         return False
+ 674: 
+ 675:     def set_waiting_lora_blocked(
+ 676:         self, is_blocked: Callable[["Request"], bool] | None
+ 677:     ) -> None:
+ 678:         self._waiting_lora_blocked = is_blocked
+ 679:         self._eligible_capacity_waiters = None
+ 680:         self._restored_capacity_waiters.clear()
+ 681: 
+ 682:     def set_waiting_kv_lookup_blocked(self, request: "Request", blocked: bool) -> None:
+ 683:         request_id = request.request_id
+ 684:         if blocked:
+ 685:             self._waiting_kv_lookup_blocked.add(request_id)
+ 686:         elif request_id in self._waiting_kv_lookup_blocked:
+ 687:             self._waiting_kv_lookup_blocked.remove(request_id)
+ 688:             waiters = self._eligible_capacity_waiters
+ 689:             item = self._capacity_waiters.get(request_id)
+ 690:             if item is not None and waiters is not None and request_id not in waiters:
+ 691:                 # Restore at the original FIFO position without rebuilding the view.
+ 692:                 heapq.heappush(self._restored_capacity_waiters, (item[0], request_id))
+ 693: 
+ 694:     def _waiting_admission_blocked(self, request: "Request") -> bool:
+ 695:         return request.request_id in self._waiting_kv_lookup_blocked or (
+ 696:             self._waiting_lora_blocked is not None
+ 697:             and self._waiting_lora_blocked(request)
+ 698:         )
+ 699: 
+ 700:     def _first_capacity_waiter(self) -> str | None:
+ 701:         eligible = self._eligible_capacity_waiters
+ 702:         waiters = self._capacity_waiters if eligible is None else eligible
+ 703:         restored = self._restored_capacity_waiters
+ 704:         while restored:
+ 705:             order, request_id = restored[0]
+ 706:             item = self._capacity_waiters.get(request_id)
+ 707:             if (
+ 708:                 item is None
+ 709:                 or item[0] != order
+ 710:                 or self._waiting_admission_blocked(item[1])
+ 711:             ):
+ 712:                 heapq.heappop(restored)
+ 713:             else:
+ 714:                 break
+ 715:         while waiters:
+ 716:             request_id, (order, request) = next(iter(waiters.items()))
+ 717:             if restored and restored[0][0] < order:
+ 718:                 return restored[0][1]
+ 719:             if (
+ 720:                 request.status == RequestStatus.RUNNING
+ 721:                 or not self._waiting_admission_blocked(request)
+ 722:             ):
+ 723:                 return request_id
+ 724:             if eligible is None:
+ 725:                 eligible = waiters.copy()
+ 726:                 self._eligible_capacity_waiters = waiters = eligible
+ 727:             waiters.popitem(last=False)
+ 728:         return restored[0][1] if restored else None
+ 729: 
+ 730:     def _enqueue_capacity_waiter(
+ 731:         self, request: "Request", *, first: bool = False
+ 732:     ) -> None:
+ 733:         request_id = request.request_id
+ 734:         waiters = self._capacity_waiters
+ 735:         if request_id in waiters and not first:
+ 736:             return
+ 737:         sequence = next(self._capacity_waiter_sequence)
+ 738:         order = -sequence if first else sequence
+ 739:         item = (order, request)
+ 740:         waiters[request_id] = item
+ 741:         eligible = self._eligible_capacity_waiters
+ 742:         if eligible is not None:
+ 743:             eligible[request_id] = item
+ 744:         if first:
+ 745:             waiters.move_to_end(request_id, last=False)
+ 746:             if eligible is not None:
+ 747:                 eligible.move_to_end(request_id, last=False)
+ 748: 
+ 749:     def _remove_capacity_waiter(self, request_id: str) -> None:
+ 750:         self._capacity_waiters.pop(request_id, None)
+ 751:         if self._eligible_capacity_waiters is not None:
+ 752:             self._eligible_capacity_waiters.pop(request_id, None)
+ 753: 
+ 754:     def _reclaim_waiting_admissions(
+ 755:         self,
+ 756:         extra: dict[str, int],
+ 757:         *,
+ 758:         blocked: Callable[["Request"], bool] | None = None,
+ 759:     ) -> bool:
+ 760:         # A running request may hold a scheduler slot a waiting owner needs.
+ 761:         # A waiting request can only reclaim from owners blocked before EC admission.
+ 762:         # Release logical claims while copies retain their physical pins.
+ 763:         revoked: list[Request] = []
+ 764:         reserved = False
+ 765:         for owner in tuple(self._admission_claims):
+ 766:             if owner.status == RequestStatus.RUNNING or (
+ 767:                 blocked is not None and not blocked(owner)
+ 768:             ):
+ 769:                 continue
+ 770:             self._release_admission(owner)
+ 771:             revoked.append(owner)
+ 772:             if self._cache.reserve(extra):
+ 773:                 reserved = True
+ 774:                 break
+ 775:         if blocked is None:
+ 776:             for owner in reversed(revoked):
+ 777:                 self._enqueue_capacity_waiter(owner, first=True)
+ 778:         else:
+ 779:             for owner in revoked:
+ 780:                 self._enqueue_capacity_waiter(owner)
+ 781:         return reserved
+ 782: 
+ 783:     def _release_admission(
+ 784:         self, request: "Request", *, leave_queue: bool = False
+ 785:     ) -> None:
+
+=== vllm/distributed/ec_transfer/ec_connector/cpu/metrics.py L120-150 ===
+ 120: 
+ 121: 
+ 122: class ECCPUMetricName:
+ 123:     """Encoder, CPU cache and remote read metrics."""
+ 124: 
+ 125:     REMOTE_HITS = "vllm:ec_cpu_remote_hits"
+ 126:     REMOTE_FAILURES = "vllm:ec_cpu_remote_failures"
+ 127:     REMOTE_RETRIES = "vllm:ec_cpu_remote_retries"
+ 128:     LOCAL_FALLBACKS = "vllm:ec_cpu_local_fallbacks"
+ 129:     LOCAL_RECOMPUTES = "vllm:ec_cpu_local_recomputes"
+ 130:     UNAVAILABLE_REQUESTS = "vllm:ec_cpu_unavailable_requests"
+ 131:     ENCODER_TIME = "vllm:ec_cpu_encoder_forward_seconds"
+ 132:     SAVE_BYTES = "vllm:ec_cpu_save_bytes"
+ 133:     SAVE_TIME = "vllm:ec_cpu_save_time_seconds"
+ 134:     SAVE_SIZE = "vllm:ec_cpu_save_size_bytes"
+ 135:     LOAD_BYTES = "vllm:ec_cpu_load_bytes"
+ 136:     LOAD_TIME = "vllm:ec_cpu_load_time_seconds"
+ 137:     LOAD_SIZE = "vllm:ec_cpu_load_size_bytes"
+ 138: 
+ 139: 
+ 140: _COUNTER_METRICS: dict[str, str] = {
+ 141:     ECCPUMetricName.REMOTE_HITS: (
+ 142:         "Remote embedding reads completed successfully, once per shared read."
+ 143:     ),
+ 144:     ECCPUMetricName.REMOTE_FAILURES: (
+ 145:         "Terminal remote read failures including quarantined reads."
+ 146:     ),
+ 147:     ECCPUMetricName.REMOTE_RETRIES: "Remote reads returned for retry.",
+ 148:     ECCPUMetricName.LOCAL_FALLBACKS: (
+ 149:         "Unavailable remote items resolved to local input, including embeddings."
+ 150:     ),
+
+=== vllm/distributed/ec_transfer/ec_connector/tiering/config.py L80-180 ===
+  80: @dataclass(frozen=True)
+  81: class ECFileSystemBackpressureConfig:
+  82:     """Validated EMA backpressure settings for filesystem stores."""
+  83: 
+  84:     enabled: bool
+  85:     high_water_s: float
+  86:     low_water_s: float
+  87: 
+  88: 
+  89: def _parse_backpressure(raw_config: object) -> ECFileSystemBackpressureConfig:
+  90:     """Validate filesystem backpressure settings and resolve KV defaults."""
+  91:     if not isinstance(raw_config, dict):
+  92:         raise ValueError("filesystem backpressure must be a dictionary")
+  93: 
+  94:     unsupported_keys = sorted(set(raw_config) - _SUPPORTED_BACKPRESSURE_KEYS)
+  95:     if unsupported_keys:
+  96:         unsupported = ", ".join(unsupported_keys)
+  97:         raise ValueError(
+  98:             f"filesystem backpressure contains unsupported fields: {unsupported}"
+  99:         )
+ 100: 
+ 101:     high_water_s = _get_positive_float(
+ 102:         raw_config,
+ 103:         "high_water_s",
+ 104:         _DEFAULT_BACKPRESSURE_CONFIG["high_water_s"],
+ 105:     )
+ 106:     low_water_s = _get_positive_float(
+ 107:         raw_config,
+ 108:         "low_water_s",
+ 109:         _DEFAULT_BACKPRESSURE_CONFIG["low_water_s"],
+ 110:     )
+ 111:     if low_water_s > high_water_s:
+ 112:         raise ValueError(
+ 113:             "filesystem backpressure 'low_water_s' must be less than or "
+ 114:             "equal to 'high_water_s'"
+ 115:         )
+ 116:     return ECFileSystemBackpressureConfig(
+ 117:         enabled=_get_bool(raw_config, "enabled", True),
+ 118:         high_water_s=high_water_s,
+ 119:         low_water_s=low_water_s,
+ 120:     )
+ 121: 
+ 122: 
+ 123: @dataclass(frozen=True)
+ 124: class ECFileSystemTierConfig:
+ 125:     """Validated settings for one local encoder-cache filesystem tier."""
+ 126: 
+ 127:     root_dir: Path
+ 128:     capacity_bytes: int
+ 129:     n_read_threads: int
+ 130:     n_write_threads: int
+ 131:     backpressure: ECFileSystemBackpressureConfig
+ 132:     fsync: bool
+ 133: 
+ 134: 
+ 135: def _parse_filesystem_tier(raw_tier: object) -> ECFileSystemTierConfig:
+ 136:     """Validate one filesystem tier mapping and return its typed config."""
+ 137:     if not isinstance(raw_tier, dict):
+ 138:         raise ValueError("filesystem secondary tier must be a dictionary")
+ 139: 
+ 140:     unsupported_keys = sorted(set(raw_tier) - _SUPPORTED_FS_KEYS)
+ 141:     if unsupported_keys:
+ 142:         unsupported = ", ".join(unsupported_keys)
+ 143:         raise ValueError(
+ 144:             f"filesystem secondary tier contains unsupported fields: {unsupported}"
+ 145:         )
+ 146: 
+ 147:     if raw_tier.get("type") != "fs":
+ 148:         raise ValueError("secondary tier 'type' must be 'fs'")
+ 149: 
+ 150:     root_dir_value = raw_tier.get("root_dir")
+ 151:     if not isinstance(root_dir_value, str) or not root_dir_value.strip():
+ 152:         raise ValueError(
+ 153:             "filesystem secondary tier 'root_dir' must be a non-empty string"
+ 154:         )
+ 155:     root_dir = Path(root_dir_value).expanduser()
+ 156:     if not root_dir.is_absolute():
+ 157:         raise ValueError(
+ 158:             "filesystem secondary tier 'root_dir' must be an absolute path"
+ 159:         )
+ 160: 
+ 161:     return ECFileSystemTierConfig(
+ 162:         root_dir=root_dir,
+ 163:         capacity_bytes=_get_positive_int(raw_tier, "capacity_bytes"),
+ 164:         n_read_threads=_get_positive_int(
+ 165:             raw_tier, "n_read_threads", _DEFAULT_READ_THREADS
+ 166:         ),
+ 167:         n_write_threads=_get_positive_int(
+ 168:             raw_tier, "n_write_threads", _DEFAULT_WRITE_THREADS
+ 169:         ),
+ 170:         backpressure=_parse_backpressure(raw_tier.get("backpressure", {})),
+ 171:         fsync=_get_bool(raw_tier, "fsync", False),
+ 172:     )
+ 173: 
+ 174: 
+ 175: @dataclass(frozen=True)
+ 176: class ECTieringConfig:
+ 177:     """Validated top-level configuration for encoder-cache tiering."""
+ 178: 
+ 179:     filesystem_tier: ECFileSystemTierConfig | None
+ 180: 
+
+=== vllm/distributed/ec_transfer/ec_connector/tiering/scheduler.py L55-134 ===
+  55: class ECTieringScheduler(ECCPUScheduler):
+  56:     """Extend the CPU scheduler with asynchronous secondary-tier transfers."""
+  57: 
+  58:     def __init__(self, vllm_config: VllmConfig) -> None:
+  59:         self._tiering_manager: ECTieringManager | None = None
+  60:         self._filesystem: ECFileSystemTierManager | None = None
+  61:         tiering_config = ECTieringConfig.from_vllm_config(vllm_config)
+  62:         fs_config = tiering_config.filesystem_tier
+  63:         # Filesystem prefetch already pins CPU entries on behalf of waiting
+  64:         # requests. Combining its holds with P2P reservations could deadlock.
+  65:         super().__init__(vllm_config, enable_admission_reservations=fs_config is None)
+  66:         self._primary = ECCPUPrimaryAdapter(self._region, self._cache)
+  67:         if fs_config is None:
+  68:             return
+  69: 
+  70:         filesystem: ECFileSystemTierManager | None = None
+  71:         try:
+  72:             namespace = self._build_namespace(vllm_config)
+  73:             namespace_digest = namespace.digest()
+  74:             filesystem = ECFileSystemTierManager(
+  75:                 root_dir=fs_config.root_dir,
+  76:                 namespace_digest=namespace_digest,
+  77:                 capacity_bytes=fs_config.capacity_bytes,
+  78:                 n_read_threads=fs_config.n_read_threads,
+  79:                 n_write_threads=fs_config.n_write_threads,
+  80:                 fsync=fs_config.fsync,
+  81:                 backpressure=fs_config.backpressure,
+  82:             )
+  83:             self._tiering_manager = ECTieringManager(
+  84:                 self._primary,
+  85:                 filesystem,
+  86:                 namespace_digest,
+  87:             )
+  88:             self._filesystem = filesystem
+  89:         except Exception:
+  90:             if filesystem is not None:
+  91:                 filesystem.shutdown()
+  92:             super().shutdown()
+  93:             raise
+  94: 
+  95:     def get_ec_connector_stats(self) -> ECCPUConnectorStats | None:
+  96:         if self._filesystem is not None and self._collect_stats:
+  97:             snapshot, failures = self._filesystem.take_io_metrics()
+  98:             if snapshot is not None:
+  99:                 for field, value in vars(snapshot).items():
+ 100:                     suffix = "_seconds" if field.endswith("_age") else ""
+ 101:                     self._stats.set_gauge(f"vllm:ec_fs_{field}{suffix}", value)
+ 102:             for operation, count in failures.items():
+ 103:                 self._stats.increase_counter(f"vllm:ec_fs_{operation}_failures", count)
+ 104:         return super().get_ec_connector_stats()
+ 105: 
+ 106:     def on_new_request(self, request: Request) -> None:
+ 107:         super().on_new_request(request)
+ 108:         if self._tiering_manager is None or not self._is_consumer:
+ 109:             return
+ 110:         for feature in request.mm_features:
+ 111:             if bypasses_encoder(self._vllm_config, feature.modality):
+ 112:                 continue
+ 113:             # A GPU hit at arrival can be evicted before admission.
+ 114:             num_tokens = feature.mm_position.get_num_embeds()
+ 115:             shape = (
+ 116:                 num_tokens,
+ 117:                 get_encoder_output_width(self._vllm_config, feature.modality),
+ 118:             )
+ 119:             self._tiering_manager.prefetch_entry(
+ 120:                 request.request_id,
+ 121:                 feature.identifier,
+ 122:                 feature.modality,
+ 123:                 num_tokens,
+ 124:                 shape,
+ 125:                 self._dtype.itemsize,
+ 126:             )
+ 127: 
+ 128:     def request_finished(self, request: Request):
+ 129:         try:
+ 130:             return super().request_finished(request)
+ 131:         finally:
+ 132:             if self._tiering_manager is not None:
+ 133:                 self._tiering_manager.request_finished(request.request_id)
+ 134: 
+
+=== vllm/distributed/ec_transfer/ec_connector/tiering/manager.py L115-295 ===
+ 115:     def prefetch_entry(
+ 116:         self,
+ 117:         request_id: str,
+ 118:         identifier: str,
+ 119:         modality: str,
+ 120:         num_tokens: int,
+ 121:         shape: tuple[int, int],
+ 122:         element_size: int,
+ 123:     ) -> None:
+ 124:         """Try one early read without waiting or displacing pinned entries."""
+ 125:         self.poll()
+ 126:         available = True
+ 127:         if (
+ 128:             identifier not in self._pending_read_identifiers
+ 129:             and identifier not in self._prefetch_holds
+ 130:         ):
+ 131:             available = self._ensure_primary_entry(
+ 132:                 identifier,
+ 133:                 modality,
+ 134:                 num_tokens,
+ 135:                 shape,
+ 136:                 element_size,
+ 137:                 request_id=request_id,
+ 138:             )
+ 139:         entry = self._primary.get(identifier)
+ 140:         if identifier not in self._pending_read_identifiers and (
+ 141:             not available or (entry is not None and not entry.ready)
+ 142:         ):
+ 143:             self._prefetch_probes[identifier] = (
+ 144:                 modality,
+ 145:                 num_tokens,
+ 146:                 shape,
+ 147:                 element_size,
+ 148:             )
+ 149:         self._hold_primary_entry(request_id, identifier)
+ 150: 
+ 151:     def _hold_primary_entry(self, request_id: str, identifier: str) -> None:
+ 152:         """Retain a shared request hold until scheduling or cancellation."""
+ 153:         entry = self._primary.get(identifier)
+ 154:         if entry is not None and entry.ready and identifier not in self._prefetch_holds:
+ 155:             self._primary.pin(identifier)
+ 156:             self._prefetch_holds.add(identifier)
+ 157:         if (
+ 158:             identifier in self._pending_read_identifiers
+ 159:             or identifier in self._prefetch_holds
+ 160:             or identifier in self._prefetch_probes
+ 161:         ):
+ 162:             self._prefetch_requests.setdefault(request_id, set()).add(identifier)
+ 163:             self._prefetch_waiters.setdefault(identifier, set()).add(request_id)
+ 164: 
+ 165:     def release_prefetch(self, request_id: str, identifier: str | None = None) -> None:
+ 166:         """Release a request's interest after consumption or cancellation."""
+ 167:         identifiers = self._prefetch_requests.get(request_id)
+ 168:         if identifiers is None:
+ 169:             return
+ 170:         released = tuple(identifiers) if identifier is None else (identifier,)
+ 171:         for key in released:
+ 172:             if key not in identifiers:
+ 173:                 continue
+ 174:             identifiers.remove(key)
+ 175:             waiters = self._prefetch_waiters[key]
+ 176:             waiters.remove(request_id)
+ 177:             if not waiters:
+ 178:                 del self._prefetch_waiters[key]
+ 179:                 self._prefetch_probes.pop(key, None)
+ 180:                 if key in self._prefetch_holds:
+ 181:                     self._prefetch_holds.remove(key)
+ 182:                     self._primary.unpin(key)
+ 183:         if not identifiers:
+ 184:             del self._prefetch_requests[request_id]
+ 185: 
+ 186:     def request_finished(self, request_id: str) -> None:
+ 187:         self.release_prefetch(request_id)
+ 188:         self._secondary.release_request(request_id)
+ 189: 
+ 190:     def reset(self) -> None:
+ 191:         """Stop promoting encodings from before a weight update.
+ 192: 
+ 193:         New lookups and stores use a fresh per-engine digest. The shared
+ 194:         directory and its capacity accounting stay intact.
+ 195: 
+ 196:         Drop queued save descriptors and release prefetch holds before the
+ 197:         CPU cache resets. Do not clear or rekey `_pending_reads` or
+ 198:         `_pending_writes`. `poll()` needs the pre-reset keys to match late
+ 199:         completions and release the CPU blocks held by those transfers.
+ 200:         """
+ 201:         self._namespace_digest = secrets.token_hex(32)
+ 202:         self._descriptors.clear()
+ 203:         for request_id in tuple(self._prefetch_requests):
+ 204:             self.request_finished(request_id)
+ 205: 
+ 206:     def _forget_prefetch(self, identifier: str) -> None:
+ 207:         for request_id in tuple(self._prefetch_waiters.get(identifier, ())):
+ 208:             self.release_prefetch(request_id, identifier)
+ 209: 
+ 210:     def register_cpu_save(
+ 211:         self,
+ 212:         identifier: str,
+ 213:         modality: str,
+ 214:         num_tokens: int,
+ 215:     ) -> None:
+ 216:         """Record identity for a newly allocated CPU save."""
+ 217:         entry = self._primary.get(identifier)
+ 218:         if entry is None:
+ 219:             return
+ 220:         file_size_bytes = len(entry.block_ids) * self._primary.block_size_bytes
+ 221:         cache_key = build_ec_cache_key(
+ 222:             self._namespace_digest,
+ 223:             identifier,
+ 224:             modality,
+ 225:             num_tokens,
+ 226:             file_size_bytes,
+ 227:         )
+ 228:         self._descriptors[identifier] = _StoreDescriptor(
+ 229:             cache_key=cache_key,
+ 230:             file_size_bytes=file_size_bytes,
+ 231:         )
+ 232: 
+ 233:     def on_cpu_save_completed(self, identifier: str) -> None:
+ 234:         """Submit one write-through store after the CPU entry becomes ready."""
+ 235:         descriptor = self._descriptors.pop(identifier, None)
+ 236:         if descriptor is None:
+ 237:             return
+ 238:         if self._secondary.contains(descriptor.cache_key):
+ 239:             return
+ 240:         if descriptor.cache_key in self._pending_writes:
+ 241:             return
+ 242: 
+ 243:         entry = self._primary.get(identifier)
+ 244:         if entry is None or not entry.ready:
+ 245:             return
+ 246:         self._primary.pin(identifier)
+ 247:         try:
+ 248:             sources = self._primary.block_views(entry.block_ids)
+ 249:             accepted = self._secondary.submit_write(
+ 250:                 descriptor.cache_key,
+ 251:                 sources,
+ 252:                 descriptor.file_size_bytes,
+ 253:             )
+ 254:         except Exception:
+ 255:             self._primary.unpin(identifier)
+ 256:             logger.warning(
+ 257:                 "Failed to submit encoder-cache filesystem store for %s",
+ 258:                 identifier,
+ 259:                 exc_info=True,
+ 260:             )
+ 261:             return
+ 262:         if not accepted:
+ 263:             self._primary.unpin(identifier)
+ 264:             return
+ 265:         self._pending_writes[descriptor.cache_key] = identifier
+ 266: 
+ 267:     def ensure_primary_entry(
+ 268:         self,
+ 269:         identifier: str,
+ 270:         modality: str,
+ 271:         num_tokens: int,
+ 272:         shape: tuple[int, int],
+ 273:         element_size: int,
+ 274:         request_id: str = "",
+ 275:     ) -> bool:
+ 276:         """Wait for submitted reads; allow recomputation when promotion cannot start."""
+ 277:         entry = self._primary.get(identifier)
+ 278:         if entry is not None and entry.ready:
+ 279:             self._hold_primary_entry(request_id, identifier)
+ 280:             return True
+ 281:         self.poll()
+ 282:         available = self._ensure_primary_entry(
+ 283:             identifier,
+ 284:             modality,
+ 285:             num_tokens,
+ 286:             shape,
+ 287:             element_size,
+ 288:             request_id=request_id,
+ 289:         )
+ 290:         self._hold_primary_entry(request_id, identifier)
+ 291:         return available
+ 292: 
+ 293:     def _ensure_primary_entry(
+ 294:         self,
+ 295:         identifier: str,
+
+=== vllm/distributed/ec_transfer/ec_connector/mooncake/config.py L75-105 ===
+  75:     is_producer: bool
+  76:     is_consumer: bool
+  77:     protocol: str
+  78:     buffer_device: str
+  79:     control_host: str
+  80:     control_port: int
+  81:     control_addr: str
+  82:     control_timeout_ms: int
+  83:     push_wait_timeout_s: float
+  84:     pool_size: int
+  85:     reserve_retry_timeout_s: float = 4.0
+  86:     cross_encoder_cache: bool = False
+  87:     store_max_pending_items: int | None = None
+  88:     store_max_pending_bytes: int = 2 * 1024**3
+  89:     store_max_put_pool_bytes: int | None = None
+  90:     store_read_buffer_bytes: int = 128 * 1024**2
+  91: 
+  92:     @classmethod
+  93:     def from_vllm_config(cls, vllm_config: VllmConfig) -> MooncakeECConfig:
+  94:         parallel_config = vllm_config.parallel_config
+  95:         ec_config = vllm_config.ec_transfer_config
+  96:         assert ec_config is not None
+  97: 
+  98:         if ec_config.is_ec_producer:
+  99:             if parallel_config.tensor_parallel_size > 1:
+ 100:                 raise ValueError(
+ 101:                     "ECMooncakeConnector producers require tensor_parallel_size=1."
+ 102:                 )
+ 103:             if parallel_config.pipeline_parallel_size > 1:
+ 104:                 raise ValueError(
+ 105:                     "ECMooncakeConnector producers do not support pipeline parallelism."
+
+=== vllm/distributed/ec_transfer/ec_connector/mooncake/metrics.py L35-65 ===
+  35:     """Producer push, consumer load, and transfer lifecycle metrics."""
+  36: 
+  37:     PUSH_BYTES = "vllm:ec_mooncake_push_bytes"
+  38:     PUSH_TIME = "vllm:ec_mooncake_push_time_seconds"
+  39:     PUSH_DURATION = "vllm:ec_mooncake_push_duration_seconds"
+  40:     PUSH_SIZE = "vllm:ec_mooncake_push_size_bytes"
+  41:     PUSH_FAILURES = "vllm:ec_mooncake_push_failures"
+  42:     LOAD_BYTES = "vllm:ec_mooncake_load_bytes"
+  43:     LOAD_FAILURES = "vllm:ec_mooncake_load_failures"
+  44:     EXPIRED_TRANSFERS = "vllm:ec_mooncake_expired_transfers"
+  45:     UNAVAILABLE_REQUESTS = "vllm:ec_mooncake_unavailable_requests"
+  46: 
+  47: 
+  48: _COUNTER_METRICS: dict[str, str] = {
+  49:     ECMooncakeMetricName.PUSH_BYTES: (
+  50:         "Total bytes written by completed Mooncake EC producer push batches "
+  51:         "across destination shards."
+  52:     ),
+  53:     ECMooncakeMetricName.PUSH_TIME: (
+  54:         "Total Mooncake data-plane write time for completed EC producer push "
+  55:         "batches, in seconds."
+  56:     ),
+  57:     ECMooncakeMetricName.PUSH_FAILURES: (
+  58:         "Failed Mooncake EC producer push items (conflicting, reservation, "
+  59:         "write, or completion failures)."
+  60:     ),
+  61:     ECMooncakeMetricName.LOAD_BYTES: (
+  62:         "Total bytes loaded into encoder cache by Mooncake EC consumer workers "
+  63:         "(including local resident reuses)."
+  64:     ),
+  65:     ECMooncakeMetricName.LOAD_FAILURES: (
+
+=== docs/features/disagg_encoder.md L379-436 ===
+ 379: ### Orchestration flow
+ 380: 
+ 381: 1. A request finishes on the producer. `ECCPUConnector.request_finished()` returns, for each `mm_hash` still resident in its CPU tier:
+ 382: 
+ 383:    ```python
+ 384:    {mm_hash: {"metadata": {...}, "peer_host": str, "peer_port": int, "size_bytes": int}}
+ 385:    ```
+ 386: 
+ 387:    surfaced to the caller as `ec_transfer_params` (`RequestOutput.ec_transfer_params` / `EngineCoreOutput.ec_transfer_params`). `metadata` carries the placeholder fields the model declares for the modality, for an orchestrator that rewrites the media into a metadata-only reference; the remaining keys are the connector's own handle on the published encoding.
+ 388: 
+ 389:    The two halves are published together or not at all. An `mm_hash` the producer cannot serve — never saved because the region was full, or evicted since — is reported with empty `metadata` and no address, so an orchestrator leaves the media on the request and the consumer encodes it locally.
+ 390: 2. The orchestrator issues a follow-up request with the same `mm_hash` to a consumer instance, passing the producer's `ec_transfer_params` through `SamplingParams.extra_args["ec_transfer_params"]`.
+ 391: 3. On the consumer, `ECCPUScheduler.ensure_cache_available()` checks `request.ec_transfer_params`. A ready CPU-tier entry or a runner encoder-cache entry with a matching embedding count avoids a remote transfer. For each announced `mm_hash` without either cache hit, it opens a ZMQ session to `(peer_host, peer_port)`, sends an `XferReq`, and on an `OK` `XferAck` issues a READ that pulls the blocks straight from the producer's mmap into its own. The request is deferred until the READ completes.
+ 392: 4. A `NACK_NOT_READY` means the producer announced the encoding but its GPU→mmap save has not landed yet. The consumer releases the in-flight entry without recording a failure and re-requests the read on a later step, so a save that lands a few steps late costs latency rather than a recompute.
+ 393: 5. On any other NACK (`NACK_MISSING`, `NACK_INCOMPAT`, `NACK_VERSION`, `NACK_INTERNAL`), ack timeout, read timeout, or peer disconnect, the consumer discards the in-flight entry and uses local input when available. A metadata-only request fails if the consumer has no usable local input.
+ 394: 
+ 395: Before starting READs, the consumer reserves space for a request's remaining
+ 396: remote encodings, counting each shared encoding once. A request starts its
+ 397: remote transfer timeout after its first reservation. If it later needs to
+ 398: reacquire capacity, the consumer handles terminal READ failures and expired
+ 399: transfer budgets before trying to reserve again. Ready encodings in a reservation
+ 400: stay protected while the request needs them. If the required encodings exceed the
+ 401: entire CPU region, the consumer falls back when local input is available or fails
+ 402: the request when it only has placeholder metadata.
+ 403: 
+ 404: Capacity waiters keep their FIFO positions. A waiting request can pass an earlier
+ 405: waiter when the scheduler's current LoRA slots prevent that waiter from running
+ 406: or its external KV lookup is pending. If capacity is insufficient, an eligible
+ 407: waiting request can reclaim reservations from non-running owners blocked for
+ 408: either reason. Reclaimed owners rejoin the capacity queue and may need to
+ 409: refetch an evicted encoding.
+ 410: 
+ 411: A running request that loses a GPU encoder-cache hit can reclaim reservations from
+ 412: waiting requests. In-flight READs and H2D copies retain their blocks until their
+ 413: existing completion paths release them.
+ 414: 
+ 415: #### Protocol
+ 416: 
+ 417: - **Control plane**: ZMQ. By default, each producer binds a `ROUTER` socket on the local IP returned by vLLM's `get_ip()` with an OS-assigned port and advertises the bound port through `ec_transfer_params.peer_port`. Optional host and port overrides are listed below. Each consumer opens one `DEALER` connection per producer peer, with ZMQ heartbeating (2s interval, 4s timeout, 8s TTL) to detect a dead peer. `XferReq`/`XferAck` are `msgspec` msgpack structs, versioned by `EC_CONNECTOR_VERSION` (currently `4`) — a version mismatch is NACKed.
+ 418: - **Compatibility check**: every `XferReq` carries a SHA-256 hash over `(vllm_version, model, dtype, block_size_bytes)`; the producer NACKs (`NACK_INCOMPAT`) any peer whose hash differs.
+ 419: - **Ack statuses**: `OK`, `NACK_MISSING` (the producer no longer holds the encoding), `NACK_NOT_READY` (held, but its save has not landed), `NACK_INCOMPAT`, `NACK_VERSION`, `NACK_INTERNAL`. Only `NACK_NOT_READY` is retryable — `RETRYABLE_NACKS` in `cpu/protocol.py` is what both ends consult, so the classification lives with the wire vocabulary rather than at each call site.
+ 420: - **Data plane**: NIXL (`UCX` backend) or MoRI-IO (RDMA backend), chosen by `ec_transport`; consumer-initiated `READ` either way — the consumer pulls bytes directly out of the producer's registered mmap region; the producer never pushes. MoRI-IO has no per-transfer notification equivalent to NIXL's, so the MoRI-IO transport tells the producer a READ finished over a ZMQ `PUSH`→`PULL` pair; the producer's `PULL` endpoint travels in its agent metadata.
+ 421: - **Producer restart recovery**: the `XferAck` carries the producer's NIXL agent metadata, so a consumer can recover a READ against a restarted producer without a fresh handshake round-trip.
+ 422: - The consumer waits up to `consumer_ack_timeout_s` (default 30 seconds) for a grant. The NIXL read timeout is 20 seconds, bounded by the remaining 30-second pin lease.
+ 423: 
+ 424: A dedicated encoder-only `ECCPUConnector` P2P producer can reuse a ready CPU entry
+ 425: when the same encoding has been evicted from its GPU cache. It publishes the
+ 426: existing entry without running the encoder or copying the embedding back to the
+ 427: GPU. The producer pins the entry through descriptor construction unless saving
+ 428: another embedding needs the space. This includes saves from the GPU encoder
+ 429: cache. If the entry is evicted, the producer leaves the original media available
+ 430: for the consumer. Its row count still applies to UUID validation for outstanding
+ 431: requests that reused the entry. A remote READ is protected by its own grant.
+ 432: 
+ 433: An encoder-cache reset invalidates existing CPU entries and releases publication
+ 434: pins. In-flight transfers retain their blocks until completion. A fresh
+ 435: encoding can be reused after its CPU save completes.
+ 436: 
+
+=== docs/features/disagg_encoder.md L475-515 ===
+ 475: On the consumer, use the following PromQL query to calculate the fraction
+ 476: of terminal remote reads that succeeded over five minutes.
+ 477: 
+ 478: ```promql
+ 479: sum by (model_name) (rate(vllm:ec_cpu_remote_hits_total[5m]))
+ 480: /
+ 481: (
+ 482:   sum by (model_name) (rate(vllm:ec_cpu_remote_hits_total[5m]))
+ 483:   + sum by (model_name) (rate(vllm:ec_cpu_remote_failures_total[5m]))
+ 484: )
+ 485: ```
+ 486: 
+ 487: A shared read counts once regardless of how many requests await it.
+ 488: Connection and transfer startup failures count as terminal failures.
+ 489: Local cache hits bypass the remote read. Retryable responses increment
+ 490: `vllm:ec_cpu_remote_retries_total` separately. A window with no terminal
+ 491: reads has no defined hit rate.
+ 492: 
+ 493: A failed read can still yield a successful response. Compare these counters
+ 494: to distinguish the outcomes.
+ 495: 
+ 496: | Consumer metric | What increments it |
+ 497: | --- | --- |
+ 498: | `vllm:ec_cpu_local_fallbacks_total` | An unavailable remote item falls back to local input, including supplied embeddings. |
+ 499: | `vllm:ec_cpu_local_recomputes_total` | The scheduler commits a local encode after fallback, excluding passthrough embeddings. |
+ 500: | `vllm:ec_cpu_unavailable_requests_total` | A request has no usable local input after a remote item becomes unavailable. |
+ 501: 
+ 502: ### Troubleshooting
+ 503: 
+ 504: Start with a new image and [verify the transfer](#send-a-request-and-verify-the-transfer).
+ 505: Check the [consumer metrics](#monitoring) before interpreting a successful HTTP response.
+ 506: 
+ 507: | Symptom | What to check |
+ 508: | --- | --- |
+ 509: | No remote reads | Check for a local cache hit. Verify that both workers enable `ec_enable_p2p`, use the same `ec_transport` and receive the correct roles. |
+ 510: | Connection fails | Check that the consumer can reach the advertised `VLLM_EC_SIDE_CHANNEL_HOST` and port. Loopback works only within one network namespace. |
+ 511: | `NACK_INCOMPAT` | Compare the vLLM version, model, dtype and embedding block size on both workers. |
+ 512: | `NACK_NOT_READY` | E is still saving the embedding. The consumer retries on a later step. Check the retry counter before treating this as a failed read. |
+ 513: | `NACK_MISSING` | E no longer holds the embedding. Check the producer's CPU cache capacity and eviction rate. |
+ 514: | Local fallback or a failed request | If the embedding is unavailable, the consumer needs usable local input. Metadata alone cannot reconstruct the embedding. Try `--no-rewrite` to debug with raw media. |
+ 515: 
+
+=== docs/features/disagg_encoder.md L680-746 ===
+ 680: When stats collection is enabled (the default; disabled with `--disable-log-stats`), `ECMooncakeConnector` exports per-engine Prometheus metrics on `/metrics` and emits periodic `EC Transfer metrics:` summaries:
+ 681: 
+ 682: | Metric | Type | Side | Description |
+ 683: | --------- | ------- | ------- | ------------- |
+ 684: | `vllm:ec_mooncake_push_bytes_total` | Counter | Producer | Total bytes written by completed push batches across destination shards. |
+ 685: | `vllm:ec_mooncake_push_time_seconds_total` | Counter | Producer | Total Mooncake data-plane write time for completed push batches, in seconds. |
+ 686: | `vllm:ec_mooncake_push_duration_seconds` | Histogram | Producer | Per-batch Mooncake data-plane write duration for completed push batches, in seconds. |
+ 687: | `vllm:ec_mooncake_push_size_bytes` | Histogram | Producer | Per-batch total bytes written for completed push batches. |
+ 688: | `vllm:ec_mooncake_push_failures_total` | Counter | Producer | Failed producer push items (conflicting, reservation, write, or completion failures). |
+ 689: | `vllm:ec_mooncake_load_bytes_total` | Counter | Consumer | Total bytes loaded into encoder cache by consumer workers (including local resident reuses). |
+ 690: | `vllm:ec_mooncake_load_failures_total` | Counter | Consumer | Failed consumer cache loads across receiving ranks. |
+ 691: | `vllm:ec_mooncake_expired_transfers_total` | Counter | Scheduler | Transfers timed out by scheduler expiration (both unconsumed `AVAILABLE -> EXPIRED` and timed-out `LOADING -> UNAVAILABLE` transitions). |
+ 692: | `vllm:ec_mooncake_unavailable_requests_total` | Counter | Scheduler | Requests marked unavailable due to transfer failures or timeouts. |
+ 693: 
+ 694: ### Troubleshoot Mooncake transfers
+ 695: 
+ 696: | Symptom | Likely cause |
+ 697: | --------- | ---------------- |
+ 698: | `Install mooncake-transfer-engine` / `libcudart.so.*` | Wrong or missing Mooncake wheel for this CUDA major. |
+ 699: | `Failed to register memory ... Bad address [14]` | GPUDirect registration failed. Set `WITH_NVIDIA_PEERMEM=0`. |
+ 700: | Proxy startup error about E+PD only | `--ec-consumer-zmq-addrs` used with a real `--prefill-servers-urls`. |
+ 701: | Consumer waits then errors; encoder never finishes the push | `--ec-consumer-zmq-addrs` does not match consumer `ec_ip`/`ec_port`, or producer/consumer protocols differ. |
+ 702: | TCP transfers stall on a host that also has RDMA | Export `MC_FORCE_TCP=1`. |
+ 703: | Producer rejected at startup | Encoder used tensor, pipeline, or data parallelism. Keep the producer unsharded. |
+ 704: 
+ 705: ## Cross-Encoder Output Reuse
+ 706: 
+ 707: If another request for image A reaches a different encoder, its scheduler can
+ 708: check a shared Mooncake Store on a local cache miss. Encoders publish newly
+ 709: computed image embeddings asynchronously. A hit skips vision model execution.
+ 710: 
+ 711: ![Encoder 0 publishes the embedding for image A to Mooncake Store. Encoder 1 reuses it on a later hit. Both send the embedding to prefill via Mooncake P2P.](../assets/features/disagg_encoder/encoder_reuse.svg)
+ 712: 
+ 713: Both encoders still deliver embeddings to P or PD through the usual point-to-point path. A
+ 714: prefix-cache hit at P alone does not prevent the proxy from dispatching media
+ 715: to E.
+ 716: 
+ 717: ### Requirements
+ 718: 
+ 719: - A working [ECMooncakeConnector deployment](#ecmooncakeconnector). See the [Mooncake integration example](../../tests/v1/ec_connector/integration/run_epd_mooncake_ec_full_pipeline.sh)
+ 720:   for the base E/PD configuration.
+ 721: - Encoder TP=1 and no dynamic LoRA.
+ 722: - `--mm-processor-cache-gb` greater than zero to preserve content identifiers.
+ 723: - Mooncake 0.3.12 or later with a running Store. RAM-only and SSD offloading
+ 724:   (`enable_offload: true` in `MOONCAKE_CONFIG_PATH`) are supported.
+ 725: 
+ 726: Shared reuse supports images with contiguous 2D FP16, BF16 or FP32 encoder outputs.
+ 727: Other modalities use normal encoding; non-contiguous outputs are not published.
+ 728: 
+ 729: ### Usage
+ 730: 
+ 731: On each Encoder, add `cross_encoder_cache: true` to the existing producer
+ 732: `--ec-transfer-config`, preserving its P2P settings:
+ 733: 
+ 734: ```json
+ 735: {
+ 736:   "ec_connector": "ECMooncakeConnector",
+ 737:   "ec_role": "ec_producer",
+ 738:   "ec_connector_extra_config": {
+ 739:     "cross_encoder_cache": true
+ 740:   }
+ 741: }
+ 742: ```
+ 743: 
+ 744: Prefill keeps its existing `ECMooncakeConnector` consumer configuration and does
+ 745: not need a Store client.
+ 746: 
+
+=== docs/features/disagg_encoder.md L778-859 ===
+ 778: These options belong in the producer's `ec_connector_extra_config`:
+ 779: 
+ 780: | Option | Default | Description |
+ 781: | --- | --- | --- |
+ 782: | `cross_encoder_cache` | `false` | Enable shared output reuse. |
+ 783: | `embedding_cache_prefix` | `""` | Namespace prefix for shared embeddings. |
+ 784: | `embedding_model_identity` | Configured model path | Override the model field in Store keys. Matching multimodal identifiers are still required. |
+ 785: | `store_max_pending_items` | unset (`None`) | Optional positive limit on pending publications per Encoder. Omitted or `null` means no item-count limit; the byte budget still applies. |
+ 786: | `store_max_pending_bytes` | `2147483648` (2 GiB) | Maximum retained tensor storage for pending publications per Encoder. Must be positive. |
+ 787: | `store_read_buffer_bytes` | `134217728` (128 MiB) | Maximum reusable CPU staging buffer per Encoder; pinned for CUDA outputs. Must be positive. |
+ 788: | `store_max_put_pool_bytes` | unset (`None`) | Optional positive byte limit on shared P2P send-pool regions retained by Store PUT per Encoder. Objects exceeding the limit use the original-tensor PUT path. |
+ 789: | `preferred_segment` | unset (`None`) | Preferred Mooncake Store segment for embedding publication. |
+ 790: 
+ 791: Encoders sharing outputs must use the same immutable weights, compatible
+ 792: preprocessing and matching multimodal identifiers. Use the same configured model
+ 793: path for automatic identifiers: `embedding_model_identity` alone does not enable
+ 794: reuse across different paths. Change `embedding_cache_prefix` when replacing
+ 795: weights in place or changing output-affecting settings. Caller-provided UUIDs
+ 796: must consistently identify the same input; see [cached inputs](multimodal_inputs.md#cached-inputs).
+ 797: 
+ 798: ### Store limitations
+ 799: 
+ 800: - Store reads run in background threads. Reuse skips Encoder computation, but not
+ 801:   preprocessing, P2P delivery or the scheduler's Encoder budget reservation.
+ 802: - Hits are read through one lazily allocated, registered CPU staging buffer.
+ 803:   Each image is copied to an independent output tensor before its staging range
+ 804:   is reused. Concurrent reads share `store_read_buffer_bytes`; an individual object
+ 805:   larger than this capacity (including its 24-byte header) falls back to encoding.
+ 806:   Staging memory is additional to the Store's `local_buffer_size` and is released
+ 807:   on healthy shutdown. The first load includes allocation and registration costs.
+ 808: - Publication is best-effort. A request can finish before its outputs reach the
+ 809:   Store, so concurrent cold requests may still encode the same image.
+ 810: - Publication budgets count each retained backing storage once across pending
+ 811:   views. Its charge is released after the last view is safely reclaimed.
+ 812:   Exceeding a budget skips the write. Store client buffers and the P2P pool
+ 813:   consume additional memory.
+ 814: - Cache misses and recoverable read errors fall back to encoding. Recoverable
+ 815:   publication errors skip the write. Unexpected native errors or unconfirmed
+ 816:   I/O completion or buffer release can fail the worker.
+ 817: - Incompatible objects are rejected without replacement; they can trigger
+ 818:   repeated fallback until evicted.
+ 819: - An independent Store can retain embeddings across Encoder restarts. Capacity,
+ 820:   eviction and resilience to Store failures depend on the Store deployment.
+ 821: - The `protocol:v3` namespace isolates the compact embedding format from older
+ 822:   cache objects. Encoders using different format versions do not share hits.
+ 823: 
+ 824: ## Encoder cache events
+ 825: 
+ 826: Encoder cache (EC) events mirror [KV cache events](kv_offloading_usage.md) so a
+ 827: router or cache-aware orchestrator can tell which instances already hold the
+ 828: encoder output for a given multimodal input. Events are keyed by the multimodal
+ 829: hash (`mm_hash`) and use the same ZMQ publisher and replay buffer as KV events.
+ 830: 
+ 831: Enable them on the scheduler with `--ec-events-config`:
+ 832: 
+ 833: ```bash
+ 834: vllm serve Qwen/Qwen2.5-VL-3B-Instruct \
+ 835:   --ec-events-config '{"enable_ec_cache_events": true, "publisher": "zmq", "topic": "ec-events"}'
+ 836: ```
+ 837: 
+ 838: The default endpoint is `tcp://*:6558`. Like KV events, the port is shifted up
+ 839: by the data-parallel rank; the block starts 1000 ports above the 5557/5558 KV
+ 840: events block, so both streams can be enabled at once on hosts with up to 1000
+ 841: DP ranks without an explicit `endpoint`.
+ 842: 
+ 843: The event types are `ECStored(mm_hashes, medium)`, `ECRemoved(mm_hashes,
+ 844: medium)` and `AllECCleared()`, delivered in an `ECEventBatch`. The GPUs of the
+ 845: scheduler's own encoder cache report `medium="GPU"`; a connector that offloads
+ 846: encoder outputs adds its own events through `ECConnectorBase.take_events()`.
+ 847: Local GPU cache events are published even when no EC connector is configured.
+ 848: `ECCPUConnector` reports its CPU region with `medium="CPU"`: `ECStored` once
+ 849: an offloaded or fetched output can be loaded, and `ECRemoved` when it is
+ 850: evicted. Resetting the encoder cache also clears this region, and the one
+ 851: `AllECCleared` covers both tiers: CPU events queued before the reset are
+ 852: dropped, and transfers still in flight at the reset report no `ECStored`.
+ 853: 
+ 854: Events are off by default and use the `null` publisher when disabled. Subscribe
+ 855: the same way as for KV events, decoding `ECEventBatch` from
+ 856: `vllm.distributed.ec_transfer.ec_events`; see
+ 857: [kv_events_subscriber.py](../../examples/features/kv_events/kv_events_subscriber.py)
+ 858: for the ZMQ client loop.
+ 859: 
