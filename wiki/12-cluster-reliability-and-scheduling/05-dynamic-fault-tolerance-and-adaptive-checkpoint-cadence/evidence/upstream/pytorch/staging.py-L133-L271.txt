@@ -1,0 +1,139 @@
+   133	class DefaultStager(AsyncStager):
+   134	    """
+   135	    DefaultStager provides a full-featured staging implementation that combines
+   136	    multiple optimization techniques for efficient checkpoint preparation.
+   137	
+   138	    The staging process works as follows:
+   139	    1. State dictionary is submitted for staging (sync or async)
+   140	    2. Tensors are copied from GPU to optimized CPU storage
+   141	    3. CUDA operations are synchronized if non-blocking copies are used
+   142	    4. Staged state dictionary is returned or made available via Future
+   143	
+   144	    Usage Patterns:
+   145	        # Synchronous staging
+   146	        stager = DefaultStager(StagingOptions(use_async_staging=False))
+   147	        staged_dict = stager.stage(state_dict)
+   148	        stager.close()
+   149	
+   150	        # Asynchronous staging
+   151	        stager = DefaultStager(StagingOptions(use_async_staging=True))
+   152	        future = stager.stage(state_dict)
+   153	        # ... do other work ...
+   154	        staged_dict = future.result()
+   155	        stager.close()
+   156	
+   157	    Performance Considerations:
+   158	        - Async staging provides best performance when model computation
+   159	          can overlap with staging operations
+   160	        - Pinned memory improves CPU-GPU transfer speeds but uses more memory
+   161	        - Shared memory allows efficient IPC to checkpoint process
+   162	        - Non-blocking copies reduce GPU idle time during memory transfers
+   163	
+   164	    Thread Safety:
+   165	        DefaultStager is not thread-safe. Each thread should use its own
+   166	        instance, or external synchronization should be provided.
+   167	    """
+   168	
+   169	    def __init__(
+   170	        self,
+   171	        config: StagingOptions = StagingOptions(),
+   172	    ):
+   173	        self._config = config
+   174	        self._state_dict_stager = StateDictStager(
+   175	            pin_memory=config.use_pinned_memory, share_memory=config.use_shared_memory
+   176	        )
+   177	        self._staging_executor = None
+   178	        self._staging_stream = None
+   179	        if self._config.use_async_staging:
+   180	            self._staging_executor = ThreadPoolExecutor(max_workers=1)
+   181	            if torch.accelerator.is_available():
+   182	                # Note: stream needs to be initialized on the main thread after default cuda
+   183	                # stream is setup/used to avoid the risk of accidentally reusing the main
+   184	                # compute stream or in other cases kernels actually launching from the
+   185	                # main thread.
+   186	                self._staging_stream = torch.Stream()
+   187	
+   188	        if self._config.use_non_blocking_copy:
+   189	            if not torch.accelerator.is_available():
+   190	                raise AssertionError(
+   191	                    "Non-blocking copy requires that the current accelerator is available."
+   192	                )
+   193	
+   194	        self._staging_future: Future[STATE_DICT_TYPE] | None = None
+   195	
+   196	    def stage(
+   197	        self,
+   198	        state_dict: STATE_DICT_TYPE,
+   199	        **kwargs: Any,
+   200	    ) -> STATE_DICT_TYPE | Future[STATE_DICT_TYPE]:
+   201	        """
+   202	        This function is responsible for staging the state_dict.
+   203	        See class docstring for more details on staging.
+   204	        If use_async_staging is True, it will return a Future object that will be
+   205	        fulfilled when staging is complete.
+   206	        If use_async_staging is False, it will return the fully staged state_dict.
+   207	
+   208	        Args:
+   209	            state_dict (STATE_DICT_TYPE): The state_dict to be staged.
+   210	        """
+   211	        if self._config.use_async_staging:
+   212	            if self._staging_executor is None:
+   213	                raise AssertionError(
+   214	                    "staging_executor should not be None for async staging"
+   215	                )
+   216	            self._staging_future = self._staging_executor.submit(
+   217	                self._stage,
+   218	                state_dict,
+   219	                **kwargs,
+   220	            )
+   221	            return self._staging_future
+   222	        else:
+   223	            return self._stage(state_dict, **kwargs)
+   224	
+   225	    def _stage(self, state_dict: STATE_DICT_TYPE, **kwargs: Any) -> STATE_DICT_TYPE:
+   226	        if self._config.use_non_blocking_copy:
+   227	            if not (self._staging_stream or not self._config.use_async_staging):
+   228	                raise AssertionError(
+   229	                    "Non-blocking copy in a background thread for async staging needs staging_stream to be initialized."
+   230	                )
+   231	            with (
+   232	                self._staging_stream
+   233	                if self._staging_stream is not None
+   234	                else nullcontext()
+   235	            ):
+   236	                state_dict = self._state_dict_stager.stage(
+   237	                    state_dict, non_blocking=self._config.use_non_blocking_copy
+   238	                )
+   239	            # waits for the enqued copy operations to finish.
+   240	            self._staging_stream.synchronize() if self._staging_stream else torch.accelerator.synchronize()
+   241	        else:
+   242	            state_dict = self._state_dict_stager.stage(state_dict, non_blocking=False)
+   243	
+   244	        return state_dict
+   245	
+   246	    def close(self) -> None:
+   247	        """
+   248	        Clean up all resources used by the DefaultStager. Shuts down the ThreadPoolExecutor
+   249	        used for async staging operations and cleans up the underlying StateDictStager's
+   250	        cached storages. Should be called when the stager is no longer needed to prevent
+   251	        resource leaks, especially in long-running applications. After calling close(),
+   252	        the stager should not be used for further staging operations.
+   253	
+   254	        Example Usage:
+   255	            stager = DefaultStager(StagingOptions(use_async_staging=True))
+   256	            future = stager.stage(state_dict)
+   257	            result = future.result()
+   258	            stager.close()  # Clean up all resources
+   259	        """
+   260	        if self._staging_executor:
+   261	            self._staging_executor.shutdown(wait=True)
+   262	        self._state_dict_stager.close()
+   263	
+   264	    def synchronize_staging(self) -> None:
+   265	        """
+   266	        When use_async_staging is True, this method will wait until staging is complete.
+   267	        If use_async_staging is False, this method is a no-op.
+   268	        """
+   269	        if self._staging_future is not None:
+   270	            self._staging_future.result()
+   271	

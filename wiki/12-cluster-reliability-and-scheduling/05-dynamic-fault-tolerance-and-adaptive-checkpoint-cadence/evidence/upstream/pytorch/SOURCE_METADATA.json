@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/pytorch/pytorch.git",
+  "branch": "origin/main",
+  "tag": "trunk/6a177fbd8995f9fe88ed2eafefd56fd8e444e8ea",
+  "commit_sha": "6a177fbd8995f9fe88ed2eafefd56fd8e444e8ea",
+  "commit_date": "2026-12-29T20:20:23+00:00",
+  "commit_subject": "[MPS] Replace eigh device-memory kernel with sync-free blocked Jacobi (#211124)",
+  "checked_at": "2026-12-30T11:02:00+08:00",
+  "license": "BSD-3-Clause (see LICENSE.txt)",
+  "notes": "Read-only extraction via `git -C .cache/upstream/pytorch show 6a177fbd8995f9fe88ed2eafefd56fd8e444e8ea:<path>`. Covers DCP async_save (`AsyncSaveResponse(staging_completion, upload_completion)`) and `DefaultStager` (`StagingOptions`, `_staging_stream`, `_state_dict_stager.stage`).",
+  "snippets": [
+    "LICENSE.txt",
+    "state_dict_saver.py-L298-L396.txt",
+    "staging.py-L133-L271.txt"
+  ]
+}

@@ -1,0 +1,6 @@
+W1230 11:19:32.245000 79178 site-packages/torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+/Users/wangyuxiao/miniforge3/envs/ai-infra/lib/python3.12/site-packages/torch/distributed/checkpoint/utils.py:488: UserWarning: torch.distributed is disabled, unavailable or uninitialized, assuming the intent is to save in a single process.
+  return func(*args, **kwargs)
+/Users/wangyuxiao/miniforge3/envs/ai-infra/lib/python3.12/site-packages/torch/distributed/checkpoint/utils.py:488: UserWarning: torch.distributed is disabled, unavailable or uninitialized, assuming the intent is to load in a single process.
+  return func(*args, **kwargs)
+Wrote verified Section 12.05 report to drafts/12-cluster-reliability-and-scheduling/05-dynamic-fault-tolerance-and-adaptive-checkpoint-cadence/evidence/runs/cpu/results.json

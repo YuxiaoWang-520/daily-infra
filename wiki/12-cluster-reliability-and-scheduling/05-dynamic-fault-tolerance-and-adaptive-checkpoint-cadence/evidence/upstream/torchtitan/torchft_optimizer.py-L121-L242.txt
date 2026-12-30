@@ -1,0 +1,122 @@
+   121	    def step(self, closure: Callable[[], float] | None = None) -> float | None:
+   122	        assert closure is None, "OptimizersContainer does not support closures"
+   123	        if self._quorum_manager is not None:
+   124	            # should_commit() votes, so it is called once per step.
+   125	            self.step_committed = self._quorum_manager.should_commit()
+   126	        if not self.step_committed:
+   127	            return None
+   128	        self.step_lr = self.optimizers[0].param_groups[0]["lr"]
+   129	        # Call inner optimizers directly to avoid re-entering container hooks.
+   130	        for optimizer in self.optimizers:
+   131	            optimizer.step()
+   132	        return None
+   133	
+   134	    def zero_grad(self, set_to_none: bool = True) -> None:
+   135	        if self._quorum_manager is not None:
+   136	            for hook in self._pre_quorum_hooks:
+   137	                hook()
+   138	            self._quorum_manager.start_quorum()
+   139	        super().zero_grad(set_to_none=set_to_none)
+   140	
+   141	
+   142	class TorchFTOptim(Optim):
+   143	    """Vote out non-finite steps instead of asserting."""
+   144	
+   145	    # A divergence that persists across retries is not a communication fault.
+   146	    MAX_CONSECUTIVE_NON_FINITE_STEPS = 10
+   147	
+   148	    @dataclass(kw_only=True, slots=True)
+   149	    class Config(Optim.Config):
+   150	        optimizer: OptimizersContainer.Config = field(
+   151	            default_factory=TorchFTOptimizersContainer.Config
+   152	        )
+   153	
+   154	    def __init__(self, config: Config, **kwargs: Any) -> None:
+   155	        super().__init__(config, **kwargs)
+   156	        self._quorum_manager = None
+   157	        self._consecutive_non_finite_steps = 0
+   158	
+   159	    def configure_fault_tolerance(self, ft_manager: "TorchFTManager") -> None:
+   160	        """Configure quorum handling after the optimizer is built."""
+   161	        # Semi-sync algorithms manage quorum in their own synchronization hooks.
+   162	        self._quorum_manager = (
+   163	            ft_manager.manager if ft_manager.use_async_quorum else None
+   164	        )
+   165	
+   166	    def step(self, loss: torch.Tensor, *, current_step: int) -> torch.Tensor:
+   167	        """Optim.step, except that a step TorchFT votes out leaves the LR
+   168	        schedule and the EMA as they are, for its retry."""
+   169	        if self._quorum_manager is None:
+   170	            return super().step(loss, current_step=current_step)
+   171	        # Matches Optim.step's first-step block.
+   172	        # TODO(https://github.com/intel/torch-xpu-ops/issues/6125): skip on XPU
+   173	        # until XCCL lets the driver reclaim memory that empty_cache() releases
+   174	        # after XCCL collectives.
+   175	        if self._is_first_step_call and device_type != "xpu":
+   176	            if torch.accelerator.is_available() and (
+   177	                not hasattr(device_module, "is_initialized")
+   178	                or device_module.is_initialized()
+   179	            ):
+   180	                device_module.synchronize()
+   181	            device_module.empty_cache()
+   182	        self._is_first_step_call = False
+   183	        grad_norm = self._run_update(loss)
+   184	        # A voted-out step runs again: its LR epoch, the param groups' LRs and
+   185	        # the EMA stay as they are, or as a recovery in should_commit() or
+   186	        # start_quorum() loaded them.
+   187	        if self.optimizers.step_committed:
+   188	            self.lr_schedulers.step()
+   189	            if self.ema is not None:
+   190	                self.ema.step(current_step)
+   191	        return grad_norm
+   192	
+   193	    def _update(self, loss: torch.Tensor) -> torch.Tensor:
+   194	        if self._quorum_manager is None:
+   195	            return super()._update(loss)
+   196	        # Matches Optim._update except for the finite check.
+   197	        grad_norm = self.gradient_clipper.clip_grad_norm_(
+   198	            self.parameters,
+   199	            self.config.max_norm,
+   200	            parallelism_context=self.parallelism_context,
+   201	        )
+   202	        loss_is_finite = torch.isfinite(loss).all().to(torch.int32)
+   203	        if not self.parallelism_context.pp_enabled or self.pp_has_last_stage:
+   204	            loss_mesh = self.parallelism_context.get_optional_mesh("loss")
+   205	            if loss_mesh is not None:
+   206	                torch.distributed.all_reduce(
+   207	                    loss_is_finite,
+   208	                    op=torch.distributed.ReduceOp.MIN,
+   209	                    group=loss_mesh.get_group(),
+   210	                )
+   211	        pp_mesh = self.parallelism_context.get_optional_mesh("pp")
+   212	        if pp_mesh is not None:
+   213	            torch.distributed.all_reduce(
+   214	                loss_is_finite,
+   215	                op=torch.distributed.ReduceOp.MIN,
+   216	                group=pp_mesh.get_group(),
+   217	            )
+   218	        step_is_finite = loss_is_finite.logical_and(torch.isfinite(grad_norm).all())
+   219	        # Gradients are garbage after a swallowed communication error. Vote the
+   220	        # step out so the replica heals instead of killing its CUDA context.
+   221	        if step_is_finite.item():
+   222	            self._consecutive_non_finite_steps = 0
+   223	        else:
+   224	            self._consecutive_non_finite_steps += 1
+   225	            if (
+   226	                self._consecutive_non_finite_steps
+   227	                > self.MAX_CONSECUTIVE_NON_FINITE_STEPS
+   228	            ):
+   229	                raise RuntimeError(
+   230	                    "Loss or gradient norm is not finite for "
+   231	                    f"{self._consecutive_non_finite_steps} consecutive steps."
+   232	                )
+   233	            logger.warning(
+   234	                "Loss or gradient norm is not finite; skipping step "
+   235	                f"({self._consecutive_non_finite_steps} consecutive)."
+   236	            )
+   237	            self._quorum_manager.report_error(
+   238	                RuntimeError("Loss or gradient norm is not finite.")
+   239	            )
+   240	        # should_commit() in the container step returns False after report_error.
+   241	        self.optimizers.step()
+   242	        return grad_norm

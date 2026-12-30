@@ -1,0 +1,91 @@
+   555	        return ModelWrapper(self.states[MODEL].model)
+   556	
+   557	    @torch.no_grad()
+   558	    def save(self, curr_step: int, last_step: bool = False) -> bool:
+   559	        """Persist state for ``curr_step``."""
+   560	        with sl.log_trace_span("checkpoint_save"):
+   561	            return self._save(curr_step, last_step)
+   562	
+   563	    def maybe_wait_for_staging(self) -> None:
+   564	        """Block until asynchronous staging for the last save completes."""
+   565	        self._maybe_wait_for_staging()
+   566	
+   567	    def close(self) -> None:
+   568	        """Release background threads and other resources."""
+   569	        try:
+   570	            self.maybe_wait_for_staging()
+   571	            self.maybe_wait_for_saving()
+   572	        finally:
+   573	            self._close()
+   574	
+   575	    def maybe_wait_for_saving(self) -> None:
+   576	        """Block until the last asynchronous save completes.
+   577	
+   578	        A manager with no asynchronous save in flight leaves ``save_future`` at
+   579	        ``None`` and never reaches ``_wait_for_saving``.
+   580	        """
+   581	        if getattr(self, "save_future", None) is None:
+   582	            return
+   583	        self._wait_for_saving()
+   584	
+   585	    @abstractmethod
+   586	    def _wait_for_saving(self) -> None:
+   587	        """Await ``save_future`` and clear it. Only called when it is set."""
+   588	
+   589	    # Policies shared by every manager. These depend only on config fields that
+   590	    # BaseCheckpointManager.Config declares, not on how a backend reads or
+   591	    # writes bytes, so they live here rather than once per backend.
+   592	
+   593	    def _should_save(self, curr_step: int, last_step: bool = False) -> bool:
+   594	        """Whether ``curr_step`` is a checkpointing step."""
+   595	        if self.load_only:
+   596	            return False
+   597	        if curr_step == 1 and self.enable_first_step_checkpoint:
+   598	            return True
+   599	        return last_step or curr_step % self.interval == 0
+   600	
+   601	    def _create_checkpoint_id(self, step: int, folder: str = "") -> str:
+   602	        """Standardized checkpoint path, e.g. ``checkpoints/step-100``."""
+   603	        folder = folder or self.folder
+   604	        return filesystem.join(folder, f"step-{step}")
+   605	
+   606	    def _create_last_step_id(self, step: int) -> str:
+   607	        """Path for the final save of a training run.
+   608	
+   609	        A model-only final save is an export that cannot restore the training
+   610	        state, so it goes to ``exports/step-N``, where automatic loading never
+   611	        looks. Step 0 is the seed checkpoint (``create_seed_checkpoint``), which
+   612	        ``load()`` restores as model-only, so it stays at ``step-0``.
+   613	        """
+   614	        if self.last_save_model_only and step > 0:
+   615	            return self._create_checkpoint_id(
+   616	                step, folder=filesystem.join(self.folder, "exports")
+   617	            )
+   618	        return self._create_checkpoint_id(step)
+   619	
+   620	    @abstractmethod
+   621	    def _load_checkpoint(
+   622	        self,
+   623	        states: dict[str, Any],
+   624	        checkpoint_id: str,
+   625	        *,
+   626	        from_hf: bool,
+   627	        from_quantized: bool,
+   628	    ) -> None:
+   629	        """Restore ``states`` from a resolved checkpoint source."""
+   630	
+   631	    def _states_to_load(self, model_only: bool) -> dict[str, Any]:
+   632	        """Select the live state objects that must be restored."""
+   633	        if model_only:
+   634	            return {MODEL: self.states[MODEL]}
+   635	
+   636	        for exclude_key in self.exclude_from_loading:
+   637	            if exclude_key not in self.states:
+   638	                raise ValueError(f"{exclude_key} not found in state_dict.")
+   639	        return {
+   640	            key: value
+   641	            for key, value in self.states.items()
+   642	            if key not in self.exclude_from_loading
+   643	        }
+   644	
+   645	    @abstractmethod

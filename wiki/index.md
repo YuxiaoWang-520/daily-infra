@@ -2,7 +2,7 @@
 
 本 Wiki 采用教科书式**“全书总览 → 专题章总览 → 有序小节”**的三层总分结构。每章先通过 `README.md` 给出核心矛盾、知识地图与概念对照，再由各小节沿着“小例子 → 自然疑问 → 推导 → 固定版本源码与论文 → 工程取舍 → 可运行代码练习”逐层展开。
 
-- 已发布小节：**82 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
+- 已发布小节：**83 篇**（覆盖全书第 1—14 章，均通过两轮审查、独立 Python 代码审查与本地代码验证）；尚未通过审查的草稿与规划中小节不计入已发布数。
 - 全书进度：第 1—14 章核心主干已全部成形闭环，后续将按需求扩展高阶专题与勘误演进（详见 [选题路线](../ROADMAP.md)）。
 - 按日期查看每日发布记录与历史序号对照：[日更发布日志（Changelog）](changelog.md)。
 - 按需脱敏沉淀的工作实战专题：[按需技术知识索引](../knowledge/index.md)。
@@ -30,7 +30,7 @@ flowchart TB
   C9 -. "跨引擎权重同步" .-> C10
   C2 -. "算子融合与硬件流水" .-> C11["第 11 章：自定义 Kernel、Triton 与底层性能调优<br/>11.01—11.06（6 节）"]
   C3 -. "编译后端与图捕获" .-> C11
-  C6 -. "容错与时间轴观测" .-> C12["第 12 章：大规模集群调度、故障自愈与可靠性<br/>12.01—12.04（4 节）"]
+  C6 -. "容错与时间轴观测" .-> C12["第 12 章：大规模集群调度、故障自愈与可靠性<br/>12.01—12.05（5 节）"]
   C9 -. "网络与 NCCL 排障" .-> C12
   C4 -. "多机推理路由与成本" .-> C12
   C4 -. "长上下文 KV 卸载" .-> C13["第 13 章：AI 存储系统与分级 KV Offload<br/>13.01—13.05（5 节）"]
@@ -64,13 +64,13 @@ flowchart TB
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](09-networking-and-rdma/README.md) | 已成形 | 4／4 | 机内 PCIe／NVLink／NVSwitch、RDMA Verbs 与 GPUDirect、RoCEv2 无损拥塞控制、NCCL 算法与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](10-post-training-and-rl-infra/README.md) | 已成形 | 4／4 | SFT／DPO／PPO／GRPO 多角色架构、Colocate／分离与 VMM 卸载、跨引擎权重同步、长尾 Rollout 与异步流水线 |
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](11-kernel-engineering-and-triton/README.md) | 已成形 | 6／6 | Triton Block 编程与 IR、RMSNorm／RoPE／Fused CrossEntropy、软件流水线／TMA／Warp 分工、数值验收与 NCU 剖析、Inductor 模板／Mix-Order／多架构调优、MoE 低延迟 EP 与 FP8 缩放融合 |
-| 第 12 章 | [大规模集群调度、故障自愈与可靠性](12-cluster-reliability-and-scheduling/README.md) | 已成形 | 4／4 | 集群筛卡与静默计算错误 SDC、慢卡与 NCCL Hang（Flight Recorder）、弹性容错与 ETTR／Goodput、KV 路由／扩缩容与成本建模 |
+| 第 12 章 | [大规模集群调度、故障自愈与可靠性](12-cluster-reliability-and-scheduling/README.md) | 已成形 | 5／5 | 集群筛卡与静默计算错误 SDC、慢卡与 NCCL Hang（Flight Recorder）、弹性容错与 ETTR／Goodput、KV 路由／扩缩容与成本建模、动态容错与自适应 Checkpoint 节拍协同 |
 | 第 13 章 | [AI 存储系统与分级 KV Offload](13-storage-and-kv-offload/README.md) | 已成形 | 5／5 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）、分布式 KV 池、训练数据分布式缓存、并行文件系统 Checkpoint I/O 与多租户沙箱全局编排 |
 | 第 14 章 | [多模态与长视频 VLM 推理与训练系统](14-multimodal-and-vlm-systems/README.md) | 已成形 | 5／5 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式 KV、异构分布式训练／Packing、媒体 I/O 排障与异构批处理／双级弹性缓存协同 |
 
 ---
 
-## 全书已发布小节清单（共 82 篇）
+## 全书已发布小节清单（共 83 篇）
 
 ### [第 1 章：张量布局与数值表示](01-tensor-and-numerics/README.md)
 
@@ -203,6 +203,7 @@ flowchart TB
 | `12.02` | 2026-12-02 | [训练慢卡（Straggler）与集体通信 Hang 怎样用 NCCL Watchdog、Flight Recorder 与时间轴精准定位？](12-cluster-reliability-and-scheduling/02-straggler-detection-nccl-hang-flight-recorder/README.md) | 慢卡极值放大、首报者幻觉、Flight Recorder 四类 Hang、NCCL RAS 与 MAD 慢卡归因 | `05.02`、`06.05`、`09.04`、`12.01` |
 | `12.03` | 2026-12-02 | [大规模训练故障频发时，弹性容错、热备节点与快速重启怎样决定有效训练时间（ETTR／Goodput）？](12-cluster-reliability-and-scheduling/03-elastic-training-fault-recovery-goodput/README.md) | 集群 MTBF、Poisson 更新过程 ETTR、Young-Daly 周期、Erlang-B 热备池与弹性 DP 缩容 | `05.05`、`06.03`—`06.04`、`07.07`、`12.02` |
 | `12.04` | 2026-12-02 | [多机推理集群怎样结合 KV 感知路由、冷启动与 SLO 指标做自动扩缩容和单百万 Token 成本建模？](12-cluster-reliability-and-scheduling/04-inference-autoscaling-routing-and-cost-modeling/README.md) | vLLM `kv_events` 路由、叶先于根 LRU、冷启动／优雅排空扩缩容与 `$/1M tokens` 成本建模 | `03.01`、`04.03`、`04.06`—`04.08`、`08.04`、`12.03` |
+| `12.05` | 2026-12-30 | [训练动态容错与自适应 Checkpoint 节拍协同：集群故障率漂移、存储背压波动与弹性降容下如何动态联动 Young-Daly 周期、热备池与异步落盘？](12-cluster-reliability-and-scheduling/05-dynamic-fault-tolerance-and-adaptive-checkpoint-cadence/README.md) | Weibull 风险率、右删失 Gamma-Poisson、非对称背压旁路、单调 `next_ckpt_step`、动态 Erlang-B 热备与 TorchFT `step_committed` | `06.04`、`07.07`、`12.02`、`12.03` |
 
 ### [第 13 章：AI 存储系统与分级 KV Offload](13-storage-and-kv-offload/README.md)
 

@@ -1,0 +1,31 @@
+flowchart TB
+  subgraph Obs["1. 非平稳观测面：故障率漂移与存储背压"]
+    direction LR
+    FailEv["故障事件与无故障存活时间 (右删失暴露 delta_t)"] --> Est["折扣 Gamma-Poisson 后验 alpha, beta 与硬件风险评分 s_hw"]
+    Tele["硬件前兆遥测 (CEE / NVLink CRC / 温升)"] --> Est
+    Persist["后台 persist_sec 实测延迟"] --> EMA["非对称 EMA 平滑 (快升 0.9 / 慢降 0.3)"]
+  end
+
+  subgraph Ctrl["2. 多约束自适应控制器与防震荡门控"]
+    direction TB
+    Est -->|"lambda_hat(t)"| Daly["Daly 精确最优周期 k_daly"]
+    EMA -->|"W_persist(t)"| Floors["双下界约束：CheckFreq 开销地板 k_ovh 与背压地板 k_bp"]
+    Daly --> Merge["目标周期 k_target = clamp(max(k_daly, k_ovh, k_bp))"]
+    Floors --> Merge
+    Merge --> Gate{"非对称安全门控：k_current 小于安全地板？"}
+    Gate -->|"是：立即抬升防止背压雪崩"| CommitCad["更新 applied_steps"]
+    Gate -->|"否：校验 min_dwell_steps 与 hysteresis_rel"| Hyst{"满足驻留期且相对变化 >= 15%？"}
+    Hyst -->|"是"| CommitCad
+    Hyst -->|"否：保持原节拍"| KeepCad["维持 current_steps"]
+    CommitCad --> Mono["协调者广播单调计划点 next_ckpt_step = last_ckpt_step + applied_steps"]
+    KeepCad --> Mono
+  end
+
+  subgraph Exec["3. 容量与落盘协同执行面"]
+    direction LR
+    Est -->|"offered_load = T_repair * lambda_hat"| Spare["动态热备池 Erlang-B 定容 S*(t) (含预热提前期 L_prov)"]
+    Mono -->|"step_committed 后触发"| Save["TorchTitan / DCP 两阶段 async_save (staging -> persist)"]
+    Quorum["TorchFT Lighthouse 局部 Quorum：坏组剥离与 Peer 内存拉取"] -->|"participating_rank == 0 写主盘"| Save
+  end
+
+  Save -. "下一轮实测 persist 耗时反馈" .-> Persist

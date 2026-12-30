@@ -1,0 +1,166 @@
+   402	    def _save(self, curr_step: int, last_step: bool = False) -> bool:
+   403	        """Save the checkpoint for the current step.
+   404	
+   405	        This function manages the checkpointing lifecycle for the current step.
+   406	        A save is performed if any of the following conditions are met:
+   407	        1. It is the initial seed checkpoint (step 0).
+   408	        2. The current step matches the configured saving interval.
+   409	        3. `last_step` is True, which forces a save regardless of the interval.
+   410	           This typically happens when the training reaches its final step.
+   411	
+   412	        Args:
+   413	            curr_step (int): The current training step.
+   414	            last_step (bool, optional): Whether this is the final step of training.
+   415	
+   416	        Returns:
+   417	            bool: True if a checkpoint was written (or staged, for async modes) on
+   418	            this step.
+   419	        """
+   420	
+   421	        if not self._should_save(curr_step, last_step):
+   422	            return False
+   423	
+   424	        sl.add_step_tag("checkpoint_save")
+   425	
+   426	        self.maybe_wait_for_saving()
+   427	        self._purge_stale_checkpoints(saving_step=curr_step)
+   428	
+   429	        begin = time.monotonic()
+   430	        checkpoint_phase = (
+   431	            "saving" if self.async_mode == AsyncMode.DISABLED else "staging"
+   432	        )
+   433	        logger.info(f"{checkpoint_phase.capitalize()} the checkpointer.")
+   434	
+   435	        if last_step:
+   436	            self._save_last_step(curr_step)
+   437	            logger.info(
+   438	                f"Last step checkpoint completed in {time.monotonic() - begin:.2f}s"
+   439	            )
+   440	            return True
+   441	
+   442	        checkpoint_id = self._create_checkpoint_id(curr_step)
+   443	        states = self._flattened_model_states_sd()
+   444	        async_save_started_at: float | None = None
+   445	
+   446	        if self.async_mode == AsyncMode.ASYNC_WITH_PINNED_MEM:
+   447	            GarbageCollector.collect("GC collection invoked by checkpointer.")
+   448	            if self.stager is None:
+   449	                self.stager = DefaultStager(
+   450	                    StagingOptions(
+   451	                        use_pinned_memory=True,
+   452	                        use_shared_memory=True,
+   453	                        use_async_staging=True,
+   454	                        use_non_blocking_copy=True,
+   455	                    )
+   456	                )
+   457	            # DefaultStager copies on its own stream, which does not wait for the
+   458	            # current stream. Without this wait, it can copy weights and optimizer
+   459	            # state before the optimizer step finishes writing them.
+   460	            staging_stream = self.stager._staging_stream
+   461	            assert staging_stream is not None
+   462	            staging_stream.wait_stream(torch.accelerator.current_stream())
+   463	
+   464	            async_save_started_at = time.monotonic()
+   465	            result = self.dcp_save(
+   466	                states,
+   467	                checkpoint_id=checkpoint_id,
+   468	                async_mode=self.async_mode,
+   469	            )
+   470	            # Calling GC here is not required for this path.
+   471	
+   472	            assert isinstance(result, AsyncSaveResponse)
+   473	            self.staging_future = result.staging_completion
+   474	            self.save_future = result.upload_completion
+   475	
+   476	        elif self.async_mode == AsyncMode.ASYNC:
+   477	            GarbageCollector.collect("GC collection invoked by checkpointer.")
+   478	            async_save_started_at = time.monotonic()
+   479	            result = self.dcp_save(
+   480	                states,
+   481	                checkpoint_id=checkpoint_id,
+   482	                async_mode=self.async_mode,
+   483	            )
+   484	            GarbageCollector.collect("GC collection invoked by checkpointer.")
+   485	
+   486	            assert isinstance(result, Future)
+   487	            self.save_future = result
+   488	
+   489	        else:
+   490	            self.dcp_save(
+   491	                states,
+   492	                checkpoint_id=checkpoint_id,
+   493	                async_mode=AsyncMode.DISABLED,
+   494	                enable_garbage_collection=True,
+   495	            )
+   496	
+   497	        if async_save_started_at is not None:
+   498	            assert self.save_future is not None
+   499	            self.save_future.add_done_callback(
+   500	                lambda _: sl.log_trace_scalar(
+   501	                    {
+   502	                        "train.checkpoint_write.native_dcp.execute.async_total.latency_ms": (
+   503	                            time.monotonic() - async_save_started_at
+   504	                        )
+   505	                        * 1000
+   506	                    }
+   507	                )
+   508	            )
+   509	        logger.info(
+   510	            f"Finished {checkpoint_phase} the checkpoint in "
+   511	            f"{time.monotonic() - begin:.2f} seconds."
+   512	        )
+   513	        return True
+   514	
+   515	    def _maybe_wait_for_staging(self) -> None:
+   516	        """Wait for the staging process to complete if it is active.
+   517	
+   518	        In `ASYNC_WITH_PINNED_MEM` mode, the checkpoint data is first staged from
+   519	        device (GPU) memory to pinned host (CPU) memory. This staging process is
+   520	        asynchronous and designed to overlap with the subsequent training
+   521	        computation (forward/backward passes).
+   522	
+   523	        This method ensures that the staging process has finished before the next
+   524	        checkpoint cycle begins or before training completes, preventing memory
+   525	        contention or race conditions in the pinned memory buffers.
+   526	
+   527	        Raises:
+   528	            RuntimeError: If a staging future is detected while asynchronous mode
+   529	                isn't ASYNC_WITH_PINNED_MEM.
+   530	        """
+   531	
+   532	        if self.staging_future is None:
+   533	            return
+   534	
+   535	        if self.async_mode != AsyncMode.ASYNC_WITH_PINNED_MEM:
+   536	            raise RuntimeError(
+   537	                "self.staging_future is not None, "
+   538	                "but self.async_mode isn't ASYNC_WITH_PINNED_MEM."
+   539	            )
+   540	
+   541	        self.staging_future.result()
+   542	        self.staging_future = None
+   543	
+   544	    def _wait_for_saving(self) -> None:
+   545	        """Wait for any async background checkpoint saving operation to complete.
+   546	
+   547	        This is a blocking call that ensures all checkpoint data has been fully
+   548	        saved to storage. Upon completion, the tracking future is cleared
+   549	        to signify that no background save operations are currently active.
+   550	
+   551	        Raises:
+   552	            RuntimeError: If a save future is detected while asynchronous mode
+   553	                is DISABLED.
+   554	        """
+   555	
+   556	        if self.async_mode == AsyncMode.DISABLED:
+   557	            raise RuntimeError(
+   558	                "self.save_future is not None, but self.async_mode is DISABLED."
+   559	            )
+   560	
+   561	        # Clear before awaiting so a failed save is not retried by a later
+   562	        # close() or __del__ call.
+   563	        save_future = self.save_future
+   564	        assert save_future is not None
+   565	        self.save_future = None
+   566	        save_future.result()
+   567	

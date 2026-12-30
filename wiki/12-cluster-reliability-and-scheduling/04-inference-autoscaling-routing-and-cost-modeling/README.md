@@ -16,7 +16,7 @@ source_checked_at: "2026-12-02T17:43:00+08:00"
 <!-- textbook-nav -->
 > 章节位置：[全书目录](../../index.md) / [第 12 章：大规模集群调度、故障自愈与可靠性](../README.md) / 第 12.04 节
 > 上一节：[12.03 大规模弹性训练、故障容错恢复与 Goodput（ETTR）建模](../03-elastic-training-fault-recovery-goodput/README.md)
-> 下一节：全书终点（第 12 章已完结）
+> 下一节：[12.05 训练动态容错与自适应 Checkpoint 节拍协同](../05-dynamic-fault-tolerance-and-adaptive-checkpoint-cadence/README.md)
 
 > **核心结论**：多机大模型推理集群的延迟与成本不是由单机推理引擎单独决定的，而是由**KV 感知负载均衡路由（数据面）**、**冷启动与 SLO 信号驱动的自动扩缩容（控制面）**以及**单百万 Token 单位经济账本（成本面）**三条闭环共同决定的。单纯轮询会打散前缀缓存，单纯前缀哈希会把热门租户砸成单点雪崩，只有基于轻量级 KV 事件流做“重算代价 + 排队等待 + KV 压力溢出”的联合打分，才能同时保住 `~83%` 命中率与低尾延迟；自动扩缩容必须放弃失真的 `nvidia-smi` GPU 利用率，改用 `vllm:kv_cache_usage_perc`、`vllm:num_requests_waiting` 与 `TTFT`/`ITL`/`preemptions` 指标，配合本地 NVMe／DRAM 预热缓存把冷启动从 `110 s` 压到 `18–20 s`、并用非对称冷却与优雅排水防抖防断流；最终将 KV 命中率、昼夜集群利用率、FP8 量化与 PD 分离统一折算进输入／输出 `$/1M tokens` 模型，就能看清为什么输出 Token 的算力成本天然比输入高 `5×`（命中前缀缓存后更高达 `25×`），以及如何把综合推理成本压降一个数量级。
 

@@ -1,0 +1,84 @@
+   188	    def _save(self, curr_step: int, last_step: bool = False) -> bool:
+   189	        # FT dataloader checkpoint is saved every step (not gated by interval)
+   190	        # to minimize data replay on replica failure.
+   191	        if self.enable_ft_dataloader_checkpoints:
+   192	            self._ft_save(curr_step)
+   193	
+   194	        if self._is_checkpoint_owner():
+   195	            return super()._save(curr_step, last_step)
+   196	        assert self.ft_manager is not None
+   197	        logger.info(
+   198	            "Replica %s doesn't save the full checkpoint.",
+   199	            # pyrefly: ignore [missing-attribute]
+   200	            self.ft_manager.participating_rank(),
+   201	        )
+   202	        # The per-replica dataloader checkpoint above is a side channel, not the
+   203	        # checkpoint this return value describes, so a replica that skipped the
+   204	        # full save reports False.
+   205	        return False
+   206	
+   207	    def _load_checkpoint(
+   208	        self,
+   209	        states: dict[str, Any],
+   210	        checkpoint_id: str,
+   211	        *,
+   212	        from_hf: bool,
+   213	        from_quantized: bool,
+   214	    ) -> None:
+   215	        # The dataloader comes from the per-replica checkpoint instead, and only
+   216	        # when this load includes it (not excluded, not a model-only load).
+   217	        load_ft_dataloader = bool(self.enable_ft_dataloader_checkpoints) and (
+   218	            DATALOADER in states
+   219	        )
+   220	        if load_ft_dataloader:
+   221	            states = {k: v for k, v in states.items() if k != DATALOADER}
+   222	        super()._load_checkpoint(
+   223	            states,
+   224	            checkpoint_id,
+   225	            from_hf=from_hf,
+   226	            from_quantized=from_quantized,
+   227	        )
+   228	        if load_ft_dataloader and not from_hf:
+   229	            load_step = self._parse_step(checkpoint_id.rsplit("/", 1)[-1])
+   230	            if load_step is not None:
+   231	                self._ft_load(load_step)
+   232	
+   233	    def _wait_for_saving(self) -> None:
+   234	        # _ft_save() always uses AsyncMode.ASYNC (regardless of self.async_mode),
+   235	        # so save_future can exist even when self.async_mode is DISABLED. The DCP
+   236	        # manager would incorrectly raise in that case, so we override to handle
+   237	        # it. BaseCheckpointManager.maybe_wait_for_saving has already checked
+   238	        # that save_future is set; assert to narrow it for the type checker.
+   239	        assert self.save_future is not None
+   240	        self.save_future.result()
+   241	        # ASYNC_WITH_PINNED_MEM: the stager manages the future's lifecycle;
+   242	        # all other modes (ASYNC, DISABLED with FT) should clear the future.
+   243	        if self.async_mode != AsyncMode.ASYNC_WITH_PINNED_MEM:
+   244	            self.save_future = None
+   245	
+   246	    def _is_checkpoint_owner(self) -> bool:
+   247	        if self.ft_manager is None:
+   248	            return True
+   249	        # A missing participating rank does not grant checkpoint ownership.
+   250	        # pyrefly: ignore [missing-attribute]
+   251	        return self.ft_manager.participating_rank() == 0
+   252	
+   253	    def _should_purge(self) -> bool:
+   254	        return super()._should_purge() and self._is_checkpoint_owner()
+   255	
+   256	    def _ft_folder(self) -> str:
+   257	        return filesystem.join(self.folder, f"ft-replicat-{self.ft_replica_id}")
+   258	
+   259	    def _ft_save(self, step: int) -> None:
+   260	        begin = time.monotonic()
+   261	        self.maybe_wait_for_saving()
+   262	        checkpoint_id = self._create_checkpoint_id(step, folder=self._ft_folder())
+   263	        result = self.dcp_save(
+   264	            self.ft_states, checkpoint_id=checkpoint_id, async_mode=AsyncMode.ASYNC
+   265	        )
+   266	        # AsyncMode.ASYNC always yields a plain Future; the AsyncSaveResponse and
+   267	        # None arms of dcp_save's return type belong to the other modes.
+   268	        assert isinstance(result, Future)
+   269	        self.save_future = result
+   270	        logger.info(f"Staging torchft checkpoint took {time.monotonic() - begin} secs.")
+   271	

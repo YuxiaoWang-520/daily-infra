@@ -1,0 +1,99 @@
+   298	    torch._C._log_api_usage_once("torch.distributed.checkpoint.async_save")
+   299	
+   300	    if dist.is_available() and dist.is_initialized():
+   301	        pg = process_group or _get_default_group()
+   302	        if torch.device("cpu") not in pg._device_types:
+   303	            raise AssertionError(
+   304	                "A CPU backend must be enabled for async save; try initializing process group with 'cpu:gloo,cuda:nccl'"
+   305	            )
+   306	
+   307	    owned_async_stager: AsyncStager | None = None
+   308	    if async_stager is None:
+   309	        if storage_writer is not None and isinstance(storage_writer, AsyncStager):
+   310	            # bwc with old storage_writers
+   311	            async_stager = storage_writer
+   312	        else:
+   313	            async_stager = DefaultStager(
+   314	                StagingOptions(
+   315	                    False,
+   316	                    False,
+   317	                    False,
+   318	                    False,
+   319	                )
+   320	            )
+   321	            owned_async_stager = async_stager
+   322	
+   323	    state_dict = _stateful_to_state_dict(state_dict)
+   324	
+   325	    owned_async_stager_closed = False
+   326	
+   327	    def maybe_close_owned_async_stager() -> None:
+   328	        nonlocal owned_async_stager_closed
+   329	        if owned_async_stager is not None and not owned_async_stager_closed:
+   330	            owned_async_stager_closed = True
+   331	            owned_async_stager.close()
+   332	
+   333	    @_dcp_method_logger(log_exceptions=True)
+   334	    def stage_state_dict() -> Future[STATE_DICT_TYPE] | STATE_DICT_TYPE:
+   335	        return async_stager.stage(state_dict)
+   336	
+   337	    with contextlib.ExitStack() as stack:
+   338	        if owned_async_stager is not None:
+   339	            stack.callback(maybe_close_owned_async_stager)
+   340	
+   341	        staging_future_or_state_dict = stage_state_dict()
+   342	
+   343	        upload_executor: _AsyncCheckpointExecutor = (
+   344	            _ProcessBasedAsyncCheckpointExecutor()
+   345	            if async_checkpointer_type == AsyncCheckpointerType.PROCESS
+   346	            else _ThreadBasedAsyncCheckpointExecutor()
+   347	        )
+   348	
+   349	        upload_future: Future = upload_executor.execute_save(
+   350	            staging_future_or_state_dict,
+   351	            checkpoint_id=checkpoint_id,
+   352	            storage_writer=storage_writer,
+   353	            planner=planner,
+   354	            process_group=process_group,
+   355	            no_dist=no_dist,
+   356	            use_collectives=use_collectives,
+   357	        )
+   358	
+   359	        if owned_async_stager is not None:
+   360	            upload_future.add_done_callback(lambda _: maybe_close_owned_async_stager())
+   361	            # in the success path transfer cleanup ownership to the upload future
+   362	            stack.pop_all()
+   363	
+   364	    if isinstance(staging_future_or_state_dict, Future):
+   365	        staging_future = staging_future_or_state_dict
+   366	        return_staging_future: Future[None] = Future()
+   367	
+   368	        def callback(
+   369	            original_staging_future: Future[STATE_DICT_TYPE],
+   370	            return_staging_future: Future[None] = return_staging_future,
+   371	        ):
+   372	            try:
+   373	                original_staging_future.result()
+   374	                return_staging_future.set_result(None)
+   375	            except Exception as e:
+   376	                return_staging_future.set_exception(e)
+   377	
+   378	        if not staging_future.done():
+   379	            staging_future.add_done_callback(callback)
+   380	        else:
+   381	            return_staging_future.set_result(None)
+   382	
+   383	        # return new AsyncSaveResponse for users using new ZOC implementation
+   384	        return AsyncSaveResponse(
+   385	            staging_completion=return_staging_future, upload_completion=upload_future
+   386	        )
+   387	    else:
+   388	
+   389	        @_dcp_method_logger(log_exceptions=True)
+   390	        def maybe_synchronize_staging():
+   391	            if async_stager.should_synchronize_after_execute:
+   392	                async_stager.synchronize_staging()
+   393	
+   394	        maybe_synchronize_staging()
+   395	        return upload_future
+   396	

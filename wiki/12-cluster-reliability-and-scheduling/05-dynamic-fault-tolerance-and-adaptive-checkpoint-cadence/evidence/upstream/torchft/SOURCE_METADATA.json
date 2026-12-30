@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/meta-pytorch/torchft.git",
+  "branch": "main",
+  "tag": "85fbd2f",
+  "commit_sha": "85fbd2f17be44c399127139b369a726af5347f70",
+  "commit_date": "2026-12-22T12:17:23-08:00",
+  "commit_subject": "process_group: register() works when the default group is bound to a device (#426)",
+  "checked_at": "2026-12-30T11:02:00+08:00",
+  "license": "BSD-3-Clause (see LICENSE.txt)",
+  "notes": "Cloned shallowly into `.cache/upstream/torchft`. Covers `Manager.start_quorum`, `Manager.should_commit` (`_step`, `_batches_committed`, `_commit_failures`, `max_retries`), and Rust Lighthouse `quorum_compute` (heartbeat timeout, `min_replicas`, split-brain >50% guard, `join_timeout_ms`, `shrink_only`).",
+  "snippets": [
+    "LICENSE.txt",
+    "manager.py-L587-L1065.txt",
+    "lighthouse.rs-L140-L269.txt"
+  ]
+}

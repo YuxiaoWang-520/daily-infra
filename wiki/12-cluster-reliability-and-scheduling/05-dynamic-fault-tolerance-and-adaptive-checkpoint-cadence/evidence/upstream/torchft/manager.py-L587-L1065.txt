@@ -1,0 +1,181 @@
+   587	    def start_quorum(
+   588	        self,
+   589	        allow_heal: bool = True,
+   590	        shrink_only: bool = False,
+   591	        timeout: Optional[timedelta] = None,
+   592	    ) -> None:
+   593	        """
+   594	        .. note::
+   595	            We recommend using the :py:class:`torchft.optim.OptimizerWrapper` instead of calling this directly.
+   596	
+   597	        Computes a new quorum (potentially asynchronously) and readies the
+   598	        manager for a new step.
+   599	
+   600	        It's best practice to call this before the forwards pass of each step for
+   601	        performance as computing quorum may take some time.
+   602	
+   603	        The state dict must be written on, or joined into, the current stream
+   604	        before this call: a checkpoint sent to a recovering peer waits only for
+   605	        the work queued on this stream so far.
+   606	
+   607	        Args:
+   608	            allow_heal: (experimental) whether to allow healing at the beginning of the step
+   609	                If allow_heal is set, the manager will attempt to heal either
+   610	                synchronously before returning or asynchronously prior to any network
+   611	                calls. All replicas must pass the same value to allow_heal.
+   612	            timeout: the timeout for quorum to be ready, if None, the manager's timeout will be used
+   613	                recovery operations will use the manager timeout
+   614	        """
+   615	
+   616	        self._check_not_quorum_thread("start_quorum")
+   617	
+   618	        # wait for previous quorum to complete
+   619	        if self._quorum_future is not None:
+   620	            self._quorum_future.result()
+   621	
+   622	        self._errored = None
+   623	        self._healing = False
+   624	
+   625	        # TODO: we should really be wrapping this whole section in a try-except
+   626	        # block to allow gracefully recovering from issues in PG setup and quorum.
+   627	
+   628	        # The state dict was last written on this thread's current stream (the
+   629	        # previous step's optimizer step). A checkpoint for a recovering peer is
+   630	        # sent from the quorum thread on the recovery stream, so mark where
+   631	        # those writes end for the recovery stream to wait on.
+   632	        state_dict_ready = (
+   633	            torch.accelerator.current_stream().record_event()
+   634	            if allow_heal and self._recovery_stream is not None
+   635	            else None
+   636	        )
+   637	
+   638	        self._quorum_future = self._executor.submit(
+   639	            self._async_quorum,
+   640	            allow_heal=allow_heal,
+   641	            shrink_only=shrink_only,
+   642	            quorum_timeout=timeout or self._quorum_timeout,
+   643	            curr_device=(
+   644	                torch.accelerator.current_device_index()
+   645	                if torch.accelerator.is_available()
+   646	                else -1
+   647	            ),
+   648	            state_dict_ready=state_dict_ready,
+   649	        )
+   650	        if not self._use_async_quorum:
+   651	            self.wait_quorum()
+   652	
+   653	            if self._healing:
+   654	                # eagerly apply pending state_dict so we can run the forwards pass
+   655	                self._apply_pending_state_dict()
+   656	
+   657	                # we are forcing healing at the beginning so we're in a good state
+   658	                # and don't need to zero_grad
+   659	                self._healing = False
+   660	
+   661	    @torch.profiler.record_function("torchft::manager::wait_quorum")
+   662	    def wait_quorum(self) -> None:
+   663	        """
+   664	        Wait for the quorum to complete.
+   665	
+   964	    @torch.profiler.record_function("torchft::manager::should_commit")
+   965	    def should_commit(self, timeout: Optional[timedelta] = None) -> bool:
+   966	        """
+   967	        .. note::
+   968	            We recommend using the :py:class:`torchft.optim.OptimizerWrapper` instead of calling this directly.
+   969	
+   970	        Must be called after the backwards pass completes but before stepping the optimizer.
+   971	
+   972	        The optimizer must only be stepped if this returns True.
+   973	
+   974	        This must be called on all workers within a replica group. This uses a
+   975	        collective to ensure all workers within a replica return the same value.
+   976	        If an error occurs on any worker, all workers will return False.
+   977	        Different replica groups may return different values.
+   978	
+   979	        This should only be called once per step.
+   980	
+   981	        If max_retries is set and should_commit fails that many times consecutively,
+   982	        this method will raise a RuntimeError to prevent indefinite failure loops.
+   983	
+   984	        Returns:
+   985	            True if the optimizer should be stepped, False otherwise
+   986	        Raises:
+   987	            RuntimeError: if should_commit fails max_retries times in a row and max_retries is set
+   988	        """
+   989	        self._check_not_quorum_thread("should_commit")
+   990	
+   991	        # make sure recovery is complete before committing
+   992	        with torch.profiler.record_function(
+   993	            "torchft::manager::should_commit::recovery_stream::synchronize"
+   994	        ):
+   995	            if self._recovery_event is not None:
+   996	                self._recovery_event.synchronize()
+   997	                self._recovery_event = None
+   998	
+   999	        with torch.profiler.record_function(
+  1000	            "torchft::manager::should_commit::current_stream::synchronize"
+  1001	        ):
+  1002	            if torch.accelerator.is_available():
+  1003	                synchronize()
+  1004	
+  1005	        pg = self._pg
+  1006	        if isinstance(pg, ProcessGroup):
+  1007	            if err := pg.errored():
+  1008	                self.report_error(err)
+  1009	        else:
+  1010	            for device in pg._device_types:
+  1011	                error = pg._get_backend(device).get_error()
+  1012	                if error != ErrorType.SUCCESS:
+  1013	                    self.report_error(
+  1014	                        dist.DistBackendError(f"Native process group error: {error}")
+  1015	                    )
+  1016	                    break
+  1017	
+  1018	        # apply state_dict if healing
+  1019	        if self._healing:
+  1020	            self._apply_pending_state_dict()
+  1021	
+  1022	        enough_replicas = self.num_participants() >= self._min_replica_size
+  1023	        local_should_commit = enough_replicas and self._errored is None
+  1024	        should_commit = self._client.should_commit(
+  1025	            self._group_rank,
+  1026	            self._step,
+  1027	            local_should_commit,
+  1028	            timeout=timeout or self._timeout,
+  1029	        )
+  1030	        self._logger.info(
+  1031	            f"should_commit={should_commit} enough_replicas={enough_replicas}, errored={self._errored}"
+  1032	        )
+  1033	
+  1034	        self.commits_logger.info(
+  1035	            "",
+  1036	            extra={
+  1037	                "job_id": os.environ.get("JOB_ID", "unknown"),
+  1038	                "replica_id": self._replica_id,
+  1039	                "rank": self._group_rank,
+  1040	                "quorum_id": self._quorum_id,
+  1041	                "step": self._step,
+  1042	                "commit_result": should_commit,
+  1043	            },
+  1044	        )
+  1045	
+  1046	        self._checkpoint_transport.disallow_checkpoint()
+  1047	
+  1048	        # decide whether we're in a healthy state to increase the step count
+  1049	        if should_commit:
+  1050	            self._step += 1
+  1051	            self._batches_committed += self.num_participants()
+  1052	            self._commit_failures = 0  # Reset failure counter on success
+  1053	        else:
+  1054	            self._commit_failures += 1
+  1055	            # Check if we've hit max retries
+  1056	            if (
+  1057	                self._max_retries is not None
+  1058	                and self._commit_failures > self._max_retries
+  1059	            ):
+  1060	                msg = f"should_commit failed {self._commit_failures} times consecutively, exceeding max_retries={self._max_retries}"
+  1061	                self._logger.exception(msg)
+  1062	                raise RuntimeError(msg)
+  1063	
+  1064	        return should_commit
+  1065	

@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/pytorch/torchtitan.git",
+  "branch": "origin/main",
+  "tag": "trunk/ef71112a64745758bc585616a732aa930cfa26a1",
+  "commit_sha": "ef71112a64745758bc585616a732aa930cfa26a1",
+  "commit_date": "2026-12-29T18:45:14-08:00",
+  "commit_subject": "[ci] Run RL checks for recipe changes (#7026)",
+  "checked_at": "2026-12-30T11:02:00+08:00",
+  "license": "BSD-3-Clause (see LICENSE.txt)",
+  "notes": "Read-only extraction via `git -C .cache/upstream/torchtitan show ef71112a64745758bc585616a732aa930cfa26a1:<path>`. Covers BaseCheckpointManager._should_save modulo trigger, CheckpointManager._save backpressure/staging/persist telemetry, TorchFTCheckpointManager per-replica dataloader save and owner guard, TorchFTOptimizersContainer/TorchFTOptim step_committed LR gating, and FaultTolerantTrainingEngine.optim_step.",
+  "snippets": [
+    "LICENSE.txt",
+    "base.py-L555-L645.txt",
+    "dcp.py-L402-L567.txt",
+    "torchft_checkpoint.py-L188-L271.txt",
+    "torchft_optimizer.py-L121-L242.txt",
+    "torchft_trainer.py-L146-L181.txt"
+  ]
+}

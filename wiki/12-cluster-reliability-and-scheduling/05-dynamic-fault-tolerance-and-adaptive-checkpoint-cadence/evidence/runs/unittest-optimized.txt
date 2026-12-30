@@ -1,0 +1,18 @@
+test_daly_exact_equation_and_controller_gates (test_answers.TestSection1205Answers.test_daly_exact_equation_and_controller_gates) ... ok
+test_erlang_b_and_dynamic_spares (test_answers.TestSection1205Answers.test_erlang_b_and_dynamic_spares) ... ok
+test_gamma_poisson_right_censoring_and_telemetry (test_answers.TestSection1205Answers.test_gamma_poisson_right_censoring_and_telemetry) ... ok
+test_modulo_phase_jump_vs_monotonic (test_answers.TestSection1205Answers.test_modulo_phase_jump_vs_monotonic) ... ok
+test_nonstationary_simulation_conservation_and_ordering (test_answers.TestSection1205Answers.test_nonstationary_simulation_conservation_and_ordering) ... ok
+test_run_answers_atomic_non_clobber (test_answers.TestSection1205Answers.test_run_answers_atomic_non_clobber) ... W1230 11:21:01.240000 79509 site-packages/torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+/Users/wangyuxiao/miniforge3/envs/ai-infra/lib/python3.12/site-packages/torch/distributed/checkpoint/utils.py:488: UserWarning: torch.distributed is disabled, unavailable or uninitialized, assuming the intent is to save in a single process.
+  return func(*args, **kwargs)
+/Users/wangyuxiao/miniforge3/envs/ai-infra/lib/python3.12/site-packages/torch/distributed/checkpoint/utils.py:488: UserWarning: torch.distributed is disabled, unavailable or uninitialized, assuming the intent is to load in a single process.
+  return func(*args, **kwargs)
+ok
+test_weibull_hazard_shapes_and_validation (test_answers.TestSection1205Answers.test_weibull_hazard_shapes_and_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 7.546s
+
+OK
+Wrote verified Section 12.05 report to /var/folders/p8/mmqst5cd44b1_qqggms3w5th0000gn/T/tmpwp9x9tmg/out/results.json

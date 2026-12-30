@@ -1,0 +1,36 @@
+   146	    @property
+   147	    def step_committed(self) -> bool:
+   148	        """Whether TorchFT committed the last optim_step (the replica group's
+   149	        vote, the same on every rank of the group)."""
+   150	        optimizers = self.optim.optimizers
+   151	        return (
+   152	            not isinstance(optimizers, TorchFTOptimizersContainer)
+   153	            or optimizers.step_committed
+   154	        )
+   155	
+   156	    def optim_step(self) -> torch.Tensor:
+   157	        """With a per-step quorum, advance the step only if TorchFT committed
+   158	        it, and keep the step and the LR schedule that a recovery loaded.
+   159	
+   160	        A recovery loads the healthy replica's train state and LR schedule
+   161	        before the optimizer steps: in should_commit with an async quorum, in
+   162	        start_quorum with a synchronous one. The base engine would overwrite
+   163	        that step with the one it computed before the recovery, and advances
+   164	        the step and the LR schedule on every attempt, committed or not.
+   165	        """
+   166	        # use_async_quorum is True for every per-step quorum, async or not.
+   167	        if not (self.ft_manager.enabled and self.ft_manager.use_async_quorum):
+   168	            return super().optim_step()
+   169	        assert isinstance(self.optim.optimizers, TorchFTOptimizersContainer)
+   170	        with sl.log_trace_span("optim_step"):
+   171	            if hasattr(self, "checkpointer"):
+   172	                self.checkpointer.maybe_wait_for_staging()
+   173	            grad_norm = self.optim.step(
+   174	                self.loss, current_step=self.num_completed_steps + 1
+   175	            )
+   176	            # TorchFTOptim.step advances the LR schedule only on a commit, so a
+   177	            # voted-out step runs again with the same step and LR.
+   178	            if self.step_committed:
+   179	                self.num_completed_steps += 1
+   180	            return grad_norm
+   181	
