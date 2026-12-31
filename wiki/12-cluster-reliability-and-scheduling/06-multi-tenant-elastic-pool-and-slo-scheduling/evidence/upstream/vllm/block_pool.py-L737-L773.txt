@@ -1,0 +1,37 @@
+737:     def free_blocks(self, ordered_blocks: Iterable[KVCacheBlock]) -> None:
+738:         """Free a list of blocks. The blocks should be ordered by their
+739:         eviction priority, where the first block will be evicted first.
+740: 
+741:         Args:
+742:             ordered_blocks: A list of blocks to free ordered by their eviction
+743:                 priority.
+744: 
+745:         """
+746:         # Identify blocks with hash (LRU cache) and without it (never match APC)
+747:         blocks_to_evict_last = []
+748:         blocks_to_evict_first = []
+749:         other_pools: dict[BlockPool, list[KVCacheBlock]] = {}
+750:         for block in ordered_blocks:
+751:             if block.is_null:  # never pooled; its ref_cnt is not maintained
+752:                 continue
+753:             if block.pool is not None and block.pool is not self._weak_self:
+754:                 pool = block.pool()
+755:                 if pool is not None:
+756:                     other_pools.setdefault(pool, []).append(block)
+757:                 continue
+758:             block.ref_cnt -= 1
+759:             if block.ref_cnt == 0:
+760:                 if block.block_hash is None or not self.enable_caching:
+761:                     # LIFO reuse of non-cached blocks for better GPU locality.
+762:                     blocks_to_evict_first.append(block)
+763:                 else:
+764:                     # FIFO reuse of cached blocks for LRU eviction behavior.
+765:                     blocks_to_evict_last.append(block)
+766: 
+767:         # Blocks to reuse first are prepended to the front of the free queue.
+768:         self.free_block_queue.prepend_n(blocks_to_evict_first)
+769:         # Blocks to reuse last are appended to the end of the free queue.
+770:         self.free_block_queue.append_n(blocks_to_evict_last)
+771:         for pool, blocks in other_pools.items():
+772:             pool.free_blocks(blocks)
+773: 

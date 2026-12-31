@@ -1,0 +1,186 @@
+14: class SchedulingPolicy(Enum):
+15:     """Enum for scheduling policies."""
+16: 
+17:     FCFS = "fcfs"
+18:     PRIORITY = "priority"
+19: 
+20: 
+21: class RequestQueue(ABC):
+22:     """Abstract base class for request queues."""
+23: 
+24:     @abstractmethod
+25:     def add_request(self, request: Request) -> None:
+26:         """Add a request to the queue according to the policy."""
+27:         pass
+28: 
+29:     @abstractmethod
+30:     def pop_request(self) -> Request:
+31:         """Pop a request from the queue according to the policy."""
+32:         pass
+33: 
+34:     @abstractmethod
+35:     def peek_request(self) -> Request:
+36:         """Peek at the request at the front of the queue without removing it."""
+37:         pass
+38: 
+39:     @abstractmethod
+40:     def prepend_request(self, request: Request) -> None:
+41:         """Prepend a request to the front of the queue."""
+42:         pass
+43: 
+44:     @abstractmethod
+45:     def prepend_requests(self, requests: Iterable[Request]) -> None:
+46:         """Prepend all requests from another queue to the front of this
+47:         queue."""
+48:         pass
+49: 
+50:     @abstractmethod
+51:     def remove_request(self, request: Request) -> None:
+52:         """Remove a specific request from the queue."""
+53:         pass
+54: 
+55:     @abstractmethod
+56:     def remove_requests(self, requests: Iterable[Request]) -> None:
+57:         """Remove multiple specific requests from the queue."""
+58:         pass
+59: 
+60:     @abstractmethod
+61:     def __bool__(self) -> bool:
+62:         """Check if queue has any requests."""
+63:         pass
+64: 
+65:     @abstractmethod
+66:     def __len__(self) -> int:
+67:         """Get number of requests in queue."""
+68:         pass
+69: 
+70:     @abstractmethod
+71:     def __iter__(self) -> Iterator[Request]:
+72:         """Iterate over the queue according to the policy."""
+73:         pass
+74: 
+75: 
+76: class FCFSRequestQueue(deque[Request], RequestQueue):
+77:     """A first-come-first-served queue that supports deque operations."""
+78: 
+79:     def add_request(self, request: Request) -> None:
+80:         """Add a request to the queue according to FCFS policy."""
+81:         self.append(request)
+82: 
+83:     def pop_request(self) -> Request:
+84:         """Pop a request from the queue according to FCFS policy."""
+85:         return self.popleft()
+86: 
+87:     def peek_request(self) -> Request:
+88:         """Peek at the next request in the queue without removing it."""
+89:         if not self:
+90:             raise IndexError("peek from an empty queue")
+91:         return self[0]
+92: 
+93:     def prepend_request(self, request: Request) -> None:
+94:         """Prepend a request to the front of the queue."""
+95:         self.appendleft(request)
+96: 
+97:     def prepend_requests(self, requests: Iterable[Request]) -> None:
+98:         """Prepend all requests from another queue to the front of this
+99:         queue.
+100: 
+101:         Note: The requests will be prepended in reverse order of their
+102:         appearance in the `requests` queue.
+103:         """
+104:         self.extendleft(requests)
+105: 
+106:     def remove_request(self, request: Request) -> None:
+107:         """Remove a specific request from the queue."""
+108:         self.remove(request)
+109: 
+110:     def remove_requests(self, requests: Iterable[Request]) -> None:
+111:         """Remove multiple specific requests from the queue."""
+112:         requests_to_remove = set(requests)
+113:         filtered_requests = [req for req in self if req not in requests_to_remove]
+114:         # deque does not support in-place filtering, so we need to clear
+115:         # and extend
+116:         self.clear()
+117:         self.extend(filtered_requests)
+118: 
+119:     def __bool__(self) -> bool:
+120:         """Check if queue has any requests."""
+121:         return len(self) > 0
+122: 
+123:     def __len__(self) -> int:
+124:         """Get number of requests in queue."""
+125:         return super().__len__()
+126: 
+127:     def __iter__(self) -> Iterator[Request]:
+128:         """Iterate over the queue according to FCFS policy."""
+129:         return super().__iter__()
+130: 
+131: 
+132: class PriorityRequestQueue(RequestQueue):
+133:     """A priority queue that supports heap operations.
+134: 
+135:     Respects the ordering defined in the Request class, where
+136:     requests with a smaller value of `priority` are processed first.
+137:     If multiple requests have the same priority, the one with the earlier
+138:     `arrival_time` is processed first.
+139:     """
+140: 
+141:     def __init__(self) -> None:
+142:         self._heap: list[Request] = []
+143: 
+144:     def add_request(self, request: Request) -> None:
+145:         """Add a request to the queue according to priority policy."""
+146:         heapq.heappush(self._heap, request)
+147: 
+148:     def pop_request(self) -> Request:
+149:         """Pop a request from the queue according to priority policy."""
+150:         if not self._heap:
+151:             raise IndexError("pop from empty heap")
+152:         return heapq.heappop(self._heap)
+153: 
+154:     def peek_request(self) -> Request:
+155:         """Peek at the next request in the queue without removing it."""
+156:         if not self._heap:
+157:             raise IndexError("peek from empty heap")
+158:         return self._heap[0]
+159: 
+160:     def prepend_request(self, request: Request) -> None:
+161:         """Add a request to the queue according to priority policy.
+162: 
+163:         Note: In a priority queue, there is no concept of prepending to the
+164:         front. Requests are ordered by (priority, arrival_time)."""
+165:         self.add_request(request)
+166: 
+167:     def prepend_requests(self, requests: Iterable[Request]) -> None:
+168:         """Add all requests from another queue according to priority policy.
+169: 
+170:         Note: In a priority queue, there is no concept of prepending to the
+171:         front. Requests are ordered by (priority, arrival_time)."""
+172:         for request in requests:
+173:             self.add_request(request)
+174: 
+175:     def remove_request(self, request: Request) -> None:
+176:         """Remove a specific request from the queue."""
+177:         self._heap.remove(request)
+178:         heapq.heapify(self._heap)
+179: 
+180:     def remove_requests(self, requests: Iterable[Request]) -> None:
+181:         """Remove multiple specific requests from the queue."""
+182:         requests_to_remove = requests if isinstance(requests, set) else set(requests)
+183:         self._heap = [r for r in self._heap if r not in requests_to_remove]
+184:         heapq.heapify(self._heap)
+185: 
+186:     def __bool__(self) -> bool:
+187:         """Check if queue has any requests."""
+188:         return bool(self._heap)
+189: 
+190:     def __len__(self) -> int:
+191:         """Get number of requests in queue."""
+192:         return len(self._heap)
+193: 
+194:     def __iter__(self) -> Iterator[Request]:
+195:         """Iterate over the queue according to priority policy."""
+196:         heap_copy = self._heap[:]
+197:         while heap_copy:
+198:             yield heapq.heappop(heap_copy)
+199: 

@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/sgl-project/sglang.git",
+  "branch": "origin/main",
+  "commit_sha": "eea469271c3e677347dd8b82fba3346e8109f06b",
+  "commit_date": "2026-12-31T11:00:00+08:00",
+  "commit_subject": "[Doc] cookbook: Update Ling-3.3-flash image to lmsysorg/sglang-nightly:dev (#63383)",
+  "checked_at": "2026-12-31T11:05:00+08:00",
+  "license": "Apache-2.0 (see LICENSE.txt)",
+  "notes": "Read-only extraction via git show at fixed commit eea469271c3e677347dd8b82fba3346e8109f06b. Covers SGLang priority scheduling, PrefillAdder.preempt_to_schedule, unified-pool pricing TODO, PriorityStrategy eviction, and RadixCache priority polarity.",
+  "snippets": [
+    "LICENSE.txt",
+    "scheduler.py-L1876-L1886.txt",
+    "scheduler.py-L5163-L5240.txt",
+    "prefill_admission.py-L1482-L1564.txt",
+    "evict_policy.py-L42-L48.txt",
+    "radix_cache.py-L570-L605.txt",
+    "radix_cache.py-L655-L684.txt",
+    "radix_cache.py-L808-L845.txt"
+  ]
+}

@@ -1,0 +1,48 @@
+2103:     def _preempt_request(
+2104:         self, request: Request, timestamp: float, drop_stale_output: bool = False
+2105:     ) -> None:
+2106:         """Preempt a request and put it back to the waiting queue.
+2107: 
+2108:         NOTE: The request should be popped from the running queue outside of this
+2109:         method.
+2110: 
+2111:         drop_stale_output: drop (rather than deliver) any in-flight output; used
+2112:         by reset_prefix_cache, whose same-step resume would otherwise deliver
+2113:         tokens out of order, and for connectors with a pending KV hand-off,
+2114:         which the preemption's block free would leave without valid KV.
+2115:         """
+2116:         assert request.status == RequestStatus.RUNNING, (
+2117:             "Only running requests can be preempted"
+2118:         )
+2119:         if self.aux_output_connector is not None:
+2120:             self.aux_output_connector.request_finished(request)
+2121:         self._free_request_blocks(request)
+2122:         self.encoder_cache_manager.free(request)
+2123:         self._pending_encoder_input_ids.pop(request.request_id, None)
+2124:         self._inflight_prefills.discard(request)
+2125:         request.status = RequestStatus.PREEMPTED
+2126:         request.num_computed_tokens = 0
+2127:         if request.spec_token_ids:
+2128:             request.spec_token_ids = []
+2129:         # Async scheduling: mark all in-flight output as stale. Its tokens are
+2130:         # still delivered on return (dropping them would perturb spec-decode
+2131:         # acceptance) but must not mutate the reset counters; each step drains
+2132:         # its share in update_from_output. num_in_flight_tokens already
+2133:         # includes any undrained stale share, so assign rather than accumulate.
+2134:         # An undrained drop-mode share stays dropped: its positions have
+2135:         # already been resampled.
+2136:         request.drop_stale_output = drop_stale_output or (
+2137:             request.drop_stale_output and request.num_stale_output_tokens > 0
+2138:         )
+2139:         request.num_stale_output_tokens = request.num_in_flight_tokens
+2140:         request.num_output_placeholders = 0
+2141:         request.num_output_placeholder_steps = 0
+2142:         request.num_preemptions += 1
+2143:         if self.collect_stats:
+2144:             self._num_preempted_reqs += 1
+2145:             request.record_event(EngineCoreEventType.PREEMPTED, timestamp)
+2146: 
+2147:         # Put the request back to the waiting queue.
+2148:         self.waiting.prepend_request(request)
+2149:         self.reset_preempted_req_ids.add(request.request_id)
+2150: 

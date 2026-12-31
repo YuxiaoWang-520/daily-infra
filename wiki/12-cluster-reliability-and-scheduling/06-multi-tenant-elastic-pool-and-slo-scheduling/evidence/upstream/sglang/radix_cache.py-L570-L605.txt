@@ -1,0 +1,36 @@
+570:         values = kv_indices[:key_len].to(dtype=torch.int64, copy=True)
+571: 
+572:         # Radix Cache takes one ref in memory pool
+573:         priority = req.priority or 0
+574:         result = self.insert(
+575:             InsertParams(
+576:                 key=radix_key,
+577:                 value=values,
+578:                 inserted_len=req.kv.cache_inserted_len,
+579:                 priority=priority,
+580:             )
+581:         )
+582:         req.kv.record_insert(key_len, result.prefix_len)
+583:         if split_prompt:
+584:             # Split the leaf at the prompt boundary so eviction can drop the
+585:             # output KV without the prompt; a prefix re-insert only changes topology.
+586:             prompt_key = RadixKey.from_req(
+587:                 req,
+588:                 token_ids[: len(req.origin_input_ids)],
+589:                 is_bigram=self.is_eagle,
+590:             ).page_aligned(self.page_size)
+591:             if 0 < len(prompt_key) < key_len:
+592:                 self.insert(
+593:                     InsertParams(
+594:                         key=prompt_key,
+595:                         value=values[: len(prompt_key)],
+596:                         inserted_len=len(prompt_key),
+597:                         priority=min(priority + 1, torch.iinfo(torch.int64).max),
+598:                     )
+599:                 )
+600: 
+601:         self.token_to_kv_pool_allocator.free_segment(
+602:             kv_indices[req.kv.cache_protected_len : result.prefix_len],
+603:             start_pos=req.kv.cache_protected_len,
+604:         )
+605:         return radix_key, kv_indices, result.prefix_len

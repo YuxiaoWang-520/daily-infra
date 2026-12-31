@@ -1,0 +1,6 @@
+269:         # Watermark: minimum number of KV cache blocks to keep free when
+270:         # admitting waiting/preempted requests, to avoid frequent preemptions.
+271:         assert watermark >= 0.0, "watermark must be non-negative"
+272:         self.watermark_blocks = int(watermark * kv_cache_config.num_blocks)
+273:         self.kv_cache_event_metadata = tuple(
+274:             (

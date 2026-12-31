@@ -15,7 +15,7 @@ source_checked_at: "2026-12-30T11:02:00+08:00，固定 PyTorch main (6a177fbd)�
 
 <!-- textbook-nav -->
 > 所属章节：[第 12 章：大规模集群调度、故障自愈与可靠性](../README.md) ｜ 本节编号：`12.05` ｜ 发布日期：`2026-12-30`
-> 上一节：[12.04 多机推理路由、冷启动自动扩缩容与单百万 Token 成本建模](../04-inference-autoscaling-routing-and-cost-modeling/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[12.04 多机推理路由、冷启动自动扩缩容与单百万 Token 成本建模](../04-inference-autoscaling-routing-and-cost-modeling/README.md) ｜ 下一节：[12.06 推理集群多租户弹性池与 SLO 混部调度](../06-multi-tenant-elastic-pool-and-slo-scheduling/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：在第 12.03 节的稳态泊松模型里，只要一次算出固定的 Young-Daly 间隔、同步阻塞与热备数似乎就能高枕无忧；但在连续数周的万卡预训练中，故障率 $\lambda(t)$ 会随光模块退化、HBM 温升与重启磨合剧烈漂移，并行存储后台落盘耗时 $W_{\text{persist}}(t)$ 会因评估并发抢占带宽暴涨十倍，而静态热备池也会在故障风暴中瞬间耗尽。多策略 30 天（720 h）非平稳仿真证明：**① 单独缩短 Checkpoint 周期而不看存储背压和热备容量是危险的**——当 $W_{\text{persist}}$ 飙升至 900 s 时，若按风暴期 Daly 理论值强行缩到 6.81 min，每次保存都会撞上未完成的 `save_future` 引发背压停顿；而只改节拍不动静态热备池（S = 17），30 天均值 ETTR 仅从 82.04% 微升至 82.08%（热备耗尽仍高达 97.62 次）。**② 非对称安全地板 + 折扣 Gamma-Poisson 估计 + 动态热备定容形成真正协同**——用带右删失暴露的折扣后验追踪 $\hat{\lambda}(t)$，配合“快升慢降”平滑 $W_{\text{persist}}(t)$ 与**非对称安全旁路**（安全地板违规时立即抬升周期、其余调整才受迟滞与驻留期约束），将 30 天平均背压停顿从 2.1964 h 压至 0.0080 h（降幅 275×）；联动 Erlang-B 动态热备池把耗尽次数砍到 15.88 次，净集群效率抬升至 84.47%；若进一步用 TorchFT 副本组局部 Quorum 隔离爆炸半径，30 天均值 ETTR 与净效率可跃升至 96.34% 与 95.02%。**③ 控制面必须守住单调步号与提交门控**——绝不可在运行期直接修改取模公式 `curr_step % interval == 0`，而应由协调者统一计算并广播单调目标步 `next_ckpt_step = last_ckpt_step + applied_steps`，并在 TorchFT 下由 `step_committed` 门控学习率与优化步计数。
 

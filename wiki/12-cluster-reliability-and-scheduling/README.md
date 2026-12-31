@@ -2,7 +2,7 @@
 chapter: "12-cluster-reliability-and-scheduling"
 title: "第 12 章：大规模集群调度、故障自愈与可靠性"
 status: active
-published_sections: 5
+published_sections: 6
 planned_sections: 0
 ---
 
@@ -29,6 +29,7 @@ flowchart LR
   S2 --> S3["12.03 弹性训练、热备池与快速重启：Young-Daly 与 ETTR / Goodput"]
   S3 --> S4["12.04 多机推理 KV 感知路由、冷启动自动扩缩容与单百万 Token 成本"]
   S4 --> S5["12.05 动态容错、自适应 Checkpoint 节拍、热备池与 TorchFT Quorum 协同"]
+  S5 --> S6["12.06 多租户弹性池与 SLO 混部：二次延迟预算、KV 硬地板与 Goodput 出价"]
 ```
 
 ## 本章小节
@@ -40,6 +41,7 @@ flowchart LR
 | `12.03` | 已发布 | [大规模训练故障频发时，弹性容错、热备节点与快速重启怎样决定有效训练时间（ETTR／Goodput）？](03-elastic-training-fault-recovery-goodput/README.md) | 集群 MTBF 缩放、Poisson 更新过程精确 ETTR、Young-Daly 最优周期、Erlang-B 热备池与弹性 DP 缩容 | `05.05`、`06.03`、`06.04`、`07.07`、`12.02` |
 | `12.04` | 已发布 | [多机推理集群怎样结合 KV 感知路由、冷启动与 SLO 指标做自动扩缩容和单百万 Token 成本建模？](04-inference-autoscaling-routing-and-cost-modeling/README.md) | vLLM `kv_events` 感知路由与热点溢出、冷启动解剖与优雅排空、SLO 扩缩容与 `$/1M tokens` 经济模型 | `03.01`、`04.03`、`04.06`—`04.08`、`08.04`、`12.03` |
 | `12.05` | 已发布 | [训练动态容错与自适应 Checkpoint 节拍协同：集群故障率漂移、存储背压波动与弹性降容下如何动态联动 Young-Daly 周期、热备池与异步落盘？](05-dynamic-fault-tolerance-and-adaptive-checkpoint-cadence/README.md) | Weibull 风险率、右删失折扣 Gamma-Poisson、非对称背压安全地板、单调 `next_ckpt_step`、动态 Erlang-B 热备与 TorchFT `step_committed` 协同 | `06.04`、`07.07`、`12.02`、`12.03` |
+| `12.06` | 已发布 | [推理集群多租户弹性池与 SLO 混部调度：在线交互与离线批推理混部下的 Prefill/Decode 抢占、KV 配额隔离与 Goodput 最优出价](06-multi-tenant-elastic-pool-and-slo-scheduling/README.md) | ConServe 五项二次延迟预算、vLLM／SGLang 抢占非对称与极性陷阱、硬地板可借用弹性 KV 配额、增量检查点、Goodput 边际出价与虚拟用量重平衡 | `04.07`、`04.08`、`12.04` |
 
 ## 本章大规模生产可靠性与成本决策对照总表
 
@@ -50,6 +52,7 @@ flowchart LR
 | 故障恢复与集群 Goodput | 16K 卡 `MTBF ≈ 3 h` 下同步落盘 + 冷重启导致 ETTR 跌至 `~63.5%` | 精确 Poisson 更新过程 ETTR、Young-Daly 最优间隔 $\sqrt{2 C_{\text{block}} M}$、Erlang-B 热备耗尽概率与净集群 Goodput | 异步 Checkpoint（`06.04`）+ `~1%` 热备池把 ETTR 抬升至 `~90%`，内存对等恢复可破 `95%` | `12.03` |
 | 在线推理路由、扩缩容与成本 | 轮询毁掉前缀缓存、纯哈希打爆热点副本、百秒冷启动迫使静态按峰值翻倍冗余 | `kv_cache_usage_perc`、`num_requests_waiting`、TTFT／ITL P99、Prefix Hit Rate 与 `$/1M tokens`（输入／输出非对称） | 负载均衡 KV 感知路由兼顾 `>82%` 命中与 100% SLO；热缓存 20s 冷启动 + 优雅排空省 `~51%` GPU-hr，叠加 FP8／PD 分离可将单价压降超 `10×` | `12.04` |
 | 训练动态容错与节拍协同 | 故障风暴（`MTBF 0.85 h`）打爆静态热备（耗尽率 `43.79%`）；I/O 拥塞（`900 s`）撞死 `maybe_wait_for_saving()`；热改取模相位跳变与学习率时钟漂移 | 折扣 Gamma-Poisson $\hat{\lambda}(t)$、快升慢降 `persist_sec`、`k_daly`/`k_ovh`/`k_bp` 三界、动态 Erlang-B $S^*(t)$ 与 `step_committed` | 非对称安全旁路将 30 天背压压低 `275×`（至 `0.0080 h`）；动态热备将净效率从 `81.36%` 抬至 `84.47%`；TorchFT 局部 Quorum 达 `96.34%` ETTR／`95.02%` 净效率 | `12.05` |
+| 推理多租户弹性池与混部 | 固定 chunk 在 C = 40K 时翻倍违约（51 ms → 124 ms）；静态切池峰值违约、硬配额饿死死线（7.17%）与离线；SGLang 前缀极性错配 | `Latency(P, C)` 二次求根、硬地板可借用额度、`normalize_eviction_key`、增量检查点抢占、Goodput 边际出价与虚拟用量 | 四种子混部仿真将在线 SLO 稳在 99.33%（P99 ITL 36.70 ms）、死线达标率 98.74%、离线吞吐相对硬配额升 2.84×、重算浪费归零且 Goodput 居首（2,079.57） | `12.06` |
 
 ## 跨章衔接
 

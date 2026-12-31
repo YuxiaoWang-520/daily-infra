@@ -1,0 +1,16 @@
+430:         self.prefill_stats = None
+431:         return prefill_stats
+432: 
+433:     def __lt__(self, other: "Request") -> bool:
+434:         """Compare two requests based on priority, arrival time, and request ID.
+435:         Used in priority scheduling.
+436:         """
+437:         if self.priority != other.priority:
+438:             return self.priority < other.priority
+439:         if self.arrival_time != other.arrival_time:
+440:             return self.arrival_time < other.arrival_time
+441:         if self.request_id != other.request_id:
+442:             return self.request_id < other.request_id
+443:         return id(self) < id(other)
+444: 
+445: 

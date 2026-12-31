@@ -1,0 +1,11 @@
+1876:     def init_priority_preemption(self):
+1877:         # NOTE: preemption is enabled by default for priority scheduling.
+1878:         # TODO(ch-wan): a unified pool admits by pricing demands, and preemption
+1879:         # does not yet ask admission itself whether its victims make room; it
+1880:         # stays off there until it does.
+1881:         self.enable_priority_preemption = (
+1882:             self.enable_priority_scheduling
+1883:             and not get_schedule().disable_priority_preemption
+1884:             and not get_memory().enable_unified_memory
+1885:         )
+1886: 

@@ -1,0 +1,30 @@
+655:     def evict(self, params: EvictParams) -> EvictResult:
+656:         if self.disable:
+657:             return EvictResult()
+658: 
+659:         start_time = time.perf_counter()
+660:         num_tokens = params.num_tokens
+661:         leaves = list(self.evictable_leaves)
+662:         eviction_heap = [
+663:             (self.eviction_strategy.get_priority(node), node) for node in leaves
+664:         ]
+665:         heapq.heapify(eviction_heap)
+666: 
+667:         num_evicted = 0
+668:         while num_evicted < num_tokens and len(eviction_heap):
+669:             _priority, x = heapq.heappop(eviction_heap)
+670: 
+671:             # Tree values are page-aligned copies of a kv row: page-exact segment.
+672:             self.token_to_kv_pool_allocator.free_segment(x.value, start_pos=0)
+673:             num_evicted += len(x.value)
+674:             self._delete_leaf(x)
+675: 
+676:             if len(x.parent.children) == 0 and x.parent.lock_ref == 0:
+677:                 new_priority = self.eviction_strategy.get_priority(x.parent)
+678:                 heapq.heappush(eviction_heap, (new_priority, x.parent))
+679: 
+680:             self.kv_events.record_remove(x)
+681: 
+682:         self.update_eviction_metrics(num_evicted, start_time)
+683:         return EvictResult(num_tokens_evicted=num_evicted)
+684: 

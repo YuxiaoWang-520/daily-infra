@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/vllm-project/vllm.git",
+  "branch": "origin/main",
+  "latest_tag": "v0.36.0rc0",
+  "commit_sha": "afd85c20444aa718cbe81e6161d54b2bce15e656",
+  "commit_date": "2026-12-31T10:09:34+08:00",
+  "commit_subject": "[Frontend][DeepSeek-V4.1] Use the prefix token cache in the DeepSeek-V4.1 renderer (#71502)",
+  "checked_at": "2026-12-31T11:05:00+08:00",
+  "license": "Apache-2.0 (see LICENSE.txt)",
+  "notes": "Read-only extraction via git show at fixed commit afd85c20444aa718cbe81e6161d54b2bce15e656. Covers V1 priority ordering, running-vs-waiting preemption asymmetry, _preempt_request reset, watermark_blocks, and BlockPool free queue.",
+  "snippets": [
+    "LICENSE.txt",
+    "request.py-L430-L445.txt",
+    "request_queue.py-L14-L199.txt",
+    "scheduler.py-L1013-L1107.txt",
+    "scheduler.py-L1668-L1705.txt",
+    "scheduler.py-L2103-L2150.txt",
+    "kv_cache_manager.py-L269-L274.txt",
+    "kv_cache_manager.py-L741-L750.txt",
+    "block_pool.py-L737-L773.txt"
+  ]
+}

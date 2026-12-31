@@ -1,0 +1,38 @@
+808:     def _insert_helper(
+809:         self,
+810:         node: TreeNode,
+811:         key: RadixKey,
+812:         value,
+813:         priority: int = 0,
+814:         inserted_len: int = 0,
+815:     ):
+816:         # Convert None priority to 0
+817:         if priority is None:
+818:             priority = 0
+819:         access_time = time.monotonic()
+820:         node.last_access_time = access_time
+821:         # Update priority along the path (take max to propagate higher priority)
+822:         node.priority = max(node.priority, priority)
+823:         if len(key) == 0:
+824:             return 0, node
+825: 
+826:         child_key = key.child_key(self.page_size)
+827: 
+828:         total_prefix_length = 0
+829:         while len(key) > 0 and child_key in node.children.keys():
+830:             node = node.children[child_key]
+831:             node.last_access_time = access_time
+832:             prefix_len = node.key.match(key, page_size=self.page_size)
+833:             total_prefix_length += prefix_len
+834:             key = key[prefix_len:]
+835:             value = value[prefix_len:]
+836: 
+837:             if prefix_len < len(node.key):
+838:                 new_node = self._split_node(node.key, node, prefix_len)
+839:                 new_node.priority = max(new_node.priority, priority)
+840:                 node = new_node
+841:             else:
+842:                 node.priority = max(node.priority, priority)
+843:             # Nodes this request already inserted were counted back then.
+844:             if total_prefix_length > inserted_len:
+845:                 self._inc_hit_count(node)

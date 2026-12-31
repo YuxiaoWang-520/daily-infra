@@ -1,0 +1,10 @@
+741:         watermark_blocks = 0
+742:         # The watermark is applied to waiting/preempted requests only, and only
+743:         # when there's at least one request already scheduled.
+744:         if has_scheduled_reqs and request.status in (
+745:             RequestStatus.WAITING,
+746:             RequestStatus.PREEMPTED,
+747:         ):
+748:             watermark_blocks = self.watermark_blocks
+749: 
+750:         # Matches the scheduler's own prefill boundary: `num_tokens - 1`

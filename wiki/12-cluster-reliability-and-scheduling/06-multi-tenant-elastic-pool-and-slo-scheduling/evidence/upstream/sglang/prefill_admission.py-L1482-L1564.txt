@@ -1,0 +1,83 @@
+1482:     def preempt_to_schedule(self, req: Req, request_retirer: RequestRetirer) -> bool:
+1483:         """Commit preemption only if eligible requests can free enough space."""
+1484:         # The prefix has not been matched yet. Use the whole request as an
+1485:         # upper bound before evicting a decode request for this candidate.
+1486:         if not self.mm_patches_fit(req):
+1487:             return False
+1488:         if self.chunked_req_waits:
+1489:             # The pass admits no one while the unfinished chunked request
+1490:             # waits, so a preempted request would gain the new one nothing.
+1491:             return False
+1492:         # Iterate running requests to find preemptible requests
+1493:         priority_sign = 1 if get_schedule().schedule_low_priority_values_first else -1
+1494: 
+1495:         # Finished requests can still be in the batch after their KV was freed.
+1496:         valid_running_reqs = (
+1497:             r
+1498:             for r in self.running_batch.reqs
+1499:             if r not in self.preempt_list
+1500:             and not r.finished()
+1501:             and r.beam_group is None
+1502:             and r.reprefill_action() is not RetractionAction.ABORT
+1503:         )
+1504: 
+1505:         sorted_valid_running_reqs = sorted(
+1506:             valid_running_reqs,
+1507:             key=lambda x: (
+1508:                 x.priority * (-priority_sign),
+1509:                 -x.time_stats.wait_queue_entry_time,
+1510:             ),
+1511:         )
+1512: 
+1513:         preemptible_reqs = []
+1514:         preemptible_tokens = []
+1515:         min_tokens_to_remove = (
+1516:             len(req.full_untruncated_fill_ids)
+1517:             - req.prefix_len
+1518:             + self.estimator.admitted_decode(req)
+1519:             - self.memory_budget.remaining_for_preemption(req)
+1520:         )
+1521:         for running_req in sorted_valid_running_reqs:
+1522:             # Priority difference needs to meet the threshold to be preemptible.
+1523:             priority_diff = (req.priority - running_req.priority) * (-priority_sign)
+1524: 
+1525:             if priority_diff > self.priority_scheduling_preemption_threshold:
+1526:                 victim_tokens = self.estimator.running_decode(running_req)
+1527:                 preemptible_reqs.append(running_req)
+1528:                 preemptible_tokens.append(victim_tokens)
+1529:                 min_tokens_to_remove -= victim_tokens
+1530:                 if min_tokens_to_remove <= 0:
+1531:                     break
+1532:             else:
+1533:                 break
+1534: 
+1535:         # Check max token count limit can be met
+1536:         if len(preemptible_reqs) == 0 or min_tokens_to_remove > 0:
+1537:             return False
+1538: 
+1539:         # Release budget headroom before retract_victim resets KV cursors.
+1540:         self.memory_budget.release_running_requests(
+1541:             preemptible_reqs, max_new_tokens=preemptible_tokens
+1542:         )
+1543:         preemptible_reqs = set(preemptible_reqs)
+1544:         keep_indices = []
+1545:         refused = []
+1546:         release_counter = 0
+1547:         for i, running_req in enumerate(self.running_batch.reqs):
+1548:             if running_req in preemptible_reqs:
+1549:                 release_counter += 1
+1550:                 if retract_victim(
+1551:                     running_req,
+1552:                     request_retirer=request_retirer,
+1553:                     evict_for_req_count=len(self.running_batch.reqs) - release_counter,
+1554:                 ):
+1555:                     self.preempt_list.append(running_req)
+1556:                 else:
+1557:                     refused.append(running_req)
+1558:             else:
+1559:                 keep_indices.append(i)
+1560:         self.running_batch.filter_batch(keep_indices=keep_indices)
+1561:         self._running_decode_tokens = None
+1562:         for victim in refused:
+1563:             request_retirer.abort_retracted(victim, reason=victim.to_finish)
+1564:         return True

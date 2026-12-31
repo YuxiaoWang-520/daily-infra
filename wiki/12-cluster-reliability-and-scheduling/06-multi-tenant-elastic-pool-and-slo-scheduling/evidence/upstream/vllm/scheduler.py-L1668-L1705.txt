@@ -1,0 +1,38 @@
+1668:                 # Replayed tokens are already counted in the adopted hit; a
+1669:                 # chunk that ends inside the replayed range needs no new slots.
+1670:                 num_tokens_past_hit = max(num_new_tokens - num_replay_tokens, 0)
+1671:                 new_blocks = self.kv_cache_manager.allocate_slots(
+1672:                     request,
+1673:                     num_tokens_past_hit,
+1674:                     num_new_computed_tokens=num_new_local_computed_tokens,
+1675:                     new_computed_blocks=new_computed_blocks,
+1676:                     num_lookahead_tokens=effective_lookahead_tokens,
+1677:                     num_external_computed_tokens=num_external_computed_tokens,
+1678:                     delay_cache_blocks=load_kv_async,
+1679:                     skip_zeroing_group_ids=(
+1680:                         self.connector.get_loaded_kv_cache_group_ids_for_prefix(
+1681:                             request, num_computed_tokens
+1682:                         )
+1683:                         if load_kv_async and self.connector is not None
+1684:                         else ()
+1685:                     ),
+1686:                     num_encoder_tokens=num_encoder_tokens,
+1687:                     full_sequence_must_fit=self.scheduler_reserve_full_isl
+1688:                     or load_kv_async,
+1689:                     reserved_blocks=reserved_blocks,
+1690:                     has_scheduled_reqs=bool(self.running),
+1691:                     num_decode_step_tokens=self._decode_step_tokens,
+1692:                 )
+1693: 
+1694:                 if new_blocks is None:
+1695:                     # The request cannot be scheduled.
+1696: 
+1697:                     # NOTE: we need to untouch the request from the encode cache
+1698:                     # manager. Encoder-decoder models allocate only after scheduling.
+1699:                     if request.has_encoder_inputs and not self.is_encoder_decoder:
+1700:                         self.encoder_cache_manager.free(request)
+1701:                     stopped_on_kv = True
+1702:                     break
+1703: 
+1704:                 if num_recyclable_hit_blocks:
+1705:                     for parked in self._parked_reservations:

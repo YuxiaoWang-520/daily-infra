@@ -1,0 +1,78 @@
+5163:     def _set_or_validate_priority(self, req: Req) -> bool:
+5164:         """Set the default priority value, or abort the request based on the
+5165:         priority scheduling mode."""
+5166:         if self.enable_priority_scheduling and req.priority is None:
+5167:             if self.schedule_low_priority_values_first:
+5168:                 req.priority = sys.maxsize
+5169:             else:
+5170:                 req.priority = -sys.maxsize - 1
+5171:         elif (
+5172:             not self.enable_priority_scheduling
+5173:             and req.priority is not None
+5174:             and self.abort_on_priority_when_disabled
+5175:         ):
+5176:             self._abort_unavailable(
+5177:                 req,
+5178:                 message="Using priority is disabled for this server. Please send a new request without a priority.",
+5179:             )
+5180:             return False
+5181:         return True
+5182: 
+5183:     def _abort_unavailable(self, req: Req, *, message: str) -> None:
+5184:         self.request_retirer.abort(
+5185:             req,
+5186:             reason=FINISH_ABORT(message, HTTPStatus.SERVICE_UNAVAILABLE),
+5187:             finished_reason={
+5188:                 "type": "abort",
+5189:                 "status_code": HTTPStatus.SERVICE_UNAVAILABLE,
+5190:                 "message": message,
+5191:             },
+5192:         )
+5193:         req.time_stats.trace_ctx.abort(abort_info={"reason": message})
+5194: 
+5195:     def _abort_uocr_doc_windows(
+5196:         self,
+5197:         reqs: List[Req],
+5198:         *,
+5199:         finished_reason: Optional[FinishReasonDict] = None,
+5200:     ) -> None:
+5201:         """Abort document windows held off the waiting queue."""
+5202:         for req in reqs:
+5203:             self.request_retirer.abort(req, finished_reason=finished_reason)
+5204: 
+5205:     def _abort_on_queued_limit(self, recv_req: Req) -> bool:
+5206:         """Abort an incoming or existing request if the waiting queue is full.
+5207:         Returns True if the incoming request is aborted."""
+5208:         if (
+5209:             self.max_queued_requests is None
+5210:             or len(self.waiting_queue) + 1 <= self.max_queued_requests
+5211:         ):
+5212:             return False
+5213: 
+5214:         if self.enable_priority_scheduling:
+5215:             # With priority scheduling, consider aboritng an existing request based on the priority.
+5216:             # direction = 1  => smaller number = higher priority; -1 => larger number = higher priority.
+5217:             # max(...) + (direction * priority, queue_time_start) picks the least-preferred request.
+5218:             # Tie: later queue_time_start (newer) is evicted first. Preempt only if strictly better.
+5219:             direction = 1 if self.schedule_low_priority_values_first else -1
+5220:             key_fn = lambda req: (
+5221:                 direction * req.priority,
+5222:                 req.time_stats.wait_queue_entry_time,
+5223:             )
+5224:             candidate_req = max(self.waiting_queue, key=key_fn)
+5225:             abort_existing_req = (
+5226:                 direction * recv_req.priority < direction * candidate_req.priority
+5227:             )
+5228:             if abort_existing_req:
+5229:                 self._abort_unavailable(
+5230:                     candidate_req,
+5231:                     message="The request is aborted by a higher priority request.",
+5232:                 )
+5233:                 # An evicted request sharing the incoming rid refuses it too.
+5234:                 if candidate_req.rid != recv_req.rid:
+5235:                     return False
+5236: 
+5237:         # Reject the incoming request by default.
+5238:         self._abort_unavailable(recv_req, message="The request queue is full.")
+5239:         return True
+5240: 

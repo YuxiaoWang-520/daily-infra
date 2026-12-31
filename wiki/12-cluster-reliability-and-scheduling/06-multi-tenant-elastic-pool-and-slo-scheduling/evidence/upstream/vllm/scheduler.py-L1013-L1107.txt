@@ -1,0 +1,95 @@
+1013:                     # The request cannot be scheduled.
+1014:                     # Preempt the lowest-priority request.
+1015:                     if self.policy == SchedulingPolicy.PRIORITY:
+1016:                         preempted_req = max(
+1017:                             self.running,
+1018:                             key=lambda r: (r.priority, r.arrival_time),
+1019:                         )
+1020:                     else:
+1021:                         preempted_req = self.running[-1]
+1022: 
+1023:                     if not self._request_blocks_can_be_freed(
+1024:                         preempted_req
+1025:                     ) or not self._connector_allows_preemption(preempted_req):
+1026:                         break
+1027: 
+1028:                     if self.policy == SchedulingPolicy.PRIORITY:
+1029:                         preempted_encoder_inputs = scheduled_encoder_inputs.get(
+1030:                             preempted_req.request_id
+1031:                         )
+1032:                         if (
+1033:                             preempted_encoder_inputs
+1034:                             and not self.is_encoder_decoder
+1035:                             and not self.encoder_cache_manager.try_rollback_allocations(
+1036:                                 preempted_req, preempted_encoder_inputs
+1037:                             )
+1038:                         ):
+1039:                             # Let the scheduled encode run if another request
+1040:                             # in this step is relying on its output.
+1041:                             break
+1042:                         victim_index = self.running.index(preempted_req)
+1043:                         del self.running[victim_index]
+1044:                         if victim_index < req_index:
+1045:                             req_index -= 1
+1046: 
+1047:                         if preempted_req in scheduled_running_reqs:
+1048:                             preempted_req_id = preempted_req.request_id
+1049:                             if (
+1050:                                 self.ec_connector is not None
+1051:                                 and not self.is_encoder_decoder
+1052:                             ):
+1053:                                 self.encoder_cache_manager.rollback_pending_loads(
+1054:                                     preempted_req, self.ec_connector.cancel_pending_load
+1055:                                 )
+1056:                             scheduled_running_reqs.remove(preempted_req)
+1057:                             restored = num_scheduled_tokens.pop(preempted_req_id)
+1058:                             token_budget += restored
+1059:                             input_budget += restored + draft_slots
+1060:                             req_to_new_blocks.pop(preempted_req_id)
+1061:                             scheduled_spec_decode_tokens.pop(preempted_req_id, None)
+1062:                             self.kv_cache_manager.evict_uncomputed_blocks(
+1063:                                 preempted_req_id, preempted_req.num_computed_tokens
+1064:                             )
+1065:                             if preempted_encoder_inputs:
+1066:                                 del scheduled_encoder_inputs[preempted_req_id]
+1067:                                 # Restore encoder compute budget if the preempted
+1068:                                 # request had encoder inputs scheduled in this step.
+1069:                                 num_embeds_to_restore = sum(
+1070:                                     preempted_req.get_num_encoder_embeds(i)
+1071:                                     for i in preempted_encoder_inputs
+1072:                                 )
+1073:                                 encoder_compute_budget += num_embeds_to_restore
+1074:                                 if iteration_details is not None:
+1075:                                     num_scheduled_encoder_inputs -= len(
+1076:                                         preempted_encoder_inputs
+1077:                                     )
+1078:                     else:
+1079:                         preempted_req = self.running.pop()
+1080: 
+1081:                     self._preempt_request(
+1082:                         preempted_req,
+1083:                         scheduled_timestamp,
+1084:                         drop_stale_output=self.requires_kv_delivery,
+1085:                     )
+1086:                     preempted_reqs.append(preempted_req)
+1087:                     if preempted_req == request:
+1088:                         # No more request to preempt. Cannot schedule this request.
+1089:                         break
+1090: 
+1091:             if new_blocks is None:
+1092:                 if (
+1093:                     self.policy == SchedulingPolicy.PRIORITY
+1094:                     and request.status == RequestStatus.PREEMPTED
+1095:                 ):
+1096:                     # The request was the lowest-priority running request and
+1097:                     # preempted itself. The requests after it have higher
+1098:                     # priority and may still fit (it just freed its blocks);
+1099:                     # it was removed from `self.running`, so `req_index`
+1100:                     # already points at the next one.
+1101:                     continue
+1102:                 if request.status == RequestStatus.RUNNING:
+1103:                     for input_id in new_cache_hits or ():
+1104:                         self.encoder_cache_manager.free_encoder_input(request, input_id)
+1105:                 # Cannot schedule this request.
+1106:                 break
+1107: 

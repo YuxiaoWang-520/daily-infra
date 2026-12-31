@@ -1,0 +1,13 @@
+test_elastic_hard_floor_kv_quota (test_answers.TestElasticPoolScheduling) ... ok
+test_eviction_priority_polarity (test_answers.TestElasticPoolScheduling) ... ok
+test_four_policy_simulation_ordering (test_answers.TestElasticPoolScheduling) ... ok
+test_latency_and_quadratic_budget_solver (test_answers.TestElasticPoolScheduling) ... ok
+test_marginal_goodput_bidding (test_answers.TestElasticPoolScheduling) ... ok
+test_preemption_victim_selection_and_ic_cost (test_answers.TestElasticPoolScheduling) ... ok
+test_run_answers_atomic_export (test_answers.TestElasticPoolScheduling) ... ok
+test_unstarted_tail_and_infeasible_preemption_regression (test_answers.TestElasticPoolScheduling) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 31.594s
+
+OK

@@ -1,0 +1,47 @@
+Wrote drafts/12-cluster-reliability-and-scheduling/06-multi-tenant-elastic-pool-and-slo-scheduling/evidence/runs/cpu/results.json
+{
+  "static_segregated": {
+    "online_slo_rate": 0.485,
+    "online_p99_ttft_ms": 11157.51,
+    "online_p99_itl_ms": 14095.4,
+    "deadline_rate": 0.7935,
+    "offline_tokens_per_sec": 833.67,
+    "preemptions": 0.0,
+    "recompute_tokens_wasted": 0.0,
+    "total_goodput_score": 1302.72,
+    "mean_kv_utilization": 0.5939
+  },
+  "naive_colocate_fcfs": {
+    "online_slo_rate": 0.2606,
+    "online_p99_ttft_ms": 131.54,
+    "online_p99_itl_ms": 64.71,
+    "deadline_rate": 0.9874,
+    "offline_tokens_per_sec": 1120.33,
+    "preemptions": 0.0,
+    "recompute_tokens_wasted": 0.0,
+    "total_goodput_score": 1067.72,
+    "mean_kv_utilization": 0.5337
+  },
+  "priority_static_quota": {
+    "online_slo_rate": 0.9951,
+    "online_p99_ttft_ms": 106.25,
+    "online_p99_itl_ms": 31.59,
+    "deadline_rate": 0.0717,
+    "offline_tokens_per_sec": 118.0,
+    "preemptions": 0.0,
+    "recompute_tokens_wasted": 0.0,
+    "total_goodput_score": 1748.4,
+    "mean_kv_utilization": 0.5533
+  },
+  "elastic_slo_bidding": {
+    "online_slo_rate": 0.9933,
+    "online_p99_ttft_ms": 160.79,
+    "online_p99_itl_ms": 36.7,
+    "deadline_rate": 0.9874,
+    "offline_tokens_per_sec": 335.67,
+    "preemptions": 55.5,
+    "recompute_tokens_wasted": 0.0,
+    "total_goodput_score": 2079.57,
+    "mean_kv_utilization": 0.3694
+  }
+}

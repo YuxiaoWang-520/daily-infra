@@ -1,0 +1,28 @@
+flowchart TB
+  subgraph Ingress["1. 多租户请求入口与 Goodput 出价"]
+    T0["Tier-0 在线交互<br/>TTFT <= 500 ms, ITL <= 40 ms"]
+    T1["Tier-1 死线批处理<br/>Deadline <= 6 s, 边际 Goodput"]
+    T2["Tier-2 离线吞吐池<br/>高批处理, 可增量抢占"]
+    Bid["Goodput 出价器<br/>bid = reward * urgency / (step_ms * kv_shadow)"]
+    T0 --> Bid
+    T1 --> Bid
+    T2 --> Bid
+  end
+
+  subgraph GlobalPool["2. 弹性池控制面（Virtual Usage 路由与迁移）"]
+    Router["虚拟用量路由器<br/>V(rep) = KV_used + online_headroom + hol_demand"]
+    Migrator["弹性重平衡器<br/>高虚拟负载副本 -> 低负载副本迁移离线/死线请求"]
+    Bid --> Router
+    Router <--> Migrator
+  end
+
+  subgraph Replica["3. 单副本 SLO-KV 协同执行环"]
+    Budget["二次延迟 SLO 预算器<br/>Latency(P_on + P_off, C) <= T_itl - T_safepoint"]
+    Quota["弹性 KV 配额池<br/>保护 Online/Deadline 硬地板, 闲时借用余量"]
+    Preempt["层间 Safepoint 与优先级抢占<br/>仅驱逐低优/超配租户, 增量检查点保留离线前缀"]
+    Radix["极性一致前缀缓存<br/>key = (-prio if low_first else prio, last_access)"]
+    Router --> Budget
+    Budget --> Quota
+    Quota -->|KV 不足| Preempt
+    Preempt -->|更新保护状态| Radix
+  end
