@@ -1,0 +1,41 @@
+63: 
+64: @dataclass(slots=True)
+65: class SchedulerStageMetricsRecorder:
+66:     """Accumulate mutually exclusive scheduler wall time by stage.
+67: 
+68:     Nested stages temporarily replace their parent, and uncategorized time is
+69:     assigned to ``other``. Summing all categories therefore recovers elapsed
+70:     scheduler-loop wall time. Active torch profilers receive matching
+71:     ``scheduler.<stage>`` ranges without requiring Python stacks.
+72: 
+73:     Forward overlap is sampled at each exclusive span's endpoints: ``full`` when
+74:     both observe active forward, ``partial`` when only one does, ``none`` otherwise
+75:     (including unavailable timing). ``full`` can span a GPU gap, and ``none`` can
+76:     span an entire forward; these labels do not measure overlapped/exposed seconds.
+77:     """
+78: 
+79:     enabled: bool
+80:     query_forward_active: Callable[[], bool] | None = None
+81:     _current_stage: str = SCHEDULER_STAGE_OTHER
+82:     _trace_stage: str | None = None
+83:     _last_wall_ns: int | None = None
+84:     _last_forward_active: bool = False
+85:     _wall_ns: dict[tuple[str, str], int] = field(
+86:         default_factory=lambda: defaultdict(int)
+87:     )
+88: 
+89:     def start(self, wall_ns: int) -> None:
+90:         if not self.enabled:
+91:             return
+92:         self._current_stage = SCHEDULER_STAGE_OTHER
+93:         self._last_wall_ns = wall_ns
+94:         self._last_forward_active = (
+95:             self.query_forward_active() if self.query_forward_active else False
+96:         )
+97:         self._wall_ns.clear()
+98: 
+99:     def enter(self, stage: str) -> str | None:
+100:         if (
+101:             not self.enabled
+102:             or self._last_wall_ns is None
+103:             or self._current_stage == stage

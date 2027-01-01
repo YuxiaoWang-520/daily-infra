@@ -1,0 +1,37 @@
+flowchart TB
+  subgraph L1["Layer 1: 常驻低开销采集面 (Always-on Telemetry)"]
+    HW["硬件与网络层<br/>DCGM XID/SXid 半开窗口 · SM 时钟 · RNIC PFC/ECN"]
+    CCL["集合通信与同步层<br/>NCCL Inspector (kernel_gpu / ring drop) · NCCL RAS · Flight Recorder (3 态) · Mycroft Chunk ①②③"]
+    CTL["训练控制与存储层<br/>Async Checkpoint 队列背压 · step_committed · TorchFT OTLP 日志"]
+    SRV["在线推理路由层<br/>W3C traceparent · SGLang ZMQ 异步 Span · vLLM SpanAttributes · KVEvents"]
+  end
+
+  subgraph L2["Layer 2: 统一四维时空对齐 (Clock & Topology Alignment)"]
+    ALIGN["统一事件索引<br/>(cluster_ts_ns, domain_id, topology_coord, causal_link)<br/>跨层关联：GPU ↔ Node ↔ ToR ↔ Storage0 ↔ DP/PP/TP 通信组"]
+  end
+
+  subgraph L3["Layer 3: 双向因果归因引擎 (Cross-Stack Attribution)"]
+    TR_RCA["训练侧归因<br/>Holmes COG (CC-BFS / P2P-DFS) + Mycroft ①②③<br/>+ 多迭代 MAP 累加 I(d) 剥离 comm_wait 受害卡"]
+    SV_RCA["推理侧归因<br/>TTFT 6 段互斥关键路径拆解 + 同域健康副本对照<br/>+ 共享域下钻 (ToR PFC / 共置 Ckpt 存储突发)"]
+  end
+
+  subgraph L4["Layer 4: 双门控自动止损状态机 (Continuity + Blast-Radius Guard)"]
+    GATE1{"门控 1：连续性 / 多维互证<br/>(非 XID 需连续 >= 2 窗且 MAP 达标)"}
+    GATE2{"门控 2：爆炸半径检查<br/>(受影响实体 <= 热备预算?)"}
+    ACT_EVICT["局部隔离与切备机<br/>GPU / 单机 PCIe 故障 → Evict & Failover"]
+    ACT_THROTTLE["共享域降载与旁路<br/>ToR 风暴 → 流量避让告警<br/>Ckpt 突发 → 存储旁路节流 (0 误杀卡)"]
+    ACT_IGNORE["瞬时毛刺静默过滤<br/>记录观测指标，不触发隔离"]
+  end
+
+  HW --> ALIGN
+  CCL --> ALIGN
+  CTL --> ALIGN
+  SRV --> ALIGN
+  ALIGN --> TR_RCA
+  ALIGN --> SV_RCA
+  TR_RCA --> GATE1
+  SV_RCA --> GATE1
+  GATE1 -- "单步抖动未互证" --> ACT_IGNORE
+  GATE1 -- "硬 XID 或持续异常" --> GATE2
+  GATE2 -- "scope in {gpu, node_io} 且不超预算" --> ACT_EVICT
+  GATE2 -- "scope in {tor, shared_storage} 或超预算" --> ACT_THROTTLE

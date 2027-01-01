@@ -1,0 +1,44 @@
+361: static inspectorResult_t inspectorOtelAddCompletedColl(
+362:     std::vector<inspectorOtelMetricPoint>& points,
+363:     const inspectorOtelDevice& device,
+364:     const struct inspectorCommInfo* commInfo,
+365:     const inspectorCompletedOpInfo& collInfo,
+366:     const std::string& algoProto) {
+367:   std::vector<inspectorOtelAttribute> attrs;
+368:   inspectorOtelAddCommonAttr(attrs,
+369:                              device,
+370:                              inspectorOtelCommName(commInfo),
+371:                              inspectorOtelCommId(commInfo),
+372:                              commInfo->nranks,
+373:                              commInfo->nnodes,
+374:                              "coll_msg_size_bytes",
+375:                              collInfo.msgSizeBytes,
+376:                              true,
+377:                              INSPECTOR_OTEL_VERBOSE_FORMAT_MINOR);
+378:   inspectorOtelAddAttr(attrs, "collective", ncclFuncToString(collInfo.func));
+379:   inspectorOtelAddAttr(attrs, "coll_sn", std::to_string(collInfo.sn));
+380:   inspectorOtelAddAttr(attrs, "algo_proto", algoProto);
+381: 
+382:   inspectorOtelAddMetricPoint(points,
+383:                               "nccl_bus_bandwidth_gbs",
+384:                               "NCCL bus bandwidth for collective operations",
+385:                               "GB/s",
+386:                               attrs,
+387:                               collInfo.busBwGbs,
+388:                               collInfo.timestampUsec);
+389:   inspectorOtelAddMetricPoint(points,
+390:                               "nccl_collective_exec_time_microseconds",
+391:                               "NCCL collective execution time",
+392:                               "us",
+393:                               attrs,
+394:                               static_cast<double>(collInfo.execTimeUsecs),
+395:                               collInfo.timestampUsec);
+396:   inspectorOtelAddMetricPoint(points,
+397:                               "nccl_collective_algobw_gbs",
+398:                               "NCCL algorithm bandwidth for collective operations",
+399:                               "GB/s",
+400:                               attrs,
+401:                               collInfo.algoBwGbs,
+402:                               collInfo.timestampUsec);
+403:   return inspectorSuccess;
+404: }

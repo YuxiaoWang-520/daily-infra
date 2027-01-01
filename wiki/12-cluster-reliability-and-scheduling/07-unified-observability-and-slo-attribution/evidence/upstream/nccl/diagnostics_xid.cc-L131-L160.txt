@@ -1,0 +1,30 @@
+131: void rasDiagnosticsInit() {
+132:   // Capture the Xid/SXid lower bound before the asynchronous RAS thread starts so that the first scan covers the
+133:   // complete RAS lifetime, including events reported immediately after communicator initialization.
+134:   memset(&rasDiagnosticsXidCursor, 0, sizeof(rasDiagnosticsXidCursor));
+135:   if (!rasDiagnosticsXidNow(&rasDiagnosticsXidCursor.monotonicUsec, &rasDiagnosticsXidCursor.realtimeSec)) {
+136:     WARN("RAS diagnostics could not initialize the Xid/SXid scan interval: %s", strerror(errno));
+137:     return;
+138:   }
+139:   rasDiagnosticsXidCursor.initialized = true;
+140: }
+141: 
+142: static bool rasDiagnosticsXidCaptureWindow(struct rasDiagnosticsXidWindow* window) {
+143:   uint64_t monotonicUsec;
+144:   time_t realtimeSec;
+145: 
+146:   if (!rasDiagnosticsXidNow(&monotonicUsec, &realtimeSec)) return false;
+147:   if (!rasDiagnosticsXidCursor.initialized) {
+148:     rasDiagnosticsXidCursor.monotonicUsec = monotonicUsec;
+149:     rasDiagnosticsXidCursor.realtimeSec = realtimeSec;
+150:     rasDiagnosticsXidCursor.initialized = true;
+151:   }
+152: 
+153:   // Scan the half-open interval [start, end) so consecutive scans do not report an event at their shared boundary
+154:   // twice.
+155:   window->monotonicStartUsec = rasDiagnosticsXidCursor.monotonicUsec;
+156:   window->monotonicEndUsec = monotonicUsec;
+157:   window->realtimeStartSec = rasDiagnosticsXidCursor.realtimeSec;
+158:   window->realtimeEndSec = realtimeSec;
+159:   return true;
+160: }

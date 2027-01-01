@@ -1,0 +1,41 @@
+16: When SGLANG_TRACE_ASYNC=1, trace operations are buffered per-request and flushed
+17: to a dedicated exporter process over ZMQ PUSH/PULL.  The exporter replays
+18: operations on real TraceReqContext instances, keeping all OTel overhead out of
+19: scheduler/tokenizer threads.
+20: 
+21: Architecture overview
+22: ---------------------
+23: 
+24:   Caller process                         Exporter process (daemon)
+25:   ┌─────────────────────────┐            ┌──────────────────────────────┐
+26:   │ TraceReqContextAsync    │   ZMQ      │ TraceReqContext (real OTel)  │
+27:   │  • root span (real)     │──PUSH/PULL─▶  • thread span              │
+28:   │  • pre-generate span IDs│            │  • slice spans (preset IDs)  │
+29:   │  • buffer ops in list   │            │  • export via BatchProcessor │
+30:   └─────────────────────────┘            └──────────────────────────────┘
+31: 
+32: Key design decisions:
+33: 
+34: 1. Root span in caller process — only one per request, cheap.  Provides
+35:    root_span_context for cross-process propagation (traceparent).
+36: 
+37: 2. Span IDs pre-generated in caller — each trace_slice_start / trace_slice
+38:    call generates a random 64-bit span ID and sends it to the exporter.
+39:    The exporter calls TraceCustomIdGenerator.preset_next_span_id(id) right
+40:    before tracer.start_span() so the span gets the pre-determined ID.
+41:    This makes the exported span tree identical to sync mode.
+42: 
+43: 3. Thread info via callback — trace_set_thread_info() fires a callback that
+44:    pushes {pid, thread_label, ranks} to the exporter once.  The exporter
+45:    stores it in its threads_info dict.  Batch messages only carry caller_pid
+46:    (an int); the exporter looks up the full info from the dict.
+47: 
+48: 4. Cross-process propagation — __getstate__ carries root_span_carrier
+49:    (traceparent) and last_span_context (trace_id + span_id of the most
+50:    recently completed first-level slice).  The destination exporter uses
+51:    last_span_context as a link on its first span, reconstructing the
+52:    execution flow across processes.
+53: """
+54: 
+55: from __future__ import annotations
+56: 

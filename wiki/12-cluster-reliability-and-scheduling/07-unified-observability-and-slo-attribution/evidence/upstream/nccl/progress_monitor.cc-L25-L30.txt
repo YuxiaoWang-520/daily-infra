@@ -1,0 +1,6 @@
+25: NCCL_PARAM(ProgressCounterMonitorPollMs, "PROGRESS_COUNTER_MONITOR_POLL_MS", 1000);
+26: NCCL_PARAM(ProgressCounterMonitorStaleMs, "PROGRESS_COUNTER_MONITOR_STALE_MS", 5000);
+27: NCCL_PARAM(ProgressCounterMonitorStaleWarnSec, "PROGRESS_COUNTER_MONITOR_STALE_WARN_SEC", 600);
+28: 
+29: static constexpr int kProgressCounterMonitorMinPollMs = 50;
+30: static constexpr int kProgressCounterMonitorMinStaleMs = 1000;

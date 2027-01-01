@@ -1,0 +1,106 @@
+1180:     def record(
+1181:         self,
+1182:         scheduler_stats: SchedulerStats | None,
+1183:         iteration_stats: IterationStats | None,
+1184:         mm_cache_stats: MultiModalCacheStats | None = None,
+1185:         engine_idx: int = 0,
+1186:     ):
+1187:         """Log to prometheus."""
+1188:         if scheduler_stats is not None:
+1189:             self.counter_num_preempted_reqs[engine_idx].inc(
+1190:                 scheduler_stats.num_preempted_reqs
+1191:             )
+1192:             self.gauge_scheduler_running[engine_idx].set(
+1193:                 scheduler_stats.num_running_reqs
+1194:             )
+1195:             total_waiting = (
+1196:                 scheduler_stats.num_waiting_reqs
+1197:                 + scheduler_stats.num_skipped_waiting_reqs
+1198:             )
+1199:             self.gauge_scheduler_waiting[engine_idx].set(total_waiting)
+1200:             self.gauge_waiting_by_reason[WAITING_REASON_CAPACITY][engine_idx].set(
+1201:                 scheduler_stats.num_waiting_reqs
+1202:             )
+1203:             self.gauge_waiting_by_reason[WAITING_REASON_DEFERRED][engine_idx].set(
+1204:                 scheduler_stats.num_skipped_waiting_reqs
+1205:             )
+1206:             for stage, gauges in self.gauge_kv_fetch_by_stage.items():
+1207:                 gauges[engine_idx].set(
+1208:                     scheduler_stats.num_kv_fetch_reqs_by_stage.get(stage, 0)
+1209:                 )
+1210:             self.gauge_kv_cache_usage[engine_idx].set(scheduler_stats.kv_cache_usage)
+1211: 
+1212:             self.counter_prefix_cache_queries[engine_idx].inc(
+1213:                 scheduler_stats.prefix_cache_stats.queries
+1214:             )
+1215:             self.counter_prefix_cache_hits[engine_idx].inc(
+1216:                 scheduler_stats.prefix_cache_stats.hits
+1217:             )
+1218: 
+1219:             labelvalues = self.per_engine_labelvalues[engine_idx]
+1220:             self.counter_prompt_tokens_cached_by_source.labels(
+1221:                 *labelvalues, CacheHitSource.DEVICE.value
+1222:             ).inc(scheduler_stats.prefix_cache_stats.hits)
+1223: 
+1224:             connector_stats = scheduler_stats.connector_prefix_cache_stats
+1225:             if connector_stats is not None:
+1226:                 self.counter_connector_prefix_cache_queries[engine_idx].inc(
+1227:                     connector_stats.queries
+1228:                 )
+1229:                 self.counter_connector_prefix_cache_hits[engine_idx].inc(
+1230:                     connector_stats.hits
+1231:                 )
+1232:                 for tier, num_tokens in connector_stats.hits_by_source.items():
+1233:                     self.counter_prompt_tokens_cached_by_source.labels(
+1234:                         *labelvalues, tier.value
+1235:                     ).inc(num_tokens)
+1236: 
+1237:             if scheduler_stats.spec_decoding_stats is not None:
+1238:                 self.spec_decoding_prom.observe(
+1239:                     scheduler_stats.spec_decoding_stats, engine_idx
+1240:                 )
+1241: 
+1242:             if scheduler_stats.kv_connector_stats is not None:
+1243:                 self.kv_connector_prom.observe(
+1244:                     scheduler_stats.kv_connector_stats, engine_idx
+1245:                 )
+1246: 
+1247:             if scheduler_stats.ec_connector_stats is not None:
+1248:                 self.ec_connector_prom.observe(
+1249:                     scheduler_stats.ec_connector_stats, engine_idx
+1250:                 )
+1251: 
+1252:             if scheduler_stats.perf_stats is not None:
+1253:                 self.perf_metrics_prom.observe(scheduler_stats.perf_stats, engine_idx)
+1254: 
+1255:             if (cg_stat := scheduler_stats.cudagraph_stats) is not None and (
+1256:                 cg_metrics := self.cudagraph_step_metrics.get(
+1257:                     (engine_idx, cg_stat.runtime_mode, cg_stat.batch)
+1258:                 )
+1259:             ):
+1260:                 cg_metrics[0].observe(cg_stat.num_unpadded_tokens)
+1261:                 cg_metrics[1].inc(cg_stat.num_paddings)
+1262: 
+1263:             if (
+1264:                 self.kv_cache_metrics_enabled
+1265:                 and scheduler_stats.kv_cache_eviction_events
+1266:             ):
+1267:                 lifetime_hist = self.histogram_kv_block_lifetime[engine_idx]
+1268:                 idle_hist = self.histogram_kv_block_idle_before_evict[engine_idx]
+1269:                 reuse_hist = self.histogram_kv_block_reuse_gap[engine_idx]
+1270: 
+1271:                 for event in scheduler_stats.kv_cache_eviction_events:
+1272:                     lifetime_hist.observe(event.lifetime_seconds)
+1273:                     idle_hist.observe(event.idle_seconds)
+1274:                     for gap in event.reuse_gaps_seconds:
+1275:                         reuse_hist.observe(gap)
+1276: 
+1277:             if self.gauge_lora_info is not None:
+1278:                 running_lora_adapters = ",".join(
+1279:                     scheduler_stats.running_lora_adapters.keys()
+1280:                 )
+1281:                 waiting_lora_adapters = ",".join(
+1282:                     scheduler_stats.waiting_lora_adapters.keys()
+1283:                 )
+1284:                 lora_info_labels = {
+1285:                     self.labelname_running_lora_adapters: running_lora_adapters,

@@ -1,0 +1,47 @@
+1709:                                                    inspectorTimingSource_t *timingSource) {
+1710:   uint64_t maxExecTimeUsecs = 0;
+1711:   bool hasGpuTiming = false;
+1712: 
+1713:   for (uint32_t i = 0; i < p2pInfo->nChannels; i++) {
+1714:     struct inspectorKernelChInfo *kernelCh = &p2pInfo->kernelCh[i];
+1715:     uint64_t gpuExecTimeUsecs = calculateKernelGpuExecTimeUsecs(kernelCh);
+1716: 
+1717:     if (gpuExecTimeUsecs > 0) {
+1718:       hasGpuTiming = true;
+1719:       if (gpuExecTimeUsecs > maxExecTimeUsecs) {
+1720:         maxExecTimeUsecs = gpuExecTimeUsecs;
+1721:       }
+1722:     }
+1723:   }
+1724: 
+1725:   if (hasGpuTiming) {
+1726:     *timingSource = inspectorTimingSourceKernelGpu;
+1727:     return maxExecTimeUsecs;
+1728:   }
+1729: 
+1730:   // Fall back to CPU timestamps
+1731:   for (uint32_t i = 0; i < p2pInfo->nChannels; i++) {
+1732:     struct inspectorKernelChInfo *kernelCh = &p2pInfo->kernelCh[i];
+1733:     if (kernelCh->tsCompletedUsec > kernelCh->tsStartUsec) {
+1734:       uint64_t cpuExecTimeUsecs = kernelCh->tsCompletedUsec - kernelCh->tsStartUsec;
+1735:       if (cpuExecTimeUsecs > maxExecTimeUsecs) {
+1736:         maxExecTimeUsecs = cpuExecTimeUsecs;
+1737:       }
+1738:     }
+1739:   }
+1740: 
+1741:   if (maxExecTimeUsecs > 0) {
+1742:     *timingSource = inspectorTimingSourceKernelCpu;
+1743:     return maxExecTimeUsecs;
+1744:   }
+1745: 
+1746:   // Last resort: use P2P-level CPU timestamps
+1747:   if (p2pInfo->tsCompletedUsec > p2pInfo->tsStartUsec) {
+1748:     *timingSource = inspectorTimingSourceCollectiveCpu;
+1749:     return p2pInfo->tsCompletedUsec - p2pInfo->tsStartUsec;
+1750:   }
+1751: 
+1752:   *timingSource = inspectorTimingSourceCollectiveCpu;
+1753:   return 0;
+1754: }
+1755: 

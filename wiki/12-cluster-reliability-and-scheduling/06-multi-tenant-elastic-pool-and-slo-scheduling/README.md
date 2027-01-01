@@ -15,7 +15,7 @@ source_checked_at: "2026-12-31T11:05:00+08:00，固定 vLLM main (afd85c20) 与 
 
 <!-- textbook-nav -->
 > 所属章节：[第 12 章：大规模集群调度、故障自愈与可靠性](../README.md) ｜ 本节编号：`12.06` ｜ 发布日期：`2026-12-31`
-> 上一节：[12.05 训练动态容错与自适应 Checkpoint 节拍协同](../05-dynamic-fault-tolerance-and-adaptive-checkpoint-cadence/README.md) ｜ 下一节：无（本章当前末节） ｜ [全书总目录](../../index.md)
+> 上一节：[12.05 训练动态容错与自适应 Checkpoint 节拍协同](../05-dynamic-fault-tolerance-and-adaptive-checkpoint-cadence/README.md) ｜ 下一节：[12.07 训练-推理统一可观测平台与全链路 SLO 归因](../07-unified-observability-and-slo-attribution/README.md) ｜ [全书总目录](../../index.md)
 
 > **核心结论**：把在线交互（TTFT <= 500 ms、ITL <= 40 ms）、有截止期的批处理（Deadline）与离线吞吐任务（Offline）放进同一座推理集群，不能靠“物理拆池”或“打开 `priority` 开关”就一劳永逸。① **静态固定 chunk 与粗糙抢占都会失效**：按 ConServe 的 H100 实测与五项二次延迟模型，同一份 P = 2,048 令牌的 prefill chunk 在上下文 C = 0 时仅需 51 ms，在 C = 40K 时会涨到 124 ms；朴素迭代级抢占在 H100 混部实验里反而让在线 P99 TTFT 恶化 3.59×、TBT 恶化 3.01×，同时离线吞吐跌落 4.27×。② **当前主流引擎的优先级支持仍有关键缺口**：vLLM V1（commit `afd85c20`）的 `SchedulingPolicy.PRIORITY` 仅在运行中请求缺块时按 `(priority, arrival_time)` 抢占低优请求，而在 `WAITING` 队列分配失败时直接设置 `stopped_on_kv = True` 退出，不会主动抢占已在跑的低优任务；SGLang（commit `eea46927`）通过 `PrefillAdder.preempt_to_schedule` 支持等待高优抢占运行低优，但 `RadixCache` 的 `PriorityStrategy` 硬编码小值先逐且未随 `schedule_low_priority_values_first` 翻转极性，若混用参数反而会先淘汰高优前缀。③ **四层协同才能同时保住在线 SLO 与离线吞吐**：在 4 个随机种子的多模态混部 CPU 仿真中，静态物理拆池在突发高峰下在线达标率跌至 48.50%（P99 TTFT 11,157.51 ms），无隔离混部将在线达标率打穿到 26.06%（P99 ITL 64.71 ms），静态硬切 KV 配额虽守住 99.51% 在线达标却把 Deadline 达标率压垮至 7.17%、离线吞吐压到 118.00 tok/s；而结合**二次延迟闭式 SLO 预算、硬地板可借用弹性 KV 配额、增量检查点抢占、极性一致缓存淘汰、Goodput 边际出价与虚拟用量重平衡**的协同调度，把在线 SLO 达标率保持在 99.33%（P99 ITL 36.70 ms），同时将 Deadline 达标率抬回 98.74%、离线吞吐提升 2.84×（至 335.67 tok/s）、重算浪费归零，并取得四策略最高的 Goodput 总分 2,079.57。
 

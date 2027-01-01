@@ -1,0 +1,13 @@
+test_atomic_export_refuses_overwrite (test_answers.TestClusterSimulationAndExport.test_atomic_export_refuses_overwrite) ... ok
+test_gpu0_watchdog_and_separated_jitters (test_answers.TestClusterSimulationAndExport.test_gpu0_watchdog_and_separated_jitters) ... ok
+test_guarded_unified_outperforms_baselines (test_answers.TestClusterSimulationAndExport.test_guarded_unified_outperforms_baselines) ... ok
+test_mycroft_chunk_classification_table4 (test_answers.TestRingBufferAndMycroft.test_mycroft_chunk_classification_table4) ... ok
+test_ring_buffer_invalid_inputs (test_answers.TestRingBufferAndMycroft.test_ring_buffer_invalid_inputs) ... ok
+test_ring_buffer_overflow_under_prom_30s_interval (test_answers.TestRingBufferAndMycroft.test_ring_buffer_overflow_under_prom_30s_interval) ... ok
+test_ring_buffer_safe_when_interval_shortened (test_answers.TestRingBufferAndMycroft.test_ring_buffer_safe_when_interval_shortened) ... ok
+test_ckpt_contention_vs_tor_congestion_vs_thermal (test_answers.TestServingAttribution.test_ckpt_contention_vs_tor_congestion_vs_thermal) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.115s
+
+OK

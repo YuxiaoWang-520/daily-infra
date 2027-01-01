@@ -1,0 +1,32 @@
+43: // Global flag to control inspector use
+44: static bool enableNcclInspector = false;
+45: // Global flag to control starting internal dump thread
+46: static bool enableNcclInspectorDumpThread = false;
+47: // Global flag to control verbose dumping (event_trace)
+48: static bool enableNcclInspectorDumpVerbose = false;
+49: // Global flag to control prometheus format dumping
+50: static bool enableNcclInspectorPromDump = false;
+51: static bool warnedOtelPromDumpConflict = false;
+52: // Opt-in flag for the extra per-device stats metrics (collectives/p2p totals
+53: // and drop counters) in Prometheus mode; kept off so the default Prometheus
+54: // output stays minimal. Non-static: read from inspector_prom.cc.
+55: bool enableNcclInspectorPromStats = false;
+56: // Per-communicator completed-collective ring buffer capacity
+57: static uint32_t ncclInspectorDumpCollRingSize = 1024;
+58: // Per-communicator completed-P2P ring buffer capacity
+59: static uint32_t ncclInspectorDumpP2pRingSize = 1024;
+60: // Minimum message size (bytes) to be tracked by inspector
+61: size_t ncclInspectorDumpMinSizeBytes = 8192;
+62: // Global dump interval in microseconds (-1 = disabled, 0 = continuous, >0 = periodic)
+63: static int64_t ncclInspectorDumpIntervalUsecs = -1;
+64: // Extra guard to prevent spurious messages for eager pollers that try to dump
+65: // out results before we have initialized
+66: static bool ncclInspectorInit = false;
+67: // Global flag to control P2P tracking
+68: bool enableNcclInspectorP2p = true;
+69: // Global flag: require kernel-based timing; discard events without it
+70: bool requireKernelTiming = true;
+71: bool useNcclSourcedTimings = false;
+72: bool inspectorIsDumpVerboseEnabled() {
+73:   return enableNcclInspectorDumpVerbose;
+74: }

@@ -1,0 +1,7 @@
+{
+  "repo": "https://github.com/meta-pytorch/torchft",
+  "branch": "main",
+  "commit": "85fbd2f17be44c399127139b369a726af5347f70",
+  "checked_at": "2027-01-01T11:01:00+08:00",
+  "license": "BSD-3-Clause"
+}

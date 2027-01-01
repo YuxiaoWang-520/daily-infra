@@ -1,0 +1,55 @@
+105: typedef enum {
+106:   inspectorTimingSourceKernelGpu = 0,
+107:   inspectorTimingSourceKernelCpu = 1,
+108:   inspectorTimingSourceCollectiveCpu = 2,
+109: } inspectorTimingSource_t;
+110: 
+111: struct inspectorEventTraceInfo {
+112:   uint64_t ts;
+113:   uint64_t sn;
+114: };
+115: 
+116: typedef enum {
+117:   NCCL_INSP_EVT_TRK_OP_START = 0,
+118:   NCCL_INSP_EVT_TRK_OP_STOP  = 1,
+119:   NCCL_INSP_EVT_TRK_OP_NEVT  = 2,
+120: } inspectorEventTrkOp_t;
+121: 
+122: typedef enum {
+123:   NCCL_INSP_EVT_TRK_KERNEL_START = 0,
+124:   NCCL_INSP_EVT_TRK_KERNEL_STOP = 1,
+125:   NCCL_INSP_EVT_TRK_KERNEL_RECORD = 2,
+126:   NCCL_INSP_EVT_TRK_KERNEL_NEVT = 3,
+127: } inspectorEventTrkKernel_t;
+128: 
+129: struct inspectorEventTrkKernelInfo {
+130:   struct inspectorEventTraceInfo evntTrace[NCCL_INSP_EVT_TRK_KERNEL_NEVT];
+131: };
+132: 
+133: // Unified event tracking for both collective and P2P operations.
+134: struct inspectorEventTrkOpInfo {
+135:   int sn;
+136:   uint32_t nChannels;
+137:   struct inspectorEventTraceInfo evntTrace[NCCL_INSP_EVT_TRK_OP_NEVT];
+138:   struct inspectorEventTrkKernelInfo kernelCh[MAX_CHANNELS];
+139: };
+140: 
+141: // Unified record stored in the completed ring buffer for both collective and
+142: // P2P operations.  The isP2p discriminator selects which op-type-specific
+143: // fields (algo/proto vs peer) are valid.
+144: struct inspectorCompletedOpInfo {
+145:   bool isP2p;
+146:   ncclFunc_t func;
+147:   uint64_t sn;
+148:   uint64_t timestampUsec;
+149:   size_t msgSizeBytes;
+150:   uint64_t execTimeUsecs;
+151:   inspectorTimingSource_t timingSource;
+152:   double algoBwGbs;
+153:   double busBwGbs;
+154:   const char* algo;   // coll only (nullptr for P2P)
+155:   const char* proto;  // coll only (nullptr for P2P)
+156:   int peer;           // P2P only (unused for coll)
+157:   uint64_t userTag;   // per-call user profiler tag (0 == untagged)
+158:   struct inspectorEventTrkOpInfo evtTrk;
+159: };

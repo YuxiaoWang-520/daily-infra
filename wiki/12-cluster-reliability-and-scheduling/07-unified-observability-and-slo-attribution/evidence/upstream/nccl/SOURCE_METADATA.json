@@ -1,0 +1,7 @@
+{
+  "repo": "https://github.com/NVIDIA/nccl",
+  "branch_or_tag": "master (v2.32.7-1)",
+  "commit": "351f33fd087e0c4d0cfb99f1c61dc13da7996c28",
+  "checked_at": "2027-01-01T11:01:00+08:00",
+  "license": "BSD-3-Clause / Apache-2.0 (inspector plugin)"
+}

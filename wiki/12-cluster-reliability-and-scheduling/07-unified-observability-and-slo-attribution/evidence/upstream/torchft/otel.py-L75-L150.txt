@@ -1,0 +1,76 @@
+75: class TeeLogExporter(LogRecordExporter):
+76:     """Exporter that writes to multiple exporters."""
+77: 
+78:     def __init__(
+79:         self,
+80:         exporters: List[LogRecordExporter],
+81:     ) -> None:
+82:         self._exporters = exporters
+83: 
+84:     def export(self, batch: Sequence[ReadableLogRecord]) -> LogRecordExportResult:
+85:         for e in self._exporters:
+86:             e.export(batch)
+87:         # pyrefly: ignore [missing-attribute]
+88:         return LogRecordExportResult.SUCCESS
+89: 
+90:     def shutdown(self, timeout_millis: float = 30_000, **kwargs: Any) -> None:
+91:         # Exporters before opentelemetry-sdk 1.46 take no arguments.
+92:         for e in self._exporters:
+93:             e.shutdown()
+94: 
+95:     def force_flush(self, timeout_millis: int = 30_000) -> bool:
+96:         # Abstract since opentelemetry-sdk 1.46; older console exporters have none.
+97:         ok = True
+98:         for e in self._exporters:
+99:             flush = getattr(e, "force_flush", None)
+100:             if flush is not None:
+101:                 ok = bool(flush(timeout_millis)) and ok
+102:         return ok
+103: 
+104: 
+105: def setup_logger(name: str) -> None:
+106:     if os.environ.get("TORCHFT_USE_OTEL", "false") == "false":
+107:         return
+108: 
+109:     if name in _LOGGER_PROVIDER:
+110:         return
+111: 
+112:     logging_handler = _load_logging_handler()
+113:     if logging_handler is None:
+114:         raise ImportError(
+115:             "TORCHFT_USE_OTEL is enabled, but the installed opentelemetry-sdk "
+116:             "no longer provides LoggingHandler (removed in 1.46). Install "
+117:             "opentelemetry-instrumentation-logging or use opentelemetry-sdk<1.46."
+118:         )
+119: 
+120:     torchft_otel_resource_attributes_json = os.environ.get(
+121:         TORCHFT_OTEL_RESOURCE_ATTRIBUTES_JSON
+122:     )
+123: 
+124:     if torchft_otel_resource_attributes_json is not None:
+125:         with open(torchft_otel_resource_attributes_json) as f:
+126:             attributes = json.loads(f.read())
+127:             resource = Resource.create(attributes=attributes[name])
+128:     else:
+129:         resource = Resource.create()
+130: 
+131:     logger_provider = LoggerProvider(resource=resource)
+132:     set_logger_provider(logger_provider)
+133: 
+134:     exporter = TeeLogExporter(
+135:         exporters=[
+136:             # pyrefly: ignore [bad-instantiation]
+137:             ConsoleLogRecordExporter(),
+138:             OTLPLogExporter(
+139:                 timeout=5,
+140:             ),
+141:         ],
+142:     )
+143:     logger_provider.add_log_record_processor(BatchLogRecordProcessor(exporter))
+144:     handler = logging_handler(level=logging.NOTSET, logger_provider=logger_provider)
+145: 
+146:     # Attach OTLP handler to otel logger
+147:     logging.getLogger(name).addHandler(handler)
+148: 
+149:     _LOGGER_PROVIDER[name] = logger_provider
+150: 

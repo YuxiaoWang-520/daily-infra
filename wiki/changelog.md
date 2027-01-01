@@ -7,6 +7,7 @@
 
 | 发布日期（Asia/Shanghai） | 节号 | 原序号 | 所属章节 | 小节标题与链接 |
 | --- | --- | --- | --- | --- |
+| 2027-01-01 | `12.07` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [训练-推理统一可观测平台与全链路 SLO 归因：跨硬件遥测、NCCL/RDMA 依赖图、Checkpoint 背压与推理路由事件流的全栈根因聚合与自动止损](12-cluster-reliability-and-scheduling/07-unified-observability-and-slo-attribution/README.md) |
 | 2026-12-31 | `12.06` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [推理集群多租户弹性池与 SLO 混部调度：在线交互与离线批推理混部下的 Prefill/Decode 抢占、KV 配额隔离与 Goodput 最优出价](12-cluster-reliability-and-scheduling/06-multi-tenant-elastic-pool-and-slo-scheduling/README.md) |
 | 2026-12-30 | `12.05` | — | [第 12 章](12-cluster-reliability-and-scheduling/README.md) | [训练动态容错与自适应 Checkpoint 节拍协同：集群故障率漂移、存储背压波动与弹性降容下如何动态联动 Young-Daly 周期、热备池与异步落盘？](12-cluster-reliability-and-scheduling/05-dynamic-fault-tolerance-and-adaptive-checkpoint-cadence/README.md) |
 | 2026-12-29 | `14.05` | — | [第 14 章](14-multimodal-and-vlm-systems/README.md) | [多模态推理服务异构批处理与 KV/Encoder 双级弹性缓存协同：EPD 分离下混合请求队列、双级缓存一致性与 SLO 保障怎样设计？](14-multimodal-and-vlm-systems/05-vlm-heterogeneous-batching-and-dual-cache-coordination/README.md) |

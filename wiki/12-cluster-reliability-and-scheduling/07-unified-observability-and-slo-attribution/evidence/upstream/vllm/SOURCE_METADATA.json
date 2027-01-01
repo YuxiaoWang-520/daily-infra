@@ -1,0 +1,7 @@
+{
+  "repo": "https://github.com/vllm-project/vllm",
+  "branch": "main",
+  "commit": "3a5cc38a7b0b9ef7c17dc670ca186c3c651c1373",
+  "checked_at": "2027-01-01T11:01:00+08:00",
+  "license": "Apache-2.0"
+}

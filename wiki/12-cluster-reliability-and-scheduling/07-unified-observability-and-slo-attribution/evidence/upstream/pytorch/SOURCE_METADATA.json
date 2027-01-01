@@ -1,0 +1,7 @@
+{
+  "repo": "https://github.com/pytorch/pytorch",
+  "branch": "main",
+  "commit": "fd5a8b5c9829f84e460b7f5f6568b4ff761d82e7",
+  "checked_at": "2027-01-01T11:01:00+08:00",
+  "license": "BSD-3-Clause"
+}

@@ -8,9 +8,9 @@
 
 ---
 
-## 全书主干与已发布总览（第 1—14 章，截至 `2026-12-31` 共 84 篇已发布）
+## 全书主干与已发布总览（第 1—14 章，截至 `2027-01-01` 共 85 篇已发布）
 
-截至 `2026-12-31`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、`04.12`、第 3 章扩展 `03.04`、第 6 章扩展 `06.06`、第 11 章扩展 `11.05`、`11.06`、第 12 章扩展 `12.05`、`12.06`、第 13 章扩展 `13.05` 与第 14 章扩展 `14.05`（`84` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
+截至 `2027-01-01`，AI Infra 教科书第 1—14 章核心主干已全部成形闭环，并已完成第 4 章扩展 `04.10`、`04.11`、`04.12`、第 3 章扩展 `03.04`、第 6 章扩展 `06.06`、第 11 章扩展 `11.05`、`11.06`、第 12 章扩展 `12.05`、`12.06`、`12.07`、第 13 章扩展 `13.05` 与第 14 章扩展 `14.05`（`85` 篇完整小节均通过两轮技术／教学审查、独立 Python 代码审查与全库自动化核验并同步上线）：
 
 | 章节 | 章总览入口 | 已发布／规划 | 核心覆盖主线 |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@
 | 第 9 章 | [集群互联、RDMA 网络与集合通信调优](wiki/09-networking-and-rdma/README.md) | 4／4 | 机内 PCIe／NVLink／NVSwitch → RDMA Verbs 与 GPUDirect → RoCEv2 无损拥塞控制 → NCCL 算法选型与掉速排障 |
 | 第 10 章 | [后训练与强化学习系统（RLHF／GRPO Infra）](wiki/10-post-training-and-rl-infra/README.md) | 4／4 | SFT／DPO／PPO／GRPO 多角色架构 → Colocate／分离与 VMM 卸载 → 跨引擎权重同步 → 长尾 Rollout 与异步流水线 |
 | 第 11 章 | [自定义 Kernel、Triton 与底层性能调优](wiki/11-kernel-engineering-and-triton/README.md) | 6／6 | Triton Block 编程与 IR → RMSNorm／RoPE／Fused CrossEntropy → 软件流水线／TMA／Warp 分工 → 数值验收、Autotune 与 NCU → Inductor 模板、Mix-Order Reduction 与多架构调优 → MoE 低延迟 EP 与 FP8 块级缩放融合 |
-| 第 12 章 | [大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) | 6／6 | 集群筛卡与静默计算错误 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 路由、自动扩缩容与成本建模 → 动态容错与自适应 Checkpoint 节拍协同 → 多租户弹性池与 SLO 混部调度 |
+| 第 12 章 | [大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) | 7／7 | 集群筛卡与静默计算错误 SDC → 慢卡与 NCCL Hang（Flight Recorder）→ 弹性容错与 ETTR／Goodput → KV 路由、自动扩缩容与成本建模 → 动态容错与自适应 Checkpoint 节拍协同 → 多租户弹性池与 SLO 混部调度 → 训练-推理统一可观测平台与全链路 SLO 归因 |
 | 第 13 章 | [AI 存储系统与分级 KV Offload](wiki/13-storage-and-kv-offload/README.md) | 5／5 | 分级 KV Cache 卸载（DRAM／CXL／NVMe／GDS）→ 分布式 KV 池（Mooncake Store／LMCache P2P）→ 训练数据分布式缓存（MDS／JuiceFS／CoorDL／Quiver）→ 并行存储 Checkpoint I/O（Lustre／3FS／S3）→ 多租户盐值命名空间、热点配额与长上下文回源隔离 |
 | 第 14 章 | [多模态与长视频 VLM 推理与训练系统](wiki/14-multimodal-and-vlm-systems/README.md) | 5／5 | 视觉 Encoder 异构流水、动态分辨率打包、编码缓存、EPD 分离、长视频流式压缩／KV 管理、异构分布式训练／Packing、媒体 I/O 排障与异构批处理／双级弹性缓存协同 |
 
@@ -33,13 +33,13 @@
 
 ## 当前活跃连载章与下一篇候选
 
-- **当前章进度**：[第 12 章：大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) 已完成 `12.06` 进阶扩展（全书已发布 `84` 篇）；第 1—14 章全书主干已全部闭环。
-- **下一工作日候选**：`12.07` — 训练-推理统一可观测平台与全链路 SLO 归因（跨 NCCL/RDMA、GPU 遥测、Checkpoint 与推理路由事件流的全栈根因聚合与自动止损）。
+- **当前章进度**：[第 12 章：大规模集群调度、故障自愈与可靠性](wiki/12-cluster-reliability-and-scheduling/README.md) 已完成 `12.07` 进阶扩展（全书已发布 `85` 篇）；第 1—14 章全书主干已全部闭环。
+- **下一工作日候选**：`12.08` — 大规模异构推理集群 PD 角色弹性转换与带宽治理（在线波峰波谷下 Prefill 与 Decode 池动态扩缩切换的权重热加载、KV 租约排空与 RDMA 带宽隔离）。
 
 | 候选方向 | 建议归属 | 核心扩展问题 | 所需基础 |
 | --- | --- | --- | --- |
-| 训练-推理统一可观测平台与全链路 SLO 归因 | 第 12 章 `12.07`（优先候选） | 跨 NCCL/RDMA、GPU 遥测、Checkpoint 与推理路由事件流的全栈根因聚合与自动止损 | `06.05`、`09.04`、`12.02`、`12.05`、`12.06` |
-| 大规模异构推理集群 PD 角色弹性转换与带宽治理 | 第 12 章 `12.08` | 在线波峰波谷下 Prefill 与 Decode 池动态扩缩切换的权重热加载、KV 租约排空与 RDMA 带宽隔离 | `04.08`、`12.04`、`12.06` |
+| 大规模异构推理集群 PD 角色弹性转换与带宽治理 | 第 12 章 `12.08`（优先候选） | 在线波峰波谷下 Prefill 与 Decode 池动态扩缩切换的权重热加载、KV 租约排空与 RDMA 带宽隔离 | `04.08`、`12.04`、`12.06` |
+| 面向百万上下文的训练-推理共享分层存储池与预取协同 | 第 13 章 `13.06` | 训练 Checkpoint 与超长序列 KV Offload 共享并行存储池下的带宽优先级、缓存逐出防污染与 QoS 隔离 | `12.07`、`13.04`、`13.05` |
 
 ---
 

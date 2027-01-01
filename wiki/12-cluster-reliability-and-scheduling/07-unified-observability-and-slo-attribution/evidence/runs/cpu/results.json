@@ -1,0 +1,303 @@
+{
+  "exercise_1": {
+    "ring_prom_30s": {
+      "expected_records_per_window": 6000.0,
+      "peak_records_per_window": 9000.0,
+      "will_overflow": true,
+      "dropped_records": 7976.0,
+      "drop_fraction": 0.886222,
+      "min_safe_ring_size": 9000,
+      "recommended_ring_pow2": 16384,
+      "max_safe_dump_interval_sec": 3.413333,
+      "safe_ring_memory_kib": 1687.5
+    },
+    "ring_otel_2s": {
+      "expected_records_per_window": 400.0,
+      "peak_records_per_window": 600.0,
+      "will_overflow": false,
+      "dropped_records": 0.0,
+      "drop_fraction": 0.0,
+      "min_safe_ring_size": 600,
+      "recommended_ring_pow2": 1024,
+      "max_safe_dump_interval_sec": 3.413333,
+      "safe_ring_memory_kib": 112.5
+    },
+    "mycroft_chunk_cases": {
+      "local_pcie": {
+        "state": "not_transmitted",
+        "root_cause": "local_pcie_or_rnic_send_stall",
+        "suspect_layer": "node_io"
+      },
+      "network_drop": {
+        "state": "not_delivered",
+        "root_cause": "network_drop_or_cqe_delay",
+        "suspect_layer": "network"
+      },
+      "gpu_sm_slow": {
+        "state": "gpu_not_ready",
+        "root_cause": "gpu_compute_or_sm_copy_slow",
+        "suspect_layer": "gpu"
+      }
+    },
+    "serving_ckpt_case": {
+      "observed_ttft_ms": 495.0,
+      "ttft_breached": true,
+      "itl_breached": false,
+      "dominant_segment": "kv_fetch_ms",
+      "segment_shares": {
+        "router_ms": 0.008081,
+        "queue_wait_ms": 0.032323,
+        "kv_fetch_ms": 0.626263,
+        "prefill_exec_ms": 0.30303,
+        "pd_xfer_ms": 0.024242,
+        "scheduler_overhead_ms": 0.006061
+      },
+      "root_cause": "colocated_ckpt_or_host_nic_contention",
+      "scope": "shared_storage"
+    }
+  },
+  "exercise_2": {
+    "seeds": [
+      42,
+      101,
+      2027,
+      9001
+    ],
+    "summary_by_policy": {
+      "naive_first_reporter": {
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 8.75,
+        "true_evictions": 0.0,
+        "noise_false_alarms": 1.0,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.6422,
+        "serving_slo_attainment": 0.8948
+      },
+      "single_layer_zscore": {
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 33.25,
+        "true_evictions": 0.0,
+        "noise_false_alarms": 1.0,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.5156,
+        "serving_slo_attainment": 0.4809
+      },
+      "cross_layer_no_guard": {
+        "root_cause_precision": 0.8333,
+        "root_cause_recall": 1.0,
+        "false_evictions": 32.5,
+        "true_evictions": 10.0,
+        "noise_false_alarms": 1.0,
+        "mean_detection_ticks": 1.0,
+        "effective_cluster_availability": 0.8132,
+        "serving_slo_attainment": 0.8209
+      },
+      "unified_cog_map_guarded": {
+        "root_cause_precision": 1.0,
+        "root_cause_recall": 1.0,
+        "false_evictions": 0.0,
+        "true_evictions": 10.0,
+        "noise_false_alarms": 0.0,
+        "mean_detection_ticks": 1.8,
+        "effective_cluster_availability": 0.988,
+        "serving_slo_attainment": 0.9921
+      }
+    },
+    "per_seed_rows": [
+      {
+        "policy": "naive_first_reporter",
+        "seed": 42,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 9,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.6416,
+        "serving_slo_attainment": 0.8948
+      },
+      {
+        "policy": "single_layer_zscore",
+        "seed": 42,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 34,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.5104,
+        "serving_slo_attainment": 0.4809
+      },
+      {
+        "policy": "cross_layer_no_guard",
+        "seed": 42,
+        "root_cause_precision": 0.8333,
+        "root_cause_recall": 1.0,
+        "false_evictions": 33,
+        "true_evictions": 10,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 1.0,
+        "effective_cluster_availability": 0.8104,
+        "serving_slo_attainment": 0.8209
+      },
+      {
+        "policy": "unified_cog_map_guarded",
+        "seed": 42,
+        "root_cause_precision": 1.0,
+        "root_cause_recall": 1.0,
+        "false_evictions": 0,
+        "true_evictions": 10,
+        "noise_false_alarms": 0,
+        "mean_detection_ticks": 1.8,
+        "effective_cluster_availability": 0.988,
+        "serving_slo_attainment": 0.9921
+      },
+      {
+        "policy": "naive_first_reporter",
+        "seed": 101,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 9,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.6416,
+        "serving_slo_attainment": 0.8948
+      },
+      {
+        "policy": "single_layer_zscore",
+        "seed": 101,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 33,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.5173,
+        "serving_slo_attainment": 0.4809
+      },
+      {
+        "policy": "cross_layer_no_guard",
+        "seed": 101,
+        "root_cause_precision": 0.8333,
+        "root_cause_recall": 1.0,
+        "false_evictions": 33,
+        "true_evictions": 10,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 1.0,
+        "effective_cluster_availability": 0.8104,
+        "serving_slo_attainment": 0.8209
+      },
+      {
+        "policy": "unified_cog_map_guarded",
+        "seed": 101,
+        "root_cause_precision": 1.0,
+        "root_cause_recall": 1.0,
+        "false_evictions": 0,
+        "true_evictions": 10,
+        "noise_false_alarms": 0,
+        "mean_detection_ticks": 1.8,
+        "effective_cluster_availability": 0.988,
+        "serving_slo_attainment": 0.9921
+      },
+      {
+        "policy": "naive_first_reporter",
+        "seed": 2027,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 8,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.6441,
+        "serving_slo_attainment": 0.8948
+      },
+      {
+        "policy": "single_layer_zscore",
+        "seed": 2027,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 33,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.5173,
+        "serving_slo_attainment": 0.4809
+      },
+      {
+        "policy": "cross_layer_no_guard",
+        "seed": 2027,
+        "root_cause_precision": 0.8333,
+        "root_cause_recall": 1.0,
+        "false_evictions": 32,
+        "true_evictions": 10,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 1.0,
+        "effective_cluster_availability": 0.8159,
+        "serving_slo_attainment": 0.8209
+      },
+      {
+        "policy": "unified_cog_map_guarded",
+        "seed": 2027,
+        "root_cause_precision": 1.0,
+        "root_cause_recall": 1.0,
+        "false_evictions": 0,
+        "true_evictions": 10,
+        "noise_false_alarms": 0,
+        "mean_detection_ticks": 1.8,
+        "effective_cluster_availability": 0.988,
+        "serving_slo_attainment": 0.9921
+      },
+      {
+        "policy": "naive_first_reporter",
+        "seed": 9001,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 9,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.6416,
+        "serving_slo_attainment": 0.8948
+      },
+      {
+        "policy": "single_layer_zscore",
+        "seed": 9001,
+        "root_cause_precision": 0.0,
+        "root_cause_recall": 0.0,
+        "false_evictions": 33,
+        "true_evictions": 0,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 120.0,
+        "effective_cluster_availability": 0.5173,
+        "serving_slo_attainment": 0.4809
+      },
+      {
+        "policy": "cross_layer_no_guard",
+        "seed": 9001,
+        "root_cause_precision": 0.8333,
+        "root_cause_recall": 1.0,
+        "false_evictions": 32,
+        "true_evictions": 10,
+        "noise_false_alarms": 1,
+        "mean_detection_ticks": 1.0,
+        "effective_cluster_availability": 0.8159,
+        "serving_slo_attainment": 0.8209
+      },
+      {
+        "policy": "unified_cog_map_guarded",
+        "seed": 9001,
+        "root_cause_precision": 1.0,
+        "root_cause_recall": 1.0,
+        "false_evictions": 0,
+        "true_evictions": 10,
+        "noise_false_alarms": 0,
+        "mean_detection_ticks": 1.8,
+        "effective_cluster_availability": 0.988,
+        "serving_slo_attainment": 0.9921
+      }
+    ]
+  }
+}
